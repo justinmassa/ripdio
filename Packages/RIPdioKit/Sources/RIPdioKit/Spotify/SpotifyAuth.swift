@@ -1,0 +1,147 @@
+import AppKit
+import CryptoKit
+import Foundation
+
+public struct PKCE: Sendable, Equatable {
+    public let verifier: String
+    public let challenge: String
+
+    public static func make() -> PKCE {
+        let verifier = randomURLSafe(byteCount: 32)
+        return PKCE(verifier: verifier, challenge: challenge(for: verifier))
+    }
+
+    public static func challenge(for verifier: String) -> String {
+        base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
+    }
+
+    static func randomURLSafe(byteCount: Int) -> String {
+        var bytes = [UInt8](repeating: 0, count: byteCount)
+        precondition(SecRandomCopyBytes(kSecRandomDefault, byteCount, &bytes) == errSecSuccess)
+        return base64URL(Data(bytes))
+    }
+
+    static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+}
+
+public enum SpotifyAuthError: Error, Equatable, Sendable {
+    case notSignedIn
+    case stateMismatch
+    case denied(String)
+    /// Non-2xx from the token endpoint (refresh or code exchange).
+    case refreshFailed(status: Int)
+}
+
+/// Spotify Authorization Code + PKCE (public client, no secret). Tokens never leave memory/Keychain.
+public actor SpotifyAuth {
+    public static let redirectURI = "http://127.0.0.1:43821/callback"
+    public static let loopbackPort: UInt16 = 43821
+    public static let scopes = "user-library-read user-library-modify user-follow-read playlist-read-private playlist-read-collaborative playlist-modify-private playlist-modify-public user-top-read user-read-recently-played user-read-playback-state user-modify-playback-state user-read-currently-playing"
+    static let authorizeEndpoint = "https://accounts.spotify.com/authorize"
+    static let tokenEndpoint = URL(string: "https://accounts.spotify.com/api/token")!
+
+    private let clientID: String
+    private let keychain: KeychainStore
+    private let session: URLSession
+    private var cachedToken: String?
+    private var cachedExpiry: Date = .distantPast
+    private var refreshTask: Task<String, Error>?
+
+    public init(clientID: String, keychain: KeychainStore, session: URLSession = .shared) {
+        self.clientID = clientID
+        self.keychain = keychain
+        self.session = session
+    }
+
+    public func authorizeURL(pkce: PKCE, state: String) -> URL {
+        let items: [(String, String)] = [
+            ("client_id", clientID),
+            ("response_type", "code"),
+            ("redirect_uri", Self.redirectURI),
+            ("scope", Self.scopes),
+            ("code_challenge_method", "S256"),
+            ("code_challenge", pkce.challenge),
+            ("state", state),
+        ]
+        return URL(string: Self.authorizeEndpoint + "?" + Self.formEncode(items))!
+    }
+
+    public func signIn(openURL: @Sendable (URL) -> Void = { _ = NSWorkspace.shared.open($0) }) async throws {
+        let pkce = PKCE.make()
+        let state = PKCE.randomURLSafe(byteCount: 16)
+        let server = LoopbackServer(port: Self.loopbackPort)
+        try await server.start()  // bound before the browser can redirect
+        openURL(authorizeURL(pkce: pkce, state: state))
+        let comps = try await server.waitForCallback()
+        let q = Dictionary(comps.queryItems?.compactMap { i in i.value.map { (i.name, $0) } } ?? [],
+                           uniquingKeysWith: { a, _ in a })
+        if let error = q["error"] { throw SpotifyAuthError.denied(error) }
+        guard q["state"] == state else { throw SpotifyAuthError.stateMismatch }
+        guard let code = q["code"] else { throw SpotifyAuthError.denied("missing_code") }
+        try await tokenRequest([
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", Self.redirectURI),
+            ("client_id", clientID),
+            ("code_verifier", pkce.verifier),
+        ])
+    }
+
+    public func accessToken() async throws -> String {
+        if let t = cachedToken, Date() < cachedExpiry { return t }
+        if let task = refreshTask { return try await task.value }
+        guard let refresh = keychain.get(.spotifyRefreshToken) else { throw SpotifyAuthError.notSignedIn }
+        let task = Task { try await self.tokenRequest([
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh),
+            ("client_id", self.clientID),
+        ]) }
+        refreshTask = task
+        defer { refreshTask = nil }
+        return try await task.value
+    }
+
+    public func signOut() {
+        keychain.remove(.spotifyRefreshToken)
+        cachedToken = nil
+        cachedExpiry = .distantPast
+    }
+
+    // MARK: - Private
+
+    private struct TokenResponse: Decodable {
+        let access_token: String
+        let expires_in: Double
+        let refresh_token: String?
+    }
+
+    @discardableResult
+    private func tokenRequest(_ fields: [(String, String)]) async throws -> String {
+        var req = URLRequest(url: Self.tokenEndpoint)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data(Self.formEncode(fields).utf8)
+        let (data, resp) = try await session.data(for: req)
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else { throw SpotifyAuthError.refreshFailed(status: status) }
+        let tok = try JSONDecoder().decode(TokenResponse.self, from: data)
+        if let r = tok.refresh_token { try keychain.set(r, for: .spotifyRefreshToken) }
+        cachedToken = tok.access_token
+        cachedExpiry = Date().addingTimeInterval(tok.expires_in - 60)
+        return tok.access_token
+    }
+
+    private static let unreserved = CharacterSet(charactersIn:
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    static func formEncode(_ items: [(String, String)]) -> String {
+        items.map { k, v in
+            "\(k)=\(v.addingPercentEncoding(withAllowedCharacters: unreserved) ?? v)"
+        }.joined(separator: "&")
+    }
+}
