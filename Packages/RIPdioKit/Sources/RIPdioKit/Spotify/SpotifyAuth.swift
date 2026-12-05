@@ -29,6 +29,12 @@ public struct PKCE: Sendable, Equatable {
     }
 }
 
+/// What `SpotifyAPI` needs from auth; lets tests inject a fake.
+public protocol SpotifyTokenProviding: Sendable {
+    func accessToken() async throws -> String
+    func invalidateAccessToken() async
+}
+
 public enum SpotifyAuthError: Error, Equatable, Sendable {
     case notSignedIn
     case stateMismatch
@@ -38,7 +44,7 @@ public enum SpotifyAuthError: Error, Equatable, Sendable {
 }
 
 /// Spotify Authorization Code + PKCE (public client, no secret). Tokens never leave memory/Keychain.
-public actor SpotifyAuth {
+public actor SpotifyAuth: SpotifyTokenProviding {
     public static let redirectURI = "http://127.0.0.1:43821/callback"
     public static let loopbackPort: UInt16 = 43821
     public static let scopes = "user-library-read user-library-modify user-follow-read playlist-read-private playlist-read-collaborative playlist-modify-private playlist-modify-public user-top-read user-read-recently-played user-read-playback-state user-modify-playback-state user-read-currently-playing"
@@ -104,6 +110,12 @@ public actor SpotifyAuth {
         refreshTask = task
         defer { refreshTask = nil }
         return try await task.value
+    }
+
+    /// Drops the cached access token so the next `accessToken()` refreshes (used after a 401).
+    public func invalidateAccessToken() {
+        cachedToken = nil
+        cachedExpiry = .distantPast
     }
 
     public func signOut() {

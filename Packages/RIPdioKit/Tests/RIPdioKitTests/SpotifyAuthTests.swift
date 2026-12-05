@@ -5,10 +5,10 @@ import Testing
 @Suite(.serialized) struct SpotifyAuthTests {
     static let scopes = "user-library-read user-library-modify user-follow-read playlist-read-private playlist-read-collaborative playlist-modify-private playlist-modify-public user-top-read user-read-recently-played user-read-playback-state user-modify-playback-state user-read-currently-playing"
 
-    func makeAuth() -> (SpotifyAuth, KeychainStore) {
-        StubURLProtocol.reset()
+    func makeAuth() -> (SpotifyAuth, KeychainStore, Stub) {
+        let stub = Stub()
         let kc = KeychainStore(service: "app.ripdio.tests.\(UUID().uuidString)")
-        return (SpotifyAuth(clientID: "cid123", keychain: kc, session: StubURLProtocol.makeSession()), kc)
+        return (SpotifyAuth(clientID: "cid123", keychain: kc, session: stub.session), kc, stub)
     }
 
     static func response(_ url: URL?, _ status: Int) -> HTTPURLResponse {
@@ -29,7 +29,7 @@ import Testing
     }
 
     @Test func authorizeURLContents() async throws {
-        let (auth, _) = makeAuth()
+        let (auth, _, _) = makeAuth()
         let url = await auth.authorizeURL(pkce: PKCE.make(), state: "st8")
         let s = url.absoluteString
         #expect(s.hasPrefix("https://accounts.spotify.com/authorize?"))
@@ -44,31 +44,31 @@ import Testing
     }
 
     @Test func accessTokenRefreshesStoresAndCaches() async throws {
-        let (auth, kc) = makeAuth()
+        let (auth, kc, stub) = makeAuth()
         try kc.set("r1", for: .spotifyRefreshToken)
         defer { kc.remove(.spotifyRefreshToken) }
-        StubURLProtocol.handler = { req in
+        stub.handler = { req in
             (Self.response(req.url, 200),
              Data(#"{"access_token":"a","expires_in":3600,"refresh_token":"r2"}"#.utf8))
         }
         let t = try await auth.accessToken()
         #expect(t == "a")
         #expect(kc.get(.spotifyRefreshToken) == "r2")
-        let body = String(decoding: StubURLProtocol.body(of: StubURLProtocol.requests[0]), as: UTF8.self)
+        let body = String(decoding: StubURLProtocol.body(of: stub.requests[0]), as: UTF8.self)
         #expect(body.contains("grant_type=refresh_token"))
         #expect(body.contains("refresh_token=r1"))
         #expect(body.contains("client_id=cid123"))
         #expect(!body.contains("client_secret"))
         // Second call served from cache: no new request.
         _ = try await auth.accessToken()
-        #expect(StubURLProtocol.requests.count == 1)
+        #expect(stub.requests.count == 1)
     }
 
     @Test func refreshKeepsOldTokenWhenNoneReturned() async throws {
-        let (auth, kc) = makeAuth()
+        let (auth, kc, stub) = makeAuth()
         try kc.set("r1", for: .spotifyRefreshToken)
         defer { kc.remove(.spotifyRefreshToken) }
-        StubURLProtocol.handler = { req in
+        stub.handler = { req in
             (Self.response(req.url, 200), Data(#"{"access_token":"a","expires_in":3600}"#.utf8))
         }
         _ = try await auth.accessToken()
@@ -76,10 +76,10 @@ import Testing
     }
 
     @Test func refresh400Throws() async throws {
-        let (auth, kc) = makeAuth()
+        let (auth, kc, stub) = makeAuth()
         try kc.set("r1", for: .spotifyRefreshToken)
         defer { kc.remove(.spotifyRefreshToken) }
-        StubURLProtocol.handler = { req in
+        stub.handler = { req in
             (Self.response(req.url, 400), Data(#"{"error":"invalid_grant"}"#.utf8))
         }
         await #expect(throws: SpotifyAuthError.refreshFailed(status: 400)) {
@@ -88,14 +88,14 @@ import Testing
     }
 
     @Test func notSignedInThrows() async {
-        let (auth, _) = makeAuth()
+        let (auth, _, _) = makeAuth()
         await #expect(throws: SpotifyAuthError.notSignedIn) {
             _ = try await auth.accessToken()
         }
     }
 
     @Test func signOutClearsTokens() async throws {
-        let (auth, kc) = makeAuth()
+        let (auth, kc, _) = makeAuth()
         try kc.set("r1", for: .spotifyRefreshToken)
         await auth.signOut()
         #expect(kc.get(.spotifyRefreshToken) == nil)
@@ -103,9 +103,9 @@ import Testing
     }
 
     @Test func signInHappyPath() async throws {
-        let (auth, kc) = makeAuth()
+        let (auth, kc, stub) = makeAuth()
         defer { kc.remove(.spotifyRefreshToken) }
-        StubURLProtocol.handler = { req in
+        stub.handler = { req in
             (Self.response(req.url, 200),
              Data(#"{"access_token":"acc","expires_in":3600,"refresh_token":"rNew"}"#.utf8))
         }
@@ -115,7 +115,7 @@ import Testing
             Task { await Self.hitCallback("code=thecode&state=\(state)") }
         })
         #expect(kc.get(.spotifyRefreshToken) == "rNew")
-        let body = String(decoding: StubURLProtocol.body(of: StubURLProtocol.requests[0]), as: UTF8.self)
+        let body = String(decoding: StubURLProtocol.body(of: stub.requests[0]), as: UTF8.self)
         #expect(body.contains("grant_type=authorization_code"))
         #expect(body.contains("code=thecode"))
         #expect(body.contains("code_verifier="))
@@ -124,7 +124,7 @@ import Testing
     }
 
     @Test func signInStateMismatch() async throws {
-        let (auth, _) = makeAuth()
+        let (auth, _, _) = makeAuth()
         await #expect(throws: SpotifyAuthError.stateMismatch) {
             try await auth.signIn(openURL: { _ in
                 Task { await Self.hitCallback("code=c&state=WRONG") }
@@ -133,7 +133,7 @@ import Testing
     }
 
     @Test func signInDenied() async throws {
-        let (auth, _) = makeAuth()
+        let (auth, _, _) = makeAuth()
         await #expect(throws: SpotifyAuthError.denied("access_denied")) {
             try await auth.signIn(openURL: { url in
                 let state = URLComponents(url: url, resolvingAgainstBaseURL: false)!

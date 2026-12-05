@@ -1,0 +1,47 @@
+{
+  "href": "https://api.spotify.com/v1/me/albums?offset=0&limit=50",
+  "limit": 50,
+  "next": null,
+  "offset": 0,
+  "previous": null,
+  "total": 2,
+  "items": [
+    {
+      "added_at": "2026-03-01T12:00:00Z",
+      "album": {
+        "album_type": "album",
+        "total_tracks": 11,
+        "id": "alb1",
+        "uri": "spotify:album:alb1",
+        "name": "Hand Written One",
+        "release_date": "2014-05-27",
+        "release_date_precision": "day",
+        "images": [
+          {"url": "https://img.example/alb1-640.jpg", "height": 640, "width": 640},
+          {"url": "https://img.example/alb1-300.jpg", "height": 300, "width": 300}
+        ],
+        "artists": [
+          {"id": "art1", "name": "Artist One", "uri": "spotify:artist:art1", "type": "artist"}
+        ],
+        "external_ids": {"upc": "00602547000001"}
+      }
+    },
+    {
+      "added_at": "2026-03-02T08:30:00Z",
+      "album": {
+        "album_type": "single",
+        "total_tracks": 1,
+        "id": "alb2",
+        "uri": "spotify:album:alb2",
+        "name": "Hand Written Two",
+        "release_date": "2019",
+        "release_date_precision": "year",
+        "images": [],
+        "artists": [
+          {"id": "art2", "name": "Artist Two", "uri": "spotify:artist:art2", "type": "artist"},
+          {"id": "art3", "name": "Artist Three", "uri": "spotify:artist:art3", "type": "artist"}
+        ]
+      }
+    }
+  ]
+}

@@ -1,30 +1,44 @@
 import Foundation
 
-/// URLProtocol stub for network-free tests. Handler and recorded requests are static and
-/// lock-protected, so suites that use it must be `.serialized`.
-final class StubURLProtocol: URLProtocol, @unchecked Sendable {
+/// One isolated stub: its own handler and request log, routed by a unique `X-Stub-ID` header
+/// carried on its session. Suites using different stubs may run in parallel safely.
+final class Stub: @unchecked Sendable {
     typealias Handler = @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)
 
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var _handler: Handler?
-    nonisolated(unsafe) private static var _requests: [URLRequest] = []
+    let id = UUID().uuidString
+    private let lock = NSLock()
+    private var _handler: Handler?
+    private var _requests: [URLRequest] = []
 
-    static var handler: Handler? {
+    var handler: Handler? {
         get { lock.withLock { _handler } }
         set { lock.withLock { _handler = newValue } }
     }
 
-    static var requests: [URLRequest] { lock.withLock { _requests } }
+    var requests: [URLRequest] { lock.withLock { _requests } }
 
-    static func reset() {
-        lock.withLock { _handler = nil; _requests = [] }
-    }
-
-    /// Ephemeral session routed through this stub.
-    static func makeSession() -> URLSession {
+    /// Ephemeral session routed to this stub only.
+    lazy var session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubURLProtocol.self]
+        config.httpAdditionalHeaders = [StubURLProtocol.header: id]
+        StubURLProtocol.register(self)
         return URLSession(configuration: config)
+    }()
+
+    fileprivate func record(_ request: URLRequest) -> Handler? {
+        lock.withLock { _requests.append(request); return _handler }
+    }
+}
+
+final class StubURLProtocol: URLProtocol, @unchecked Sendable {
+    static let header = "X-Stub-ID"
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var stubs: [String: Stub] = [:]
+
+    fileprivate static func register(_ stub: Stub) {
+        lock.withLock { stubs[stub.id] = stub }
     }
 
     /// Body of a request, read from `httpBody` or `httpBodyStream`.
@@ -46,11 +60,9 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        let h = Self.lock.withLock { () -> Handler? in
-            Self._requests.append(request)
-            return Self._handler
-        }
-        guard let h else {
+        let id = request.value(forHTTPHeaderField: Self.header)
+        let stub = id.flatMap { key in Self.lock.withLock { Self.stubs[key] } }
+        guard let h = stub?.record(request) else {
             client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
             return
         }
