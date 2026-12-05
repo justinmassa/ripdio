@@ -19,7 +19,8 @@ public final class LoopbackServer: @unchecked Sendable {
     private var isReady = false
     private var startError: Error?
     private var callbackWaiter: CheckedContinuation<URLComponents, Error>?
-    private var pendingResult: Result<URLComponents, Error>?
+    /// First outcome (callback, timeout or cancellation). Once set it never changes.
+    private var settled: Result<URLComponents, Error>?
 
     public init(port: UInt16 = 43821, timeout: TimeInterval = 300) {
         self.port = port
@@ -39,8 +40,7 @@ public final class LoopbackServer: @unchecked Sendable {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<URLComponents, Error>) in
                 queue.async {
-                    if let r = self.pendingResult {
-                        self.pendingResult = nil
+                    if let r = self.settled {
                         cont.resume(with: r)
                     } else {
                         self.callbackWaiter = cont
@@ -56,7 +56,7 @@ public final class LoopbackServer: @unchecked Sendable {
     }
 
     private func startLocked(_ cont: CheckedContinuation<Void, Error>) {
-        if isReady { cont.resume(); return }
+        if settled != nil || isReady { cont.resume(); return }
         if let startError { cont.resume(throwing: startError); return }
         readyWaiters.append(cont)
         guard listener == nil else { return }
@@ -116,19 +116,19 @@ public final class LoopbackServer: @unchecked Sendable {
         conn.send(content: Data(head.utf8) + payload, completion: .contentProcessed { _ in conn.cancel() })
     }
 
-    /// Delivers the first result (callback, timeout or cancellation) and shuts the listener down.
+    /// Records the first result (callback, timeout or cancellation), wakes any waiter and shuts the listener down.
     private func finishLocked(_ result: Result<URLComponents, Error>) {
-        guard listener != nil, pendingResult == nil else { return }
+        guard settled == nil else { return }
+        settled = result
         if let w = callbackWaiter {
             callbackWaiter = nil
             w.resume(with: result)
-        } else if case .success = result {
-            pendingResult = result
         }
-        // Stop accepting further connections once settled.
+        // Release anyone still waiting for the bind; they will find `settled` and return it.
+        let ws = readyWaiters; readyWaiters = []
+        ws.forEach { $0.resume() }
         listener?.cancel()
         listener = nil
         isReady = false
-        startError = LoopbackError.cancelled
     }
 }

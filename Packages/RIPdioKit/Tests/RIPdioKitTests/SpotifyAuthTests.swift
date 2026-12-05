@@ -173,3 +173,37 @@ import Testing
         #expect(body.contains("You can close this tab"))
     }
 }
+
+@Suite struct LoopbackServerRaceTests {
+    @Test func cancelledTaskThrowsPromptly() async throws {
+        let server = LoopbackServer(port: 43823, timeout: 30)
+        let started = Date()
+        let task = Task { try await server.waitForCallback() }
+        task.cancel()  // before the body has a chance to run
+        await #expect(throws: LoopbackError.cancelled) { _ = try await task.value }
+        #expect(Date().timeIntervalSince(started) < 5)
+    }
+
+    @Test func alreadyCancelledParentThrowsPromptly() async throws {
+        let server = LoopbackServer(port: 43824, timeout: 30)
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await server.waitForCallback()
+        }
+        await #expect(throws: LoopbackError.cancelled) { _ = try await task.value }
+    }
+
+    @Test func callbackBeforeWaitIsStillReturned() async throws {
+        let server = LoopbackServer(port: 43825, timeout: 30)
+        try await server.start()
+        let (_, resp) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:43825/callback?code=early&state=s")!)
+        #expect((resp as? HTTPURLResponse)?.statusCode == 200)
+        let c = try await server.waitForCallback()
+        #expect(c.queryItems?.first { $0.name == "code" }?.value == "early")
+    }
+
+    @Test func timeoutFiresAndThrows() async throws {
+        let server = LoopbackServer(port: 43826, timeout: 0.3)
+        await #expect(throws: LoopbackError.timedOut) { _ = try await server.waitForCallback() }
+    }
+}
