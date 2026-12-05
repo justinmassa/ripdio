@@ -36,13 +36,21 @@ public actor ConnectEngine: PlaybackEngine {
     }
 
     public func prepare() async throws -> Device {
-        if let d = try await findLocal() { return remember(d) }
+        deviceID = nil
+        var current = try await api.devices()
+        if let d = byName(current) { return remember(d) }
         guard launcher.isInstalled() else { throw PlaybackEngineError.spotifyNotInstalled }
         try await launcher.launchHidden()
         for _ in 0..<Self.waitSeconds {
             await sleep(.seconds(1))
-            if let d = try await findLocal() { return remember(d) }
+            current = try await api.devices()
+            if let d = byName(current) { return remember(d) }
         }
+        // No name match after the full wait: settle for another desktop Computer, never the Web Player.
+        if let d = current.first(where: {
+            $0.id != nil && $0.type.caseInsensitiveCompare("Computer") == .orderedSame
+                && !$0.name.localizedCaseInsensitiveContains("Web Player")
+        }) { return remember(d) }
         throw PlaybackEngineError.deviceNotFound(waitedSeconds: Self.waitSeconds)
     }
 
@@ -68,18 +76,17 @@ public actor ConnectEngine: PlaybackEngine {
 
     private func remember(_ d: Device) -> Device { deviceID = d.id; return d }
 
-    private func findLocal() async throws -> Device? {
-        let all = try await api.devices().filter { $0.id != nil }
-        return all.first { $0.name == localDeviceName && !localDeviceName.isEmpty }
-            ?? all.first { $0.type.caseInsensitiveCompare("Computer") == .orderedSame }
+    private func byName(_ devices: [Device]) -> Device? {
+        guard !localDeviceName.isEmpty else { return nil }
+        return devices.first { $0.id != nil && $0.name == localDeviceName }
     }
 
-    /// Runs `body` against the local device ID; on `noActiveDevice`, re-prepares once and retries.
+    /// Runs `body` against the local device ID; on `noActiveDevice` or `notFound` (stale device ID), re-prepares once and retries.
     private func withDeviceRetry(_ body: (String) async throws -> Void) async throws {
         let id = try await currentDeviceID()
         do {
             try await body(id)
-        } catch SpotifyError.noActiveDevice {
+        } catch let e as SpotifyError where e == .noActiveDevice || e == .notFound {
             deviceID = nil
             try await body(try await currentDeviceID())
         }

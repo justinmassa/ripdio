@@ -77,11 +77,32 @@ actor FakePlayerAPI: SpotifyPlayerAPI {
         #expect(log.durations == [.seconds(1), .seconds(1)])
     }
 
-    @Test func fallsBackToComputerTypeWhenNoNameMatch() async throws {
+    @Test func nonMatchingComputerNotSelectedBeforeLaunching() async throws {
         let other = device("c9", "Some Computer", "Computer")
-        let api = FakePlayerAPI(deviceLists: [[device("ph", "iPhone", "Smartphone"), other]])
-        let d = try await engine(api).prepare()
+        let api = FakePlayerAPI(deviceLists: [[other], [other], [mac]])
+        let launcher = FakeLauncher()
+        let d = try await engine(api, launcher).prepare()
+        #expect(d.id == "mac1")
+        #expect(launcher.launches == 1)
+    }
+
+    @Test func fallsBackToComputerOnlyAfterWait() async throws {
+        let other = device("c9", "Some Computer", "Computer")
+        let api = FakePlayerAPI(deviceLists: [[other]])
+        let launcher = FakeLauncher()
+        let log = EngineSleepLog()
+        let d = try await engine(api, launcher, log).prepare()
         #expect(d.id == "c9")
+        #expect(launcher.launches == 1)
+        #expect(log.durations.count == 10)
+    }
+
+    @Test func webPlayerNeverSelected() async throws {
+        let web = device("w1", "Web Player (Chrome)", "Computer")
+        let api = FakePlayerAPI(deviceLists: [[web]])
+        await #expect(throws: PlaybackEngineError.deviceNotFound(waitedSeconds: 10)) {
+            _ = try await engine(api).prepare()
+        }
     }
 
     @Test func throwsDeviceNotFoundAfterTenSeconds() async throws {
@@ -123,14 +144,16 @@ actor FakePlayerAPI: SpotifyPlayerAPI {
         #expect(calls[0].deviceID == "mac1")
     }
 
-    @Test func noActiveDeviceRetriesOnceAfterReprepare() async throws {
-        let api = FakePlayerAPI(deviceLists: [[mac]])
-        await api.setPlayErrors([.noActiveDevice])
+    @Test(arguments: [SpotifyError.noActiveDevice, SpotifyError.notFound])
+    func staleDeviceRetriesOnceWithNewDeviceID(error: SpotifyError) async throws {
+        let newMac = device("mac2", "Test MacBook")
+        let api = FakePlayerAPI(deviceLists: [[mac], [newMac]])
+        await api.setPlayErrors([error])
         let e = engine(api)
         try await e.play(trackURIs: ["spotify:track:a"], startMs: 0)
-        let n = await api.playCalls.count
+        let calls = await api.playCalls
+        #expect(calls.map(\.deviceID) == ["mac1", "mac2"])
         let d = await api.devicesCalls
-        #expect(n == 2)
         #expect(d == 2)
     }
 
