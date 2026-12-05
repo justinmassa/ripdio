@@ -1,0 +1,94 @@
+import Foundation
+
+/// The player calls ConnectEngine uses. `SpotifyAPI` conforms; tests use a fake.
+public protocol SpotifyPlayerAPI: Sendable {
+    func devices() async throws -> [Device]
+    func playbackState() async throws -> PlaybackState?
+    func transfer(to deviceID: String, play: Bool) async throws
+    func play(deviceID: String?, contextURI: String?, offsetURI: String?,
+              uris: [String]?, positionMs: Int?) async throws
+    func pause() async throws
+    func resume() async throws
+    func seek(ms: Int) async throws
+    func volume(percent: Int) async throws
+}
+
+extension SpotifyAPI: SpotifyPlayerAPI {}
+
+/// Remote-controls the official Spotify Mac app (kept hidden) over Spotify Connect.
+public actor ConnectEngine: PlaybackEngine {
+    private static let waitSeconds = 10
+
+    private let api: any SpotifyPlayerAPI
+    private let launcher: any SpotifyAppLaunching
+    private let localDeviceName: String
+    private let sleep: @Sendable (Duration) async -> Void
+    private var deviceID: String?
+
+    public init(api: any SpotifyPlayerAPI,
+                launcher: any SpotifyAppLaunching = SpotifyAppLauncher(),
+                localDeviceName: String = Host.current().localizedName ?? "",
+                sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
+        self.api = api
+        self.launcher = launcher
+        self.localDeviceName = localDeviceName
+        self.sleep = sleep
+    }
+
+    public func prepare() async throws -> Device {
+        if let d = try await findLocal() { return remember(d) }
+        guard launcher.isInstalled() else { throw PlaybackEngineError.spotifyNotInstalled }
+        try await launcher.launchHidden()
+        for _ in 0..<Self.waitSeconds {
+            await sleep(.seconds(1))
+            if let d = try await findLocal() { return remember(d) }
+        }
+        throw PlaybackEngineError.deviceNotFound(waitedSeconds: Self.waitSeconds)
+    }
+
+    public func play(trackURIs: [String], startMs: Int) async throws {
+        try await withDeviceRetry { id in
+            try await api.play(deviceID: id, contextURI: nil, offsetURI: nil,
+                               uris: trackURIs, positionMs: startMs)
+        }
+    }
+
+    public func pause() async throws { try await api.pause() }
+    public func resume() async throws { try await api.resume() }
+    public func seek(ms: Int) async throws { try await api.seek(ms: ms) }
+    public func setVolume(_ percent: Int) async throws { try await api.volume(percent: percent) }
+    public func state() async throws -> PlaybackState? { try await api.playbackState() }
+    public func devices() async throws -> [Device] { try await api.devices() }
+
+    public func transferHere() async throws {
+        try await withDeviceRetry { id in try await api.transfer(to: id, play: true) }
+    }
+
+    // MARK: - Private
+
+    private func remember(_ d: Device) -> Device { deviceID = d.id; return d }
+
+    private func findLocal() async throws -> Device? {
+        let all = try await api.devices().filter { $0.id != nil }
+        return all.first { $0.name == localDeviceName && !localDeviceName.isEmpty }
+            ?? all.first { $0.type.caseInsensitiveCompare("Computer") == .orderedSame }
+    }
+
+    /// Runs `body` against the local device ID; on `noActiveDevice`, re-prepares once and retries.
+    private func withDeviceRetry(_ body: (String) async throws -> Void) async throws {
+        let id = try await currentDeviceID()
+        do {
+            try await body(id)
+        } catch SpotifyError.noActiveDevice {
+            deviceID = nil
+            try await body(try await currentDeviceID())
+        }
+    }
+
+    private func currentDeviceID() async throws -> String {
+        if let deviceID { return deviceID }
+        let d = try await prepare()
+        // findLocal only returns devices with an ID.
+        return d.id ?? ""
+    }
+}
