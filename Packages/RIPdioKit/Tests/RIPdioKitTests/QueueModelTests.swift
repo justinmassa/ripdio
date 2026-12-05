@@ -171,6 +171,32 @@ private func item(_ name: String, tracks n: Int) -> QueueItem {
         #expect(q.repeatMode == .track)
     }
 
+    @Test func advanceSkipsEmptyItemsInUpNext() {
+        var q = QueueModel()
+        let a = item("A", tracks: 1), b = item("B", tracks: 2)
+        let empty = QueueItem(kind: .station(StationSeed(kind: .youFM, adventurousness: 0.5)), title: "E", trackURIs: [])
+        q.playNow(a); q.playLater(empty); q.playLater(b)
+        #expect(q.advance() == "spotify:track:B1")
+        #expect(q.current == b)
+        #expect(q.history == [empty, a])
+        #expect(q.upNext.isEmpty)
+    }
+
+    @Test func skipUnplayableSkipsEmptyItems() {
+        var q = QueueModel()
+        let empty = QueueItem(kind: .album(id: "E"), title: "E", trackURIs: [])
+        q.playNow(item("A", tracks: 1)); q.playLater(empty); q.playLater(item("B", tracks: 1))
+        #expect(q.skipUnplayable() == "spotify:track:B1")
+    }
+
+    @Test func trailingEmptyItemsEndTheQueueCleanly() {
+        var q = QueueModel()
+        let empty = QueueItem(kind: .album(id: "E"), title: "E", trackURIs: [])
+        q.playNow(item("A", tracks: 1)); q.playLater(empty)
+        #expect(q.advance() == nil)
+        #expect(q.current == nil && q.upNext.isEmpty)
+    }
+
     @Test func moveRemoveMoveToTop() {
         var q = QueueModel()
         let a = item("A", tracks: 1), b = item("B", tracks: 1), c = item("C", tracks: 1), d = item("D", tracks: 1)

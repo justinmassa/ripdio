@@ -176,11 +176,20 @@ public struct QueueModel: Codable, Equatable, Sendable {
         return Array(item.trackURIs.indices)
     }
 
+    /// Pops upNext until an item with at least one track becomes current; empty items
+    /// (e.g. an unfilled station) go to history. Returns nil only when upNext is exhausted.
     private mutating func startNextFromUpNext(using g: inout some RandomNumberGenerator) -> String? {
-        guard !upNext.isEmpty else { return nil }
-        let next = upNext.removeFirst()
-        start(next, at: resumeIndices.removeValue(forKey: next.id), using: &g)
-        return currentTrackURI
+        while !upNext.isEmpty {
+            let next = upNext.removeFirst()
+            let resume = resumeIndices.removeValue(forKey: next.id)
+            if next.trackURIs.isEmpty {
+                history.insert(next, at: 0)
+                continue
+            }
+            start(next, at: resume, using: &g)
+            return currentTrackURI
+        }
+        return nil
     }
 
     /// Makes `item` current at `index` (or its first track in play order), generating its shuffle order.
