@@ -1,0 +1,206 @@
+import Foundation
+
+/// RIPdio's own album-first queue. Items are whole albums, playlists, tracks or stations;
+/// Spotify is fed one track URI at a time via `advance()` / `back()`.
+public struct QueueModel: Codable, Equatable, Sendable {
+    public private(set) var current: QueueItem?
+    /// Track index (into `current.trackURIs`) currently playing.
+    public private(set) var currentIndex: Int = 0
+    public private(set) var upNext: [QueueItem] = []
+    public private(set) var history: [QueueItem] = []
+    public private(set) var shuffle: Bool = false
+    public var repeatMode: QueueRepeatMode = .off
+
+    /// Permutation of the current item's track indices; empty unless shuffle is on.
+    /// Stored so a shuffled item keeps its order across relaunch.
+    public private(set) var shuffleOrder: [Int] = []
+    /// Track index to resume at when an interrupted item (Cmd-click) comes back.
+    private var resumeIndices: [UUID: Int] = [:]
+
+    public init() {}
+
+    public var currentTrackURI: String? {
+        guard let current, current.trackURIs.indices.contains(currentIndex) else { return nil }
+        return current.trackURIs[currentIndex]
+    }
+
+    // MARK: - Adding
+
+    /// Play B now. The previous current item goes to the front of history; upNext is unchanged.
+    public mutating func playNow(_ item: QueueItem) {
+        var g = SystemRandomNumberGenerator()
+        playNow(item, using: &g)
+    }
+    public mutating func playNow(_ item: QueueItem, using g: inout some RandomNumberGenerator) {
+        if let c = current {
+            history.insert(c, at: 0)
+            resumeIndices[c.id] = nil
+        }
+        start(item, at: nil, using: &g)
+    }
+
+    /// Cmd-click: play B now, then resume the interrupted item at the track it was on.
+    public mutating func playNowThenResume(_ item: QueueItem) {
+        var g = SystemRandomNumberGenerator()
+        playNowThenResume(item, using: &g)
+    }
+    public mutating func playNowThenResume(_ item: QueueItem, using g: inout some RandomNumberGenerator) {
+        if let c = current {
+            upNext.insert(c, at: 0)
+            resumeIndices[c.id] = currentIndex
+        }
+        start(item, at: nil, using: &g)
+    }
+
+    /// Shift-click: put B first in upNext. If nothing is current, B becomes current.
+    public mutating func addToTop(_ item: QueueItem) {
+        var g = SystemRandomNumberGenerator()
+        addToTop(item, using: &g)
+    }
+    public mutating func addToTop(_ item: QueueItem, using g: inout some RandomNumberGenerator) {
+        if current == nil { start(item, at: nil, using: &g) } else { upNext.insert(item, at: 0) }
+    }
+
+    /// Append to upNext. If nothing is current, B becomes current.
+    public mutating func playLater(_ item: QueueItem) {
+        var g = SystemRandomNumberGenerator()
+        playLater(item, using: &g)
+    }
+    public mutating func playLater(_ item: QueueItem, using g: inout some RandomNumberGenerator) {
+        if current == nil { start(item, at: nil, using: &g) } else { upNext.append(item) }
+    }
+
+    // MARK: - Editing upNext
+
+    /// Same semantics as SwiftUI's `move(fromOffsets:toOffset:)`.
+    public mutating func move(fromOffsets source: IndexSet, toOffset destination: Int) {
+        let valid = source.filter { upNext.indices.contains($0) }
+        guard !valid.isEmpty else { return }
+        let moving = valid.sorted().map { upNext[$0] }
+        let below = valid.filter { $0 < destination }.count
+        for i in valid.sorted(by: >) { upNext.remove(at: i) }
+        let target = max(0, min(upNext.count, destination - below))
+        upNext.insert(contentsOf: moving, at: target)
+    }
+
+    /// Removes an item from upNext. The current item is not affected.
+    public mutating func remove(id: UUID) {
+        upNext.removeAll { $0.id == id }
+        resumeIndices[id] = nil
+    }
+
+    public mutating func moveToTop(id: UUID) {
+        guard let i = upNext.firstIndex(where: { $0.id == id }) else { return }
+        upNext.insert(upNext.remove(at: i), at: 0)
+    }
+
+    // MARK: - Shuffle
+
+    public mutating func setShuffle(_ on: Bool) {
+        var g = SystemRandomNumberGenerator()
+        setShuffle(on, using: &g)
+    }
+    /// Turning shuffle on mid-item keeps the current track first.
+    public mutating func setShuffle(_ on: Bool, using g: inout some RandomNumberGenerator) {
+        shuffle = on
+        if on, let current, !current.trackURIs.isEmpty {
+            shuffleOrder = Self.permutation(count: current.trackURIs.count, first: currentIndex, using: &g)
+        } else {
+            shuffleOrder = []
+        }
+    }
+
+    // MARK: - Transport
+
+    /// Next track URI to play, or nil at the very end (current moves to history).
+    @discardableResult
+    public mutating func advance() -> String? {
+        var g = SystemRandomNumberGenerator()
+        return advance(using: &g)
+    }
+    @discardableResult
+    public mutating func advance(using g: inout some RandomNumberGenerator) -> String? {
+        guard let c = current else {
+            return startNextFromUpNext(using: &g)
+        }
+        if repeatMode == .track { return currentTrackURI }
+        let order = playOrder(for: c)
+        if let pos = order.firstIndex(of: currentIndex), pos + 1 < order.count {
+            currentIndex = order[pos + 1]
+            return currentTrackURI
+        }
+        // End of item.
+        if repeatMode == .item, !c.trackURIs.isEmpty {
+            start(c, at: nil, using: &g)
+            return currentTrackURI
+        }
+        history.insert(c, at: 0)
+        resumeIndices[c.id] = nil
+        current = nil
+        currentIndex = 0
+        shuffleOrder = []
+        return startNextFromUpNext(using: &g)
+    }
+
+    /// Previous track in the current item; at the first track it returns the current URI (restart).
+    /// Never pulls from history.
+    @discardableResult
+    public mutating func back() -> String? {
+        guard let c = current else { return nil }
+        let order = playOrder(for: c)
+        if let pos = order.firstIndex(of: currentIndex), pos > 0 {
+            currentIndex = order[pos - 1]
+        }
+        return currentTrackURI
+    }
+
+    /// Call when the current track can't be played. Moves on without removing any later items.
+    @discardableResult
+    public mutating func skipUnplayable() -> String? {
+        var g = SystemRandomNumberGenerator()
+        return skipUnplayable(using: &g)
+    }
+    @discardableResult
+    public mutating func skipUnplayable(using g: inout some RandomNumberGenerator) -> String? {
+        // A broken track must never loop on itself under repeat-track.
+        let saved = repeatMode
+        if saved == .track { repeatMode = .off }
+        defer { if saved == .track { repeatMode = .track } }
+        return advance(using: &g)
+    }
+
+    // MARK: - Internals
+
+    private func playOrder(for item: QueueItem) -> [Int] {
+        if shuffle, shuffleOrder.count == item.trackURIs.count { return shuffleOrder }
+        return Array(item.trackURIs.indices)
+    }
+
+    private mutating func startNextFromUpNext(using g: inout some RandomNumberGenerator) -> String? {
+        guard !upNext.isEmpty else { return nil }
+        let next = upNext.removeFirst()
+        start(next, at: resumeIndices.removeValue(forKey: next.id), using: &g)
+        return currentTrackURI
+    }
+
+    /// Makes `item` current at `index` (or its first track in play order), generating its shuffle order.
+    private mutating func start(_ item: QueueItem, at index: Int?, using g: inout some RandomNumberGenerator) {
+        current = item
+        let count = item.trackURIs.count
+        let resume = index.flatMap { (0..<count).contains($0) ? $0 : nil }
+        if shuffle, count > 0 {
+            shuffleOrder = Self.permutation(count: count, first: resume, using: &g)
+            currentIndex = shuffleOrder[0]
+        } else {
+            shuffleOrder = []
+            currentIndex = resume ?? 0
+        }
+    }
+
+    private static func permutation(count: Int, first: Int?, using g: inout some RandomNumberGenerator) -> [Int] {
+        var rest = Array(0..<count)
+        if let first { rest.remove(at: first) }
+        rest.shuffle(using: &g)
+        return (first.map { [$0] } ?? []) + rest
+    }
+}
