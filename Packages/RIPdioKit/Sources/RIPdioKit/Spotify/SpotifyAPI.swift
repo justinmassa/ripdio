@@ -49,7 +49,7 @@ public actor SpotifyAPI {
     public func setSaved(_ uris: [String], saved: Bool) async throws {
         for chunk in uris.chunked(Self.libraryBatch) {
             try await sendVoid(Request(method: saved ? "PUT" : "DELETE", path: "/me/library",
-                                       body: ["uris": chunk]))
+                                       query: ["uris": chunk.joined(separator: ",")]))
         }
     }
 

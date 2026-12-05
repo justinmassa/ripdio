@@ -270,7 +270,7 @@ final class SleepLog: @unchecked Sendable {
         #expect(q["offset"] == "0" && q["limit"] == "50")
     }
 
-    @Test func setSavedUsesLibraryEndpointWithBody() async throws {
+    @Test func setSavedUsesLibraryEndpointWithQuery() async throws {
         let r = rig()
         r.stub.handler = { req in (Self.ok(req), Data()) }
         try await r.api.setSaved(["spotify:album:a", "spotify:track:t"], saved: true)
@@ -278,8 +278,9 @@ final class SleepLog: @unchecked Sendable {
         let put = r.stub.requests[0], del = r.stub.requests[1]
         #expect(put.httpMethod == "PUT" && del.httpMethod == "DELETE")
         #expect(put.url?.path == "/v1/me/library")
-        let body = try JSONSerialization.jsonObject(with: StubURLProtocol.body(of: put)) as? [String: Any]
-        #expect(body?["uris"] as? [String] == ["spotify:album:a", "spotify:track:t"])
+        #expect(Self.query(put)["uris"] == "spotify:album:a,spotify:track:t")
+        #expect(Self.query(del)["uris"] == "spotify:album:a")
+        #expect(StubURLProtocol.body(of: put).isEmpty && StubURLProtocol.body(of: del).isEmpty)
     }
 
     @Test func setSavedChunksAt40() async throws {
