@@ -51,20 +51,26 @@ public actor SpotifyStationCatalog: StationCatalog {
         try Task.checkCancellation()
         let spotify = self.spotify
         let albums = try await limiter.run { try await spotify.artistAlbums(id: id, groups: [.album, .single], offset: 0) }
-        var out: [StationTrack] = []
-        for album in albums.items.prefix(albumLimit) {
-            try Task.checkCancellation()
-            let page: Page<Track>
-            do {
-                page = try await limiter.run { try await spotify.albumTracks(id: album.id, offset: 0) }
-            } catch {
-                if isCancellation(error) { throw CancellationError() }
-                continue   // one album failing leaves the others
+        // Albums are fetched together (the limiter keeps four in flight) and kept in album order.
+        let wanted = Array(albums.items.prefix(albumLimit))
+        let pages = try await withThrowingTaskGroup(of: (Int, [Track]).self) { group in
+            for (i, album) in wanted.enumerated() {
+                group.addTask {
+                    do {
+                        return (i, try await self.limiter.run { try await spotify.albumTracks(id: album.id, offset: 0) }.items)
+                    } catch {
+                        if isCancellation(error) { throw CancellationError() }
+                        return (i, [])   // one album failing leaves the others
+                    }
+                }
             }
-            out += page.items
-                .filter { $0.isPlayable != false && !$0.uri.hasPrefix("spotify:local:") }
-                .map { StationTrack(uri: $0.uri, artist: name) }
+            var all = [[Track]](repeating: [], count: wanted.count)
+            for try await (i, tracks) in group { all[i] = tracks }
+            return all
         }
+        let out = pages.flatMap { $0 }
+            .filter { $0.isPlayable != false && !$0.uri.hasPrefix("spotify:local:") }
+            .map { StationTrack(uri: $0.uri, artist: name) }
         return out
     }
 }

@@ -67,6 +67,9 @@ public final class PlaybackCoordinator {
     @ObservationIgnored var saveTask: Task<Void, Never>?
     /// Station items being refilled right now, so none is fetched for twice at once.
     @ObservationIgnored var refillTasks: [UUID: Task<Void, Never>] = [:]
+    /// The AutoPlay build in progress. It runs outside the action chain; any user action cancels it.
+    @ObservationIgnored var autoPlayTask: Task<Void, Never>?
+    @ObservationIgnored private var autoPlayGeneration = 0
 
     public init(engine: any PlaybackEngine,
                 queueStore: QueueStore = QueueStore(),
@@ -297,6 +300,7 @@ public final class PlaybackCoordinator {
     }
 
     private func userActed() {
+        cancelAutoPlayBuild()
         suspended = false
         lastError = nil
         retryPending = false
@@ -327,20 +331,48 @@ public final class PlaybackCoordinator {
     // MARK: - Driving Spotify
 
     private func advanceAndPlay() async {
-        var uri = queue.advance(using: &rng)
-        if uri == nil, settings.autoPlay,
-           let item = await autoPlayProvider?() {
-            queue.playNow(item, using: &rng)
-            uri = queue.currentTrackURI
-        }
+        let uri = queue.advance(using: &rng)
         scheduleSave()
         refillStationsIfNeeded()
         guard uri != nil else {
             isPlaying = false
             sentURI = nil
+            startAutoPlayBuild()
             return
         }
         await playCurrent()
+    }
+
+    /// The queue ran out: build an AutoPlay item on its own task so every other action stays
+    /// responsive. It plays only if, when the build lands, the queue is still empty and the user
+    /// hasn't acted since (any user action cancels it).
+    private func startAutoPlayBuild() {
+        cancelAutoPlayBuild()
+        guard settings.autoPlay, let provider = autoPlayProvider else { return }
+        let generation = autoPlayGeneration
+        autoPlayTask = Task { [weak self] in
+            let item = await provider()
+            guard let self, !Task.isCancelled, let item, !item.trackURIs.isEmpty else { return }
+            let play = self.enqueue { c in
+                guard c.autoPlayGeneration == generation, c.queue.current == nil, c.queue.upNext.isEmpty else { return }
+                c.queue.playNow(item, using: &c.rng)
+                c.scheduleSave()
+                c.refillStationsIfNeeded()
+                await c.playCurrent()
+            }
+            await play.value
+        }
+    }
+
+    private func cancelAutoPlayBuild() {
+        autoPlayGeneration += 1
+        autoPlayTask?.cancel()
+        autoPlayTask = nil
+    }
+
+    /// URIs AutoPlay must not repeat: the item that just ended.
+    public var autoPlayExclusions: Set<String> {
+        Set(queue.history.first?.trackURIs ?? [])
     }
 
     // MARK: - Stations

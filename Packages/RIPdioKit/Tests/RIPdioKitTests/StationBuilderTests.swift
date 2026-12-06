@@ -26,9 +26,15 @@ final class FakeStationResolver: StationTrackResolving, @unchecked Sendable {
     var miss: Set<String> = []
     var failing: Set<String> = []
     var calls: [String] { lock.withLock { _calls } }
+    var delay: Duration = .zero
+    private var inFlight = 0
+    private var _peak = 0
+    var peak: Int { lock.withLock { _peak } }
     func resolveStationTrack(artist: String, title: String) async -> StationTrackResolution {
         let key = "\(artist)|\(title)"
-        lock.withLock { _calls.append(key) }
+        lock.withLock { _calls.append(key); inFlight += 1; _peak = max(_peak, inFlight) }
+        defer { lock.withLock { inFlight -= 1 } }
+        if delay > .zero { try? await Task.sleep(for: delay) }
         if failing.contains(key) { return .failed }
         if miss.contains(key) { return .miss }
         return .found(StationTrack(uri: "spotify:track:\(key)", artist: artist))
@@ -73,7 +79,7 @@ struct World {
     }
 
     static func isKnown(_ artist: String) -> Bool { artist == seed || libraryArtists.contains(artist) }
-    static func isSimilar(_ artist: String) -> Bool { artist.hasPrefix("S") }
+    static func isSimilar(_ artist: String) -> Bool { artist.hasPrefix("S") && artist != seed }
 }
 
 private func seed(_ a: Double) -> StationSeed { StationSeed(kind: .artist(name: World.seed), adventurousness: a) }
@@ -235,6 +241,21 @@ private func run(_ b: StationBuilder, seed: StationSeed, batches: Int, size: Int
         }
     }
 
+    @Test func resolvesSeveralCandidatesAtOnceButNeverMoreThanFour() async throws {
+        let resolver = FakeStationResolver()
+        resolver.delay = .milliseconds(20)
+        let b = World.builder(resolver: resolver)
+        let blocked = Set(World.tracks.prefix(4).map { "spotify:track:Seed|\($0)" })
+        var all: [String] = []
+        for _ in 0..<3 { all += try await b.nextBatch(for: seed(0.5), size: 10, exclude: blocked.union(all)) }
+        #expect(all.count == 30)
+        #expect(resolver.peak > 1 && resolver.peak <= 4, "peak \(resolver.peak)")
+        #expect(resolver.calls.count <= 90)
+        #expect(Set(all).isDisjoint(with: blocked) && Set(all).count == all.count)
+        let artists = all.map(artistOf)
+        for (x, y) in zip(artists, artists.dropFirst()) { #expect(x != y) }
+    }
+
     @Test func cancellationIsRethrown() async {
         let b = World.builder()
         let task = Task { () throws -> [String] in
@@ -246,14 +267,25 @@ private func run(_ b: StationBuilder, seed: StationSeed, batches: Int, size: Int
     }
 }
 
+final class Gauge: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current = 0, _peak = 0
+    var peak: Int { lock.withLock { _peak } }
+    func enter() { lock.withLock { current += 1; _peak = max(_peak, current) } }
+    func leave() { lock.withLock { current -= 1 } }
+}
+
 struct FakeStationSpotify: StationSpotify {
     var albums: [String: [Album]] = [:]
     var tracksByAlbum: [String: [Track]] = [:]
     var failingAlbums: Set<String> = []
+    var gauge: Gauge?
     func artistAlbums(id: String, groups: [AlbumGroup], offset: Int) async throws -> Page<Album> {
         Make.page(albums[id] ?? [])
     }
     func albumTracks(id: String, offset: Int) async throws -> Page<Track> {
+        gauge?.enter(); defer { gauge?.leave() }
+        if gauge != nil { try await Task.sleep(for: .milliseconds(20)) }
         if failingAlbums.contains(id) { throw URLError(.notConnectedToInternet) }
         return Make.page(tracksByAlbum[id] ?? [])
     }
@@ -271,6 +303,18 @@ struct FakeStationSpotify: StationSpotify {
                                        "spotify:track:t5", "spotify:track:t6"])
         #expect(tracks.allSatisfy { $0.artist == "Seed" })
         #expect(try await catalog.tracks(byArtist: "Nobody").isEmpty)
+    }
+
+    @Test func fetchesAlbumsConcurrentlyUpToTheLimiterAndKeepsAlbumOrder() async throws {
+        var fake = FakeStationSpotify()
+        let gauge = Gauge()
+        fake.gauge = gauge
+        fake.albums["ar1"] = (1...6).map { Make.album("al\($0)", "Album \($0)", artist: "Seed") }
+        for n in 1...6 { fake.tracksByAlbum["al\(n)"] = [Make.track("t\(n)", "Song \(n)", artist: "Seed")] }
+        let catalog = SpotifyStationCatalog(spotify: fake, artistID: { _ in "ar1" }, limiter: RequestLimiter(permits: 4))
+        let tracks = try await catalog.tracks(byArtist: "Seed")
+        #expect(tracks.map(\.uri) == (1...6).map { "spotify:track:t\($0)" })
+        #expect(gauge.peak > 1 && gauge.peak <= 4, "peak \(gauge.peak)")
     }
 }
 

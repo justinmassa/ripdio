@@ -234,6 +234,7 @@ struct Rig {
         await c.tick()
         try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: false, progress: 0)])
         await c.tick()
+        await c.autoPlayTask?.value
         #expect(await rig.engine.plays.last?.uris == ["spotify:track:Auto1"])
         #expect(c.queue.current?.title == "Auto")
     }

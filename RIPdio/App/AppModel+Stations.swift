@@ -40,9 +40,11 @@ extension AppModel {
             return try await builder.nextBatch(for: seed, size: Self.stationBatchSize, exclude: exclude)
         }
         coordinator.autoPlayProvider = { [coordinator] in
-            guard let artist = await MainActor.run(body: { coordinator.lastPlayedArtist }) else { return nil }
+            let (artist, exclude) = await MainActor.run { (coordinator.lastPlayedArtist, coordinator.autoPlayExclusions) }
+            guard let artist else { return nil }
             let seed = StationSeed(kind: .autoPlay(fromArtist: artist), adventurousness: Settings().adventurousness)
-            guard let uris = try? await builder.nextBatch(for: seed, size: Self.stationBatchSize, exclude: []),
+            // Runs off the playback chain; the coordinator drops the result if the user acted meanwhile.
+            guard let uris = try? await builder.nextBatch(for: seed, size: Self.stationBatchSize, exclude: exclude),
                   !uris.isEmpty else { return nil }
             return QueueItem.station(seed, trackURIs: uris)
         }

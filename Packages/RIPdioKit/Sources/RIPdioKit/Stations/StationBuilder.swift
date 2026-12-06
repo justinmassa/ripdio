@@ -133,22 +133,48 @@ public actor StationBuilder {
         var run = Run(used: exclude, attempts: Self.attemptsPerSlot * size, previous: lastArtist,
                       seedKey: seedKey, saved: savedByArtist)
         var out: [StationTrack] = []
-        for wantSimilar in slots {
-            guard run.attempts > 0 else { break }
-            var got: StationTrack?
-            search: for relaxed in [false, true] {
-                for isSimilar in [wantSimilar, !wantSimilar] {
-                    got = try await draw(from: isSimilar ? similarNames : knownNames, favoring: isSimilar ? nil : seedKey,
-                                         relaxed: relaxed, run: &run, fm: fm)
-                    if got != nil { break search }
-                }
+        // Each round plans up to four candidates, looks them up together (the resolver's shared
+        // limiter keeps Spotify at four in flight), then accepts them in order, so the
+        // adjacency rule holds on the results.
+        while out.count < size, run.attempts > 0 {
+            var planned: [Candidate] = []
+            var plannedPrevious = run.previous
+            for i in 0..<min(Self.parallelLookups, size - out.count) {
+                run.previous = plannedPrevious
+                guard let c = try await plan(wantSimilar: slots[out.count + i], known: knownNames,
+                                             similar: similarNames, run: &run, fm: fm) else { break }
+                planned.append(c)
+                plannedPrevious = Self.key(c.artist)
             }
-            guard let t = got else { break }
-            out.append(t)
-            run.used.insert(t.uri)
-            run.previous = Self.key(t.artist)
+            run.previous = out.last.map { Self.key($0.artist) } ?? lastArtist
+            guard !planned.isEmpty else { break }
+            let outcomes = try await resolve(planned)
+            for (c, outcome) in zip(planned, outcomes) {
+                let track: StationTrack?
+                switch (c.saved, outcome) {
+                case (let saved?, _): track = saved
+                case (nil, .found(let t)): track = t
+                default: track = nil
+                }
+                guard let t = track, out.count < size else { continue }
+                // An earlier candidate failing can leave this one next to the same artist.
+                if !c.relaxed, Self.key(t.artist) == run.previous { continue }
+                guard run.used.insert(t.uri).inserted || c.saved != nil else { continue }
+                out.append(t)
+                run.previous = Self.key(t.artist)
+            }
         }
         return out
+    }
+
+    static let parallelLookups = 4
+
+    /// One planned pick: a saved song (nothing to look up) or an (artist, title) to resolve.
+    private struct Candidate {
+        var artist: String
+        var title: String?
+        var saved: StationTrack?
+        var relaxed: Bool
     }
 
     /// Per-batch bookkeeping.
@@ -162,10 +188,41 @@ public actor StationBuilder {
         var tried: Set<String> = []
     }
 
-    /// One track from one of `pool`'s artists. Strict draws skip the artist just played; relaxed
+    private func plan(wantSimilar: Bool, known: [String], similar: [String], run: inout Run,
+                      fm: any StationLastFM) async throws -> Candidate? {
+        for relaxed in [false, true] {
+            for isSimilar in [wantSimilar, !wantSimilar] {
+                if var c = try await draw(from: isSimilar ? similar : known, favoring: isSimilar ? nil : run.seedKey,
+                                          relaxed: relaxed, run: &run, fm: fm) {
+                    c.relaxed = relaxed
+                    return c
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Looks the lookups up, up to four at once; outcomes keep the planned order.
+    private func resolve(_ planned: [Candidate]) async throws -> [StationTrackResolution] {
+        let resolver = self.resolver
+        let outcomes = await withTaskGroup(of: (Int, StationTrackResolution).self) { group in
+            for (i, c) in planned.enumerated() {
+                guard let title = c.title else { continue }
+                let artist = c.artist
+                group.addTask { (i, await resolver.resolveStationTrack(artist: artist, title: title)) }
+            }
+            var all = [StationTrackResolution](repeating: .miss, count: planned.count)
+            for await (i, r) in group { all[i] = r }
+            return all
+        }
+        try Task.checkCancellation()
+        return outcomes
+    }
+
+    /// One candidate from one of `pool`'s artists. Strict draws skip the artist just played; relaxed
     /// draws allow it when nothing else is left.
     private func draw(from pool: [String], favoring seedKey: String?, relaxed: Bool, run: inout Run,
-                      fm: any StationLastFM) async throws -> StationTrack? {
+                      fm: any StationLastFM) async throws -> Candidate? {
         while run.attempts > 0 {
             let open = pool.filter { !run.exhausted.contains(Self.key($0)) && (relaxed || Self.key($0) != run.previous) }
             guard !open.isEmpty else { return nil }
@@ -174,25 +231,26 @@ public actor StationBuilder {
                 artist = s
             }
             guard let chosen = artist ?? open.randomElement(using: &rng) else { return nil }
-            if let t = try await take(from: chosen, run: &run, fm: fm) { return t }
+            if let c = try await candidate(from: chosen, run: &run, fm: fm) { return c }
             run.exhausted.insert(Self.key(chosen))
         }
         return nil
     }
 
-    private func take(from artist: String, run: inout Run, fm: any StationLastFM) async throws -> StationTrack? {
+    private func candidate(from artist: String, run: inout Run, fm: any StationLastFM) async throws -> Candidate? {
         let k = Self.key(artist)
         let mine = (run.saved[k] ?? []).filter { !run.used.contains($0.uri) }
-        if let t = mine.randomElement(using: &rng) { return t }
+        if let t = mine.randomElement(using: &rng) {
+            run.used.insert(t.uri)
+            return Candidate(artist: artist, title: nil, saved: t, relaxed: false)
+        }
         for title in try await topTracks(of: artist, fm) {
             let id = "\(k)|\(Self.key(title))"
             guard !run.tried.contains(id) else { continue }
             guard run.attempts > 0 else { return nil }
             run.tried.insert(id)
             run.attempts -= 1
-            let outcome = await resolver.resolveStationTrack(artist: artist, title: title)
-            try Task.checkCancellation()
-            if case .found(let t) = outcome, !run.used.contains(t.uri) { return t }
+            return Candidate(artist: artist, title: title, saved: nil, relaxed: false)
         }
         return nil
     }
