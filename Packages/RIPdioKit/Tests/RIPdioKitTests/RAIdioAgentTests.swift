@@ -36,17 +36,37 @@ import Testing
         }
     }
 
-    struct FakeLastFM: RAIdioLastFM {
+    struct FakeListenBrainz: RAIdioListenBrainz {
         var fail = false
-        func similarArtists(_ name: String, limit: Int) async throws -> [LFArtist] {
+        var albums: [LBReleaseGroup] = [LBReleaseGroup(artist: "Radiohead", title: "Kid A")]
+        func similarArtists(to name: String, limit: Int) async throws -> [String] {
             if fail { throw DiscoveryError.network }
-            return [LFArtist(name: "Massive Attack", mbid: nil), LFArtist(name: "Tricky", mbid: nil)]
+            return ["Massive Attack", "Tricky"]
         }
-        func similarTracks(artist: String, track: String, limit: Int) async throws -> [LFTrack] { [LFTrack(artist: "Lamb", name: "Gorecki")] }
-        func tagTopTracks(_ tag: String, limit: Int) async throws -> [LFTrack] { [LFTrack(artist: "Morcheeba", name: "Trigger Hippie")] }
-        func userTopArtists(user: String, period: String, limit: Int) async throws -> [LFArtist] { [LFArtist(name: "Bonobo", mbid: nil)] }
-        func userRecentTracks(user: String, limit: Int) async throws -> [LFTrack] { [] }
-        func userLovedTracks(user: String, limit: Int) async throws -> [LFTrack] { [] }
+        func topTracks(of artist: String, limit: Int) async throws -> [String] { ["Trigger Hippie"] }
+        func userTopArtists(user: String, range: LBRange, count: Int) async throws -> [LBArtist] { [LBArtist(name: "Bonobo")] }
+        func recentListens(user: String, count: Int) async throws -> [LBListen] { [] }
+        func userTopReleaseGroups(user: String, range: LBRange, count: Int) async throws -> [LBReleaseGroup] { albums }
+    }
+
+    /// Checks the whole conversation against the guard it was handed before answering, like a real provider.
+    final class CheckingProvider: LLMProvider, @unchecked Sendable {
+        let checker: any RequestChecking
+        let script: @Sendable (Int) -> LLMTurn
+        let n = LockedBox(0)
+        let extraFromSecondCall: String?
+        init(_ checker: any RequestChecking, extraFromSecondCall: String? = nil, _ script: @escaping @Sendable (Int) -> LLMTurn) {
+            self.checker = checker; self.script = script; self.extraFromSecondCall = extraFromSecondCall
+        }
+        func complete(system: String, messages: [ChatMessage], tools: [ToolSpec]) async throws -> LLMTurn {
+            var strings = [system] + messages.map { RAIdioAgentTests.text($0) } + tools.map { $0.description }
+            if n.value >= 1, let extraFromSecondCall { strings.append(extraFromSecondCall) }
+            let body = try JSONEncoder().encode(["messages": strings])
+            try checker.check(body)
+            var k = 0
+            n.mutate { $0 += 1; k = $0 }
+            return script(k)
+        }
     }
 
     final class FakeWriter: RAIdioPlaylistWriting, @unchecked Sendable {
@@ -69,11 +89,12 @@ import Testing
     }
 
     static func agent(_ provider: any LLMProvider, resolver: FakeResolver = FakeResolver(),
-                      lastFM: (any RAIdioLastFM)? = FakeLastFM(), username: String? = "listener",
-                      writer: FakeWriter = FakeWriter(), names: Set<String> = []) -> RAIdioAgent {
+                      listenBrainz: (any RAIdioListenBrainz)? = FakeListenBrainz(), username: String? = "listener",
+                      taste: String = "", writer: FakeWriter = FakeWriter(), names: Set<String> = [],
+                      guardInstance: RAIdioRequestGuard = RAIdioRequestGuard()) -> RAIdioAgent {
         RAIdioAgent(makeProvider: { _ in provider },
-                    lastFM: { lastFM }, lastfmUsername: { username },
-                    resolver: resolver, playlists: writer, spotifyNames: { names })
+                    listenBrainz: { listenBrainz }, listenBrainzUsername: { username }, tasteDescription: { taste },
+                    resolver: resolver, playlists: writer, spotifyNames: { names }, requestGuard: guardInstance)
     }
 
     static func text(_ m: ChatMessage) -> String {
@@ -169,22 +190,98 @@ import Testing
 
     // MARK: Tools
 
-    @Test func myLastFMToolsNeedAUsername() async throws {
-        func names(username: String?, lastFM: (any RAIdioLastFM)?) async throws -> Set<String> {
-            let provider = FakeProvider { _, _ in Self.picksTurn(Self.picks(2)) }
-            _ = try await Self.agent(provider, lastFM: lastFM, username: username).propose(prompt: "x", targetCount: 1)
-            return Set(provider.calls.value[0].tools.map(\.name))
-        }
-        let all: Set = ["similar_artists", "similar_tracks", "tag_top_tracks", "my_lastfm_top_artists",
-                        "my_lastfm_recent_tracks", "my_lastfm_loved_tracks", "submit_picks"]
-        #expect(try await names(username: "listener", lastFM: FakeLastFM()) == all)
-        #expect(try await names(username: nil, lastFM: FakeLastFM()) == ["similar_artists", "similar_tracks", "tag_top_tracks", "submit_picks"])
-        #expect(try await names(username: "  ", lastFM: FakeLastFM()) == ["similar_artists", "similar_tracks", "tag_top_tracks", "submit_picks"])
-        // No Last.fm key at all: only the picks tool.
-        #expect(try await names(username: "listener", lastFM: nil) == ["submit_picks"])
+    @Test func toolsWithoutUsername() async throws {
+        #expect(RAIdioTools.specs(username: false).map(\.name) == ["similar_artists", "artist_top_tracks", "submit_picks"])
     }
 
-    @Test func toolCallsAreAnsweredFromLastFM() async throws {
+    @Test func toolsWithUsername() async throws {
+        #expect(RAIdioTools.specs(username: true).map(\.name) ==
+                ["similar_artists", "artist_top_tracks", "my_top_artists", "my_recent_listens", "my_top_albums", "submit_picks"])
+    }
+
+    @Test func offeredToolsFollowTheUsername() async throws {
+        func names(username: String?) async throws -> [String] {
+            let provider = FakeProvider { _, _ in Self.picksTurn(Self.picks(2)) }
+            _ = try await Self.agent(provider, username: username).propose(prompt: "x", targetCount: 1)
+            return provider.calls.value[0].tools.map(\.name)
+        }
+        #expect(try await names(username: "listener") == RAIdioTools.specs(username: true).map(\.name))
+        #expect(try await names(username: nil) == RAIdioTools.specs(username: false).map(\.name))
+        #expect(try await names(username: "  ") == RAIdioTools.specs(username: false).map(\.name))
+    }
+
+    @Test func rangeEnumIsTheFourListenBrainzRanges() throws {
+        let top = try #require(RAIdioTools.specs(username: true).first { $0.name == "my_top_artists" })
+        let values = top.parameters["properties"]?["range"]?["enum"]
+        #expect(values == ["this_week", "this_month", "this_year", "all_time"])
+    }
+
+    /// A ListenBrainz result naming "Kid A" passes although Spotify's library also holds "Kid A".
+    @Test func toolResultsAreAllowedText() async throws {
+        let g = RAIdioRequestGuard()
+        let agent = RAIdioAgent(makeProvider: { checker in
+                                    CheckingProvider(checker) { n in
+                                        n == 1 ? .toolCalls([ToolCall(id: "c1", name: "my_top_albums", arguments: ["range": "all_time"])])
+                                               : Self.picksTurn(Self.picks(2))
+                                    }
+                                },
+                                listenBrainz: { FakeListenBrainz() }, listenBrainzUsername: { "listener" }, tasteDescription: { "" },
+                                resolver: FakeResolver(), playlists: FakeWriter(),
+                                spotifyNames: { ["Kid A", "Radiohead"] }, requestGuard: g)
+        let result = try await agent.propose(prompt: "moody electronica", targetCount: 1)
+        #expect(result.tracks.count == 1)
+    }
+
+    /// A library name that came from neither the user nor ListenBrainz is still refused: the provider
+    /// puts "Secret Album" into the second request, where nothing allowed it.
+    @Test func libraryNameNotInLBStillBlocked() async throws {
+        let g = RAIdioRequestGuard()
+        let agent = RAIdioAgent(makeProvider: { checker in
+                                    CheckingProvider(checker, extraFromSecondCall: "Secret Album") { n in
+                                        n == 1 ? .toolCalls([ToolCall(id: "c1", name: "similar_artists", arguments: ["name": "Portishead"])])
+                                               : Self.picksTurn(Self.picks(2))
+                                    }
+                                },
+                                listenBrainz: { FakeListenBrainz() }, listenBrainzUsername: { "listener" }, tasteDescription: { "" },
+                                resolver: FakeResolver(), playlists: FakeWriter(),
+                                spotifyNames: { ["Secret Album"] }, requestGuard: g)
+        await #expect(throws: RAIdioError.blockedSpotifyData) {
+            _ = try await agent.propose(prompt: "moody electronica", targetCount: 1)
+        }
+    }
+
+    @Test func typedTasteSentAsUserText() async throws {
+        let provider = FakeProvider { _, _ in Self.picksTurn(Self.picks(2)) }
+        _ = try await Self.agent(provider, taste: "  love slow trip-hop  ").propose(prompt: "rainy sunday", targetCount: 1)
+        guard case .user(let first) = provider.calls.value[0].messages[0] else { Issue.record("expected user text"); return }
+        #expect(first.hasPrefix("About my taste: love slow trip-hop\n\nrainy sunday"))
+        #expect(!RAIdioPrompts.system.contains("Last.fm"))
+        // Empty taste adds nothing.
+        let plain = FakeProvider { _, _ in Self.picksTurn(Self.picks(2)) }
+        _ = try await Self.agent(plain).propose(prompt: "rainy sunday", targetCount: 1)
+        guard case .user(let p) = plain.calls.value[0].messages[0] else { return }
+        #expect(p.hasPrefix("rainy sunday") && !p.contains("About my taste"))
+    }
+
+    /// Taste the user typed may name a library song; typed text is allowed.
+    @Test func typedTasteMayNameALibrarySong() async throws {
+        let agent = RAIdioAgent(makeProvider: { checker in CheckingProvider(checker) { _ in Self.picksTurn(Self.picks(2)) } },
+                                listenBrainz: { nil }, listenBrainzUsername: { nil }, tasteDescription: { "I adore Glory Box" },
+                                resolver: FakeResolver(), playlists: FakeWriter(),
+                                spotifyNames: { ["Glory Box"] }, requestGuard: RAIdioRequestGuard())
+        let result = try await agent.propose(prompt: "rainy sunday", targetCount: 1)
+        #expect(result.tracks.count == 1)
+    }
+
+    @Test func sharedGuardSeesBothAgents() async throws {
+        let g = RAIdioRequestGuard()
+        let provider = FakeProvider { _, _ in Self.picksTurn(Self.picks(2)) }
+        let a = Self.agent(provider, guardInstance: g), b = Self.agent(provider, guardInstance: g)
+        #expect(a.requestGuard === g)
+        #expect(b.requestGuard === a.requestGuard)
+    }
+
+    @Test func toolCallsAreAnsweredFromListenBrainz() async throws {
         let provider = FakeProvider { n, _ in
             n == 1 ? .toolCalls([ToolCall(id: "c1", name: "similar_artists", arguments: ["name": "Portishead"])])
                    : Self.picksTurn(Self.picks(2))
@@ -203,7 +300,7 @@ import Testing
                                  ToolCall(id: "c2", name: "no_such_tool", arguments: [:])])
                    : Self.picksTurn(Self.picks(2))
         }
-        let result = try await Self.agent(provider, lastFM: FakeLastFM(fail: true)).propose(prompt: "x", targetCount: 1)
+        let result = try await Self.agent(provider, listenBrainz: FakeListenBrainz(fail: true)).propose(prompt: "x", targetCount: 1)
         #expect(result.tracks.count == 1)
         let results = provider.calls.value[1].messages.suffix(2)
         #expect(results.count == 2)
@@ -229,8 +326,8 @@ import Testing
     // MARK: Keys and the guard
 
     @Test func noKeyThrowsNoKey() async throws {
-        let agent = RAIdioAgent(makeProvider: { _ in throw RAIdioError.noKey }, lastFM: { nil }, lastfmUsername: { nil },
-                                resolver: FakeResolver(), playlists: FakeWriter(), spotifyNames: { [] })
+        let agent = RAIdioAgent(makeProvider: { _ in throw RAIdioError.noKey }, listenBrainz: { nil }, listenBrainzUsername: { nil }, tasteDescription: { "" },
+                                resolver: FakeResolver(), playlists: FakeWriter(), spotifyNames: { [] }, requestGuard: RAIdioRequestGuard())
         await #expect(throws: RAIdioError.noKey) { _ = try await agent.propose(prompt: "x") }
     }
 
@@ -240,8 +337,8 @@ import Testing
         let agent = RAIdioAgent(makeProvider: { checker in
                                     try LLMProviders.make(kind: .anthropic, model: "", compatibleBaseURL: nil,
                                                           key: { _ in D.fakeKey }, checker: checker, session: stub.session)
-                                }, lastFM: { nil }, lastfmUsername: { nil },
-                                resolver: FakeResolver(), playlists: FakeWriter(), spotifyNames: { [] })
+                                }, listenBrainz: { nil }, listenBrainzUsername: { nil }, tasteDescription: { "" },
+                                resolver: FakeResolver(), playlists: FakeWriter(), spotifyNames: { [] }, requestGuard: RAIdioRequestGuard())
         await #expect(throws: RAIdioError.blockedSpotifyData) {
             _ = try await agent.propose(prompt: "like https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M")
         }
@@ -263,9 +360,9 @@ import Testing
         let agent = RAIdioAgent(makeProvider: { checker in
                                     try LLMProviders.make(kind: .anthropic, model: "", compatibleBaseURL: nil,
                                                           key: { _ in D.fakeKey }, checker: checker, session: stub.session)
-                                }, lastFM: { nil }, lastfmUsername: { nil },
+                                }, listenBrainz: { nil }, listenBrainzUsername: { nil }, tasteDescription: { "" },
                                 resolver: resolver, playlists: FakeWriter(),
-                                spotifyNames: { ["Secret Library Song", "Tool", "Air"] })
+                                spotifyNames: { ["Secret Library Song", "Tool", "Air"] }, requestGuard: RAIdioRequestGuard())
         let first = try await agent.propose(prompt: "foggy morning", targetCount: 2)
         #expect(first.tracks.map(\.name) == ["Wandering Star", "Gorecki"])
         let second = try await agent.refine("more Portishead-adjacent")
@@ -323,8 +420,8 @@ import Testing
         let agent = RAIdioAgent(makeProvider: { checker in
                                     try LLMProviders.make(kind: .anthropic, model: "", compatibleBaseURL: nil,
                                                           key: { _ in D.fakeKey }, checker: checker, session: stub.session)
-                                }, lastFM: { nil }, lastfmUsername: { nil },
-                                resolver: FakeResolver(), playlists: FakeWriter(), spotifyNames: { [] })
+                                }, listenBrainz: { nil }, listenBrainzUsername: { nil }, tasteDescription: { "" },
+                                resolver: FakeResolver(), playlists: FakeWriter(), spotifyNames: { [] }, requestGuard: RAIdioRequestGuard())
         _ = try await agent.propose(prompt: "foggy morning", targetCount: 1)
         await #expect(throws: RAIdioError.blockedSpotifyData) {
             _ = try await agent.refine("like https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC")

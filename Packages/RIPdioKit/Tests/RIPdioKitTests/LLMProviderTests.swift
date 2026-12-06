@@ -44,7 +44,7 @@ import Testing
     @Test func anthropicDecodesToolUse() throws {
         let json = """
         {"id": "msg_01", "type": "message", "role": "assistant", "model": "claude-sonnet-5-5",
-         "content": [{"type": "text", "text": "Checking Last.fm."},
+         "content": [{"type": "text", "text": "Checking ListenBrainz."},
                      {"type": "tool_use", "id": "toolu_01A", "name": "similar_artists", "input": {"name": "Portishead"}}],
          "stop_reason": "tool_use", "usage": {"input_tokens": 10, "output_tokens": 20}}
         """
@@ -168,7 +168,7 @@ import Testing
     @Test func geminiOmitsParametersForToolsWithoutArguments() throws {
         let r = try D.request(.gemini, messages: [.user("hi")])
         let decls = try #require(((D.json(r)["tools"] as? [[String: Any]])?.first)?["functionDeclarations"] as? [[String: Any]])
-        let recent = try #require(decls.first { $0["name"] as? String == "my_lastfm_recent_tracks" })
+        let recent = try #require(decls.first { $0["name"] as? String == "my_recent_listens" })
         #expect(recent["parameters"] == nil)
         let similar = try #require(decls.first { $0["name"] as? String == "similar_artists" })
         #expect(similar["parameters"] != nil)
@@ -256,7 +256,7 @@ import Testing
         let spy = SpyChecker()
         let p = try LLMProviders.make(kind: kind, model: "test-model", compatibleBaseURL: URL(string: "http://localhost:11434/v1"),
                                       key: { _ in D.fakeKey }, checker: spy, session: stub.session)
-        let turn = try await p.complete(system: "s", messages: [.user("hi")], tools: RAIdioTools.specs(lastFM: false, username: false))
+        let turn = try await p.complete(system: "s", messages: [.user("hi")], tools: RAIdioTools.specs(username: false))
         #expect(turn == .text("ok"))
         #expect(spy.bodies.value.count == 1)
         let sent = StubURLProtocol.body(of: try #require(stub.requests.first))

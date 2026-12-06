@@ -78,7 +78,7 @@ import Testing
         try g.check(Self.body(#"{"messages":[{"role":"user","content":"More Portishead, less polish"}]}"#))
     }
 
-    @Test func aNameLastFMReturnedIsAllowed() throws {
+    @Test func aNameListenBrainzReturnedIsAllowed() throws {
         let g = RAIdioRequestGuard()
         g.addSpotifyNames(["Massive Attack"])
         g.allow("Similar artists: Massive Attack, Tricky")
@@ -109,7 +109,7 @@ import Testing
     func everyProviderScaffoldPassesWithAwkwardNames(_ kind: AIProviderKind) throws {
         let g = RAIdioRequestGuard()
         g.addSpotifyNames(["Tool", "Air", "User", "Title", "Yes", "Function", "Text", "Content", "Artist"])
-        for text in RAIdioPrompts.staticTexts(tools: RAIdioTools.specs(lastFM: true, username: true)) { g.allow(text) }
+        for text in RAIdioPrompts.staticTexts(tools: RAIdioTools.specs(username: true)) { g.allow(text) }
         g.allow("rainy sunday")
         g.allow("Similar artists: Morcheeba")
         let request = try RAIdioTestData.request(kind, messages: RAIdioTestData.conversation)

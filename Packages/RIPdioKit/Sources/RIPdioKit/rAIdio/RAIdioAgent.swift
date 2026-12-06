@@ -1,15 +1,37 @@
 import Foundation
 
-/// The Last.fm calls rAIdio's tools make. `LastFM` conforms; tests use a fake.
-public protocol RAIdioLastFM: Sendable {
-    func similarArtists(_ name: String, limit: Int) async throws -> [LFArtist]
-    func similarTracks(artist: String, track: String, limit: Int) async throws -> [LFTrack]
-    func tagTopTracks(_ tag: String, limit: Int) async throws -> [LFTrack]
-    func userTopArtists(user: String, period: String, limit: Int) async throws -> [LFArtist]
-    func userRecentTracks(user: String, limit: Int) async throws -> [LFTrack]
-    func userLovedTracks(user: String, limit: Int) async throws -> [LFTrack]
+/// The ListenBrainz and MusicBrainz reads rAIdio's tools make. `RAIdioListenBrainzSource`
+/// conforms; tests use a fake.
+public protocol RAIdioListenBrainz: Sendable {
+    func similarArtists(to name: String, limit: Int) async throws -> [String]
+    func topTracks(of artist: String, limit: Int) async throws -> [String]
+    func userTopArtists(user: String, range: LBRange, count: Int) async throws -> [LBArtist]
+    func recentListens(user: String, count: Int) async throws -> [LBListen]
+    func userTopReleaseGroups(user: String, range: LBRange, count: Int) async throws -> [LBReleaseGroup]
 }
-extension LastFM: RAIdioLastFM {}
+
+public struct RAIdioListenBrainzSource: RAIdioListenBrainz {
+    private let listenBrainz: ListenBrainz
+    private let stations: ListenBrainzStationSource
+    public init(listenBrainz: ListenBrainz, stations: ListenBrainzStationSource) {
+        self.listenBrainz = listenBrainz; self.stations = stations
+    }
+    public func similarArtists(to name: String, limit: Int) async throws -> [String] {
+        try await stations.similarArtistNames(name, limit: limit)
+    }
+    public func topTracks(of artist: String, limit: Int) async throws -> [String] {
+        try await stations.topTrackNames(artist, limit: limit)
+    }
+    public func userTopArtists(user: String, range: LBRange, count: Int) async throws -> [LBArtist] {
+        try await listenBrainz.userTopArtists(user: user, range: range, count: count)
+    }
+    public func recentListens(user: String, count: Int) async throws -> [LBListen] {
+        try await listenBrainz.recentListens(user: user, count: count)
+    }
+    public func userTopReleaseGroups(user: String, range: LBRange, count: Int) async throws -> [LBReleaseGroup] {
+        try await listenBrainz.userTopReleaseGroups(user: user, range: range, count: count)
+    }
+}
 
 public protocol RAIdioTrackResolving: Sendable {
     func resolveTrack(artist: String, title: String) async -> TrackResolution
@@ -31,15 +53,16 @@ public struct RAIdioResult: Sendable, Equatable {
 }
 
 /// rAIdio's playlist helper (spec 6). The model sees what the user types and, through tools,
-/// Last.fm data; it answers with artist + title picks. RIPdio asks for 30% more than it needs,
+/// ListenBrainz data; it answers with artist + title picks. RIPdio asks for 30% more than it needs,
 /// finds them on Spotify locally and trims, so nothing about Spotify's catalog flows back.
 public actor RAIdioAgent {
     public static let maxTurns = 8
     static let toolResultLimit = 25
 
     private let makeProvider: @Sendable (any RequestChecking) throws -> any LLMProvider
-    private let lastFM: @Sendable () -> (any RAIdioLastFM)?
-    private let lastfmUsername: @Sendable () -> String?
+    private let listenBrainz: @Sendable () -> (any RAIdioListenBrainz)?
+    private let listenBrainzUsername: @Sendable () -> String?
+    private let tasteDescription: @Sendable () -> String
     private let resolver: any RAIdioTrackResolving
     private let playlists: any RAIdioPlaylistWriting
     private let spotifyNames: @Sendable () async -> Set<String>
@@ -52,15 +75,17 @@ public actor RAIdioAgent {
     private var current: RAIdioResult?
 
     public init(makeProvider: @escaping @Sendable (any RequestChecking) throws -> any LLMProvider,
-                lastFM: @escaping @Sendable () -> (any RAIdioLastFM)?,
-                lastfmUsername: @escaping @Sendable () -> String?,
+                listenBrainz: @escaping @Sendable () -> (any RAIdioListenBrainz)?,
+                listenBrainzUsername: @escaping @Sendable () -> String?,
+                tasteDescription: @escaping @Sendable () -> String,
                 resolver: any RAIdioTrackResolving,
                 playlists: any RAIdioPlaylistWriting,
                 spotifyNames: @escaping @Sendable () async -> Set<String>,
-                requestGuard: RAIdioRequestGuard = RAIdioRequestGuard()) {
+                requestGuard: RAIdioRequestGuard) {
         self.makeProvider = makeProvider
-        self.lastFM = lastFM
-        self.lastfmUsername = lastfmUsername
+        self.listenBrainz = listenBrainz
+        self.listenBrainzUsername = listenBrainzUsername
+        self.tasteDescription = tasteDescription
         self.resolver = resolver
         self.playlists = playlists
         self.spotifyNames = spotifyNames
@@ -74,7 +99,9 @@ public actor RAIdioAgent {
         let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let target = max(1, targetCount)
         // A new conversation, committed only if it succeeds: a failed propose keeps the last one.
-        return try await run(RAIdioPrompts.request(prompt, count: Self.pickCount(for: target)),
+        let taste = tasteDescription().trimmingCharacters(in: .whitespacesAndNewlines)
+        let tastePrefix = taste.isEmpty ? "" : "About my taste: \(taste)\n\n"
+        return try await run(tastePrefix + RAIdioPrompts.request(prompt, count: Self.pickCount(for: target)),
                              base: [], target: target, prompt: prompt)
     }
 
@@ -107,10 +134,10 @@ public actor RAIdioAgent {
     /// overlapping run can't write into another's conversation.
     private func run(_ userText: String, base: [ChatMessage], target: Int, prompt: String) async throws -> RAIdioResult {
         let provider = try makeProvider(requestGuard)
-        let lfm = lastFM()
-        let user = lastfmUsername()?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lb = listenBrainz()
+        let user = listenBrainzUsername()?.trimmingCharacters(in: .whitespacesAndNewlines)
         let username = (user?.isEmpty ?? true) ? nil : user
-        let tools = RAIdioTools.specs(lastFM: lfm != nil, username: username != nil)
+        let tools = RAIdioTools.specs(username: username != nil)
 
         requestGuard.addSpotifyNames(await spotifyNames())
         for text in RAIdioPrompts.staticTexts(tools: tools) { requestGuard.allow(text) }
@@ -132,7 +159,7 @@ public actor RAIdioAgent {
                 calls.forEach { requestGuard.allow($0.arguments.jsonString()) }
                 messages.append(.assistant(text: nil, toolCalls: calls))
                 for call in calls {
-                    let result = await RAIdioTools.run(call, lastFM: lfm, username: username, limit: Self.toolResultLimit)
+                    let result = await RAIdioTools.run(call, listenBrainz: lb, username: username, limit: Self.toolResultLimit)
                     requestGuard.allow(result)
                     messages.append(.toolResult(callID: call.id, name: call.name, content: result))
                 }
@@ -188,7 +215,7 @@ public enum RAIdioPrompts {
     the listener describes. Only name real, released recordings, each as the artist and the song \
     title as they are usually credited. Avoid remixes, live versions and covers unless asked. Do \
     not repeat a song. Use the tools to ground your picks in real listening data when it helps: \
-    similar artists, similar tracks, top tracks for a tag, and the listener's own Last.fm history \
+    similar artists, an artist's top tracks, and the listener's own ListenBrainz history \
     when those tools are offered. Never invent songs. When you are ready, call submit_picks once \
     with the songs in playing order and a short playlist name of two to five words as the summary.
     """

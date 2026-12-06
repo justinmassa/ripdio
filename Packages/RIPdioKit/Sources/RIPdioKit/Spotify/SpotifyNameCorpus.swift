@@ -2,7 +2,7 @@ import Foundation
 
 /// Every track, album, artist and playlist name decoded from any Spotify response this session.
 /// rAIdio's request guard reads it: none of these may reach an AI provider unless the user typed
-/// it or Last.fm returned it.
+/// it or ListenBrainz returned it.
 public final class SpotifyNameCorpus: @unchecked Sendable {
     private let lock = NSLock()
     private var _names: Set<String> = []

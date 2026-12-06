@@ -1,13 +1,13 @@
 import Foundation
 
 /// The single choke point for rAIdio's privacy rule (spec 6, Policy III.14): the AI provider may
-/// receive only what the user typed and their Last.fm data. Every provider hands this guard the
+/// receive only what the user typed and their ListenBrainz data. Every provider hands this guard the
 /// final encoded request body before sending; it throws `RAIdioError.blockedSpotifyData` on
 /// - any `spotify:` URI (also percent-encoded), `open.spotify.com`, `api.spotify.com` or
 ///   `spotify.link` URL (so any Spotify ID in one),
 /// - any `scdn.co` URL (Spotify's art and preview hosts),
 /// - any name Spotify sent us this session (track, album, artist, playlist) that did not also
-///   come from an allowed source: the user's own words, Last.fm tool results, the model's own
+///   come from an allowed source: the user's own words, ListenBrainz tool results, the model's own
 ///   output, or RIPdio's fixed prompt and tool text.
 public final class RAIdioRequestGuard: RequestChecking, @unchecked Sendable {
     private let lock = NSLock()

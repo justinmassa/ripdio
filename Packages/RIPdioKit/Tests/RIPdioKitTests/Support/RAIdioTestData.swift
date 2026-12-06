@@ -1,7 +1,7 @@
 import Foundation
 @testable import RIPdioKit
 
-/// Shared rAIdio test material. Nothing here reaches a real AI provider or Last.fm.
+/// Shared rAIdio test material. Nothing here reaches a real AI provider or ListenBrainz.
 enum RAIdioTestData {
     static let fakeKey = "sk-test-NOT-A-REAL-KEY-123"
 
@@ -48,7 +48,7 @@ enum RAIdioTestData {
 
     /// The request a provider of `kind` would send, built with a pass-through checker.
     static func request(_ kind: AIProviderKind, messages: [ChatMessage],
-                        tools: [ToolSpec] = RAIdioTools.specs(lastFM: true, username: true)) throws -> URLRequest {
+                        tools: [ToolSpec] = RAIdioTools.specs(username: true)) throws -> URLRequest {
         let provider = try LLMProviders.make(kind: kind, model: kind == .anthropic ? "" : "test-model",
                                              compatibleBaseURL: URL(string: "http://localhost:11434/v1"),
                                              key: { _ in fakeKey }, checker: PassChecker())
