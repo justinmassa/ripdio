@@ -29,11 +29,29 @@ public protocol LastFMDiscovering: ListenerCounting {
 }
 extension LastFM: LastFMDiscovering {}
 
-/// Finds Spotify albums for outside names; results keep input order, nil when not found.
+/// One outside album looked up on Spotify. `failed` (rate limit, network) is not the same as
+/// `miss` (Spotify has no such album): a list with failures must not be cached.
+public enum AlbumResolution: Sendable, Equatable {
+    case found(Album), miss, failed
+
+    public var album: Album? { if case .found(let a) = self { a } else { nil } }
+}
+
+/// Finds Spotify albums for outside names; results keep input order.
 public protocol AlbumResolving: Sendable {
-    func albums(_ list: [ExternalAlbum]) async -> [Album?]
+    /// - Parameter missTTL: how long a miss is remembered; nil uses the resolver's default.
+    func resolve(_ list: [ExternalAlbum], missTTL: TimeInterval?) async -> [AlbumResolution]
 }
 extension SpotifyResolver: AlbumResolving {}
+
+extension [AlbumResolution] {
+    /// The found albums, or `DiscoveryError.partial` with them when any lookup failed.
+    func foundOrPartial() throws -> [Album] {
+        let found = compactMap(\.album)
+        if contains(.failed) { throw DiscoveryError.partial(found) }
+        return found
+    }
+}
 
 /// What the user already has, read from `LibraryStore` once it has loaded.
 public struct LibrarySnapshot: Sendable {
@@ -67,11 +85,15 @@ public struct NewReleaseSections: Codable, Sendable, Equatable {
 
     /// This result with each failed section taken from `previous`, so a source that is down
     /// doesn't wipe what was on screen.
+    /// A failed section that still found something keeps it when there was nothing before.
     public func keepingFailed(from previous: NewReleaseSections) -> NewReleaseSections {
+        func pick(_ part: Part, _ new: [Album], _ old: [Album]) -> [Album] {
+            failed.contains(part) && !old.isEmpty ? old : new
+        }
         var out = self
-        if failed.contains(.fromYourArtists) { out.fromYourArtists = previous.fromYourArtists }
-        if failed.contains(.outThisWeek) { out.outThisWeek = previous.outThisWeek }
-        if failed.contains(.popular) { out.popular = previous.popular }
+        out.fromYourArtists = pick(.fromYourArtists, fromYourArtists, previous.fromYourArtists)
+        out.outThisWeek = pick(.outThisWeek, outThisWeek, previous.outThisWeek)
+        out.popular = pick(.popular, popular, previous.popular)
         return out
     }
 

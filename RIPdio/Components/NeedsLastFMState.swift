@@ -12,7 +12,7 @@ struct NeedsLastFMState: View {
                 .font(.system(size: 13))
                 .foregroundStyle(Color.rdio(.textSecondary))
             Button { model.navigate(.settings) } label: {
-                RdioButtonLabel(title: "Open Settings")
+                RdioButtonLabel(title: "Open settings")
             }
             .buttonStyle(.plain)
         }

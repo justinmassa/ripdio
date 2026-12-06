@@ -24,18 +24,20 @@ public actor SpotifyResolver {
     private let fileURL: URL
     private let now: @Sendable () -> Date
     private var cache: [String: Entry]
-    private var permits = SpotifyResolver.maxConcurrentSearches
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private let limiter: RequestLimiter
 
     public static var defaultCacheDirectory: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("RIPdio", isDirectory: true)
     }
 
+    /// - Parameter limiter: shared with every other Spotify caller in discovery (at most four in flight).
     public init(search: SpotifySearching,
                 cacheDirectory: URL = SpotifyResolver.defaultCacheDirectory,
+                limiter: RequestLimiter = RequestLimiter(permits: 4),
                 now: @escaping @Sendable () -> Date = { Date() }) {
         self.search = search
+        self.limiter = limiter
         self.fileURL = cacheDirectory.appendingPathComponent("resolver.json")
         self.now = now
         if let data = try? Data(contentsOf: fileURL),
@@ -49,9 +51,14 @@ public actor SpotifyResolver {
     // MARK: Public
 
     public func album(artist: String, title: String, upc: String?) async -> Album? {
+        await resolveAlbum(artist: artist, title: title, upc: upc, missTTL: nil).album
+    }
+
+    /// Found, a genuine miss (cached for `missTTL`, default 7 days), or failed (not cached).
+    public func resolveAlbum(artist: String, title: String, upc: String?, missTTL: TimeInterval?) async -> AlbumResolution {
         let upc = upc.flatMap { $0.isEmpty ? nil : $0 }
         let key = "album|\(N.n(artist))|\(N.n(title))|\(upc ?? "")"
-        if let hit = fresh(key) { return hit.album }
+        if let hit = fresh(key, missTTL: missTTL) { return hit.album.map { .found($0) } ?? .miss }
         let wantArtist = N.n(artist), wantTitle = N.n(title)
 
         func pick(_ list: [Album], needTitle: Bool) -> Album? {
@@ -66,14 +73,14 @@ public actor SpotifyResolver {
                let r = try await limited({ try await self.search.search("upc:\(upc)", types: [.album], offset: 0) }),
                let found = pick(r.albums?.items ?? [], needTitle: false) {
                 store(key, Entry(album: found, storedAt: now()))
-                return found
+                return .found(found)
             }
             let q = #"album:"\#(Self.clean(title))" artist:"\#(Self.clean(artist))""#
             let r = try await limited { try await self.search.search(q, types: [.album], offset: 0) }
             let found = pick(r?.albums?.items ?? [], needTitle: true)
             store(key, Entry(album: found, storedAt: now()))
-            return found
-        } catch { return nil }
+            return found.map { .found($0) } ?? .miss
+        } catch { return .failed }
     }
 
     public func track(artist: String, title: String) async -> Track? {
@@ -107,17 +114,28 @@ public actor SpotifyResolver {
 
     /// Resolves many albums with at most four searches in flight; results keep input order.
     public func albums(_ list: [ExternalAlbum]) async -> [Album?] {
+        await resolve(list, missTTL: nil).map(\.album)
+    }
+
+    public func resolve(_ list: [ExternalAlbum], missTTL: TimeInterval?) async -> [AlbumResolution] {
         let me = self
         return (try? await FanOut.map(list, limit: Self.maxConcurrentSearches) { item in
-            await me.album(artist: item.artist, title: item.title, upc: item.upc)
-        }) ?? Array(repeating: nil, count: list.count)
+            await me.resolveAlbum(artist: item.artist, title: item.title, upc: item.upc, missTTL: missTTL)
+        }) ?? Array(repeating: .failed, count: list.count)
     }
 
     // MARK: Cache
 
-    private func fresh(_ key: String) -> Entry? {
+    /// A cached entry still in date. Misses can be given a shorter life (new releases reach
+    /// Spotify a few days late).
+    private func fresh(_ key: String, missTTL: TimeInterval? = nil) -> Entry? {
         guard let e = cache[key] else { return nil }
-        guard now().timeIntervalSince(e.storedAt) < Self.ttl else { cache[key] = nil; return nil }
+        let isMiss = e.album == nil && e.track == nil && e.artist == nil
+        let ttl = isMiss ? min(missTTL ?? Self.ttl, Self.ttl) : Self.ttl
+        guard now().timeIntervalSince(e.storedAt) < ttl else {
+            if now().timeIntervalSince(e.storedAt) >= Self.ttl { cache[key] = nil }
+            return nil
+        }
         return e
     }
 
@@ -133,20 +151,9 @@ public actor SpotifyResolver {
 
     // MARK: Limiter
 
-    /// Runs `op` while holding one of four permits, so concurrent callers queue.
+    /// Runs `op` while holding one of the shared limiter's permits, so concurrent callers queue.
     private func limited<T: Sendable>(_ op: @Sendable () async throws -> T) async throws -> T? {
-        await acquire()
-        defer { release() }
-        return try await op()
-    }
-
-    private func acquire() async {
-        if permits > 0 { permits -= 1; return }
-        await withCheckedContinuation { waiters.append($0) }
-    }
-
-    private func release() {
-        if waiters.isEmpty { permits += 1 } else { waiters.removeFirst().resume() }
+        try await limiter.run(op)
     }
 
     private static func clean(_ s: String) -> String {

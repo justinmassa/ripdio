@@ -37,7 +37,10 @@ public actor AppleNewReleases {
                 throw DiscoveryError.network
             }
             data = d
-        } catch { throw DiscoveryError.network }
+        } catch {
+            if isCancellation(error) { throw CancellationError() }
+            throw DiscoveryError.network
+        }
 
         struct Feed: Decodable {
             struct Result: Decodable { let artistName: String; let name: String; let releaseDate: String? }

@@ -4,6 +4,9 @@ public enum DiscoveryError: Error, Equatable, Sendable {
     case lastfmMissing
     case lastfmKeyInvalid
     case network
+    /// Some items couldn't be checked on Spotify (rate limit, network); these are the ones that
+    /// could. Show them, but don't cache them.
+    case partial([Album])
 }
 
 public struct LFArtist: Sendable, Hashable { public let name: String; public let mbid: String? }
@@ -151,6 +154,7 @@ public actor LastFM {
         do {
             (data, _) = try await session.data(from: c.url!)
         } catch {
+            if isCancellation(error) { throw CancellationError() }
             throw DiscoveryError.network
         }
         guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {

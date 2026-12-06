@@ -12,17 +12,15 @@ struct NewReleasesView: View {
         let sections = discovery.newReleases
         DiscoveryPage(model: model, title: "New Releases") {
             if sections.isEmpty {
-                DiscoveryStatusNote(state: discovery.state("new-releases"), empty: "No new releases found this week.")
+                DiscoveryStatusNote(model: model, state: discovery.state("new-releases"),
+                                    empty: "No new releases found this week.")
             }
             section("New from your artists", sections.fromYourArtists, first: true)
             section("Out this week", sections.outThisWeek, first: sections.fromYourArtists.isEmpty)
             section("Popular new albums", sections.popular,
                     first: sections.fromYourArtists.isEmpty && sections.outThisWeek.isEmpty)
         }
-        .task {
-            await model.awaitLibrary()
-            await discovery.loadNewReleases()
-        }
+        .task { await discovery.loadNewReleases(prepare: { [model] in await model.awaitLibrary() }) }
     }
 
     @ViewBuilder private func section(_ title: String, _ albums: [Album], first: Bool) -> some View {

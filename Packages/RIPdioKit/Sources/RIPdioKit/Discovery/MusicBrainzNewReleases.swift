@@ -1,10 +1,13 @@
 import Foundation
 
-/// New Releases' "Out this week": official albums MusicBrainz lists with a first release in the
-/// past week. Apple has no public new-releases feed (docs/spike-results.md), MusicBrainz has no
+/// New Releases' "Out this week": official album releases MusicBrainz dates within the past week
+/// (release search, one entry per release group). Apple has no public new-releases feed (docs/spike-results.md), MusicBrainz has no
 /// popularity, so with a Last.fm key the list is ranked by each artist's listener count.
 public actor MusicBrainzNewReleases {
     static let pageSize = 100
+    static let maxPages = 5
+    /// New albums often reach Spotify a few days late, so a miss is only remembered for a day.
+    static let missTTL: TimeInterval = 86_400
     static let keep = 60
     static let maxListenerLookups = 100
     static let listTTL: TimeInterval = 86_400
@@ -53,15 +56,23 @@ public actor MusicBrainzNewReleases {
         let ranked = await rank(found)
         var kept: [Album] = []
         var seen = Set<String>()
+        var anyFailed = false
         var start = 0
         while kept.count < Self.keep, start < ranked.count {
             let chunk = Array(ranked[start..<min(start + 20, ranked.count)])
             start += chunk.count
-            for case let album? in await resolver.albums(chunk) where seen.insert(album.id).inserted {
-                kept.append(album)
+            for result in await resolver.resolve(chunk, missTTL: Self.missTTL) {
+                switch result {
+                case .found(let album): if seen.insert(album.id).inserted { kept.append(album) }
+                case .failed: anyFailed = true
+                case .miss: break
+                }
             }
         }
         kept = Array(kept.prefix(Self.keep))
+        // A cancelled or partly failed refresh is shown, never cached.
+        if Task.isCancelled { throw CancellationError() }
+        if anyFailed { throw DiscoveryError.partial(kept) }
         if !kept.isEmpty, let data = try? JSONEncoder().encode(ListCache(storedAt: now(), albums: kept)) {
             write(data, to: listURL)
         }
@@ -101,49 +112,54 @@ public actor MusicBrainzNewReleases {
 
     // MARK: MusicBrainz search
 
-    /// Official albums whose first release falls between `since` and today, in MusicBrainz score
-    /// order. Fetches pages of 100 until `limit` results have been read or the results run out.
-    /// Year- or month-only dates and future dates are dropped.
-    public func albums(since: Date, limit: Int = 200) async throws -> [ExternalAlbum] {
-        var groups: [(album: ExternalAlbum, score: Int)] = []
+    /// Official album releases dated between `since` and today, one per release group, in
+    /// MusicBrainz score order. Reads pages of 100 (at most five) until `limit` results have been
+    /// read or the results run out. Only full YYYY-MM-DD dates in range are kept. The artist is the
+    /// first credited artist (what Spotify and Last.fm match best).
+    public func albums(since: Date, limit: Int = 500) async throws -> [ExternalAlbum] {
+        var found: [(album: ExternalAlbum, score: Int)] = []
+        var groups = Set<String>()
+        let start = Self.day(since), today = now()
         var offset = 0
-        while offset < limit {
+        var pages = 0
+        while offset < limit, pages < Self.maxPages {
             let page = try await fetch(since: since, offset: offset, size: min(Self.pageSize, limit - offset))
-            let items = page.groups
-            offset += items.count
-            for g in items {
-                guard let date = DayDate.parse(g.firstReleaseDate ?? ""), date >= Self.day(since), date <= now() else { continue }
-                let artist = (g.artistCredit ?? []).map { $0.name + ($0.joinphrase ?? "") }.joined()
-                guard !artist.isEmpty else { continue }
-                groups.append((ExternalAlbum(artist: artist, title: g.title, releaseDate: date, upc: nil), g.score ?? 0))
+            pages += 1
+            offset += page.releases.count
+            for r in page.releases {
+                guard let date = DayDate.parse(r.date ?? ""), date >= start, date <= today,
+                      let artist = r.artistCredit?.first?.name, !artist.isEmpty else { continue }
+                if let g = r.releaseGroup?.id, !groups.insert(g).inserted { continue }
+                found.append((ExternalAlbum(artist: artist, title: r.title, releaseDate: date, upc: nil), r.score ?? 0))
             }
-            if items.isEmpty || offset >= page.count { break }
+            if page.releases.isEmpty || offset >= page.count { break }
         }
-        return groups.enumerated()
+        return found.enumerated()
             .sorted { ($0.element.score, -$0.offset) > ($1.element.score, -$1.offset) }
             .map(\.element.album)
     }
 
     private struct SearchPage: Decodable {
-        struct Credit: Decodable { let name: String; let joinphrase: String? }
-        struct Group: Decodable {
+        struct Credit: Decodable { let name: String }
+        struct Group: Decodable { let id: String }
+        struct Release: Decodable {
             let title: String
             let score: Int?
-            let firstReleaseDate: String?
+            let date: String?
             let artistCredit: [Credit]?
+            let releaseGroup: Group?
             enum CodingKeys: String, CodingKey {
-                case title, score, firstReleaseDate = "first-release-date", artistCredit = "artist-credit"
+                case title, score, date, artistCredit = "artist-credit", releaseGroup = "release-group"
             }
         }
         let count: Int
-        let groups: [Group]
-        enum CodingKeys: String, CodingKey { case count, groups = "release-groups" }
+        let releases: [Release]
     }
 
     private func fetch(since: Date, offset: Int, size: Int) async throws -> SearchPage {
-        let query = "firstreleasedate:[\(DayDate.format(since)) TO *] AND primarytype:album AND status:official"
+        let query = "date:[\(DayDate.format(since)) TO \(DayDate.format(now()))] AND primarytype:album AND status:official"
         let encoded = query.addingPercentEncoding(withAllowedCharacters: Self.queryAllowed) ?? ""
-        guard let url = URL(string: "https://musicbrainz.org/ws/2/release-group/?query=\(encoded)&fmt=json&limit=\(size)&offset=\(offset)")
+        guard let url = URL(string: "https://musicbrainz.org/ws/2/release/?query=\(encoded)&fmt=json&limit=\(size)&offset=\(offset)")
         else { throw DiscoveryError.network }
         var req = URLRequest(url: url)
         req.setValue(MusicBrainz.userAgent, forHTTPHeaderField: "User-Agent")
@@ -156,6 +172,7 @@ public actor MusicBrainzNewReleases {
             }
             return try JSONDecoder().decode(SearchPage.self, from: data)
         } catch {
+            if isCancellation(error) { throw CancellationError() }
             throw DiscoveryError.network
         }
     }

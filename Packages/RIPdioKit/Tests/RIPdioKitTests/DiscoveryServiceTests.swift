@@ -10,6 +10,7 @@ actor FakeDiscoverySpotify: DiscoverySpotifyAPI {
     var albumsByArtist: [String: [Album]] = [:]
     private(set) var artistAlbumCalls: [String] = []
     var failingAlbums = false
+    let inFlight = InFlight()
 
     func setFailingAlbums(_ f: Bool) { failingAlbums = f }
 
@@ -23,6 +24,9 @@ actor FakeDiscoverySpotify: DiscoverySpotifyAPI {
     func recentlyPlayed(limit: Int) async throws -> [PlayHistory] { recent }
     func artistAlbums(id: String, groups: [AlbumGroup], offset: Int) async throws -> Page<Album> {
         artistAlbumCalls.append(id)
+        await inFlight.enter()
+        try? await Task.sleep(for: .milliseconds(5))
+        await inFlight.leave()
         if failingAlbums { throw URLError(.notConnectedToInternet) }
         return Make.page(albumsByArtist[id] ?? [])
     }
@@ -58,10 +62,32 @@ actor FakeLastFM: LastFMDiscovering {
     }
 }
 
-/// Resolves by "artist|title"; anything not listed is unresolved.
-struct FakeResolver: AlbumResolving {
+/// Resolves by "artist|title"; anything not listed is a miss, anything in `failing` a failure.
+final class FakeResolver: AlbumResolving, @unchecked Sendable {
     let known: [String: Album]
-    func albums(_ list: [ExternalAlbum]) async -> [Album?] { list.map { known["\($0.artist)|\($0.title)"] } }
+    let failing: Set<String>
+    private let lock = NSLock()
+    private var _missTTLs: [TimeInterval?] = []
+    var missTTLs: [TimeInterval?] { lock.withLock { _missTTLs } }
+
+    init(known: [String: Album], failing: Set<String> = []) { self.known = known; self.failing = failing }
+
+    func resolve(_ list: [ExternalAlbum], missTTL: TimeInterval?) async -> [AlbumResolution] {
+        lock.withLock { _missTTLs.append(missTTL) }
+        return list.map {
+            let key = "\($0.artist)|\($0.title)"
+            if failing.contains(key) { return .failed }
+            return known[key].map { .found($0) } ?? .miss
+        }
+    }
+}
+
+/// Counts concurrent artist-album calls.
+actor InFlight {
+    private(set) var now = 0
+    private(set) var peak = 0
+    func enter() { now += 1; peak = max(peak, now) }
+    func leave() { now -= 1 }
 }
 
 enum DMake {
@@ -102,12 +128,13 @@ enum DMake {
              library: LibrarySnapshot = LibrarySnapshot(), playLog: PlayLog? = nil,
              outThisWeek: @escaping @Sendable () async throws -> [Album] = { [] },
              popular: @escaping @Sendable () async throws -> [ExternalAlbum] = { [] },
+             limiter: RequestLimiter = RequestLimiter(permits: 4),
              now: Date = Date(timeIntervalSince1970: 1_800_000_000)) -> Rig {
         let spotify = FakeDiscoverySpotify()
         let lfm = FakeLastFM()
         let service = DiscoveryService(spotify: spotify, lastFM: { hasKey ? lfm : nil }, resolver: resolver,
                                        library: { library }, playLog: playLog,
-                                       outThisWeek: outThisWeek, popularNew: popular, now: { now })
+                                       outThisWeek: outThisWeek, popularNew: popular, limiter: limiter, now: { now })
         return Rig(service: service, spotify: spotify, lastFM: lfm)
     }
 
@@ -238,6 +265,74 @@ enum DMake {
         #expect(merged.failed == [.outThisWeek])
     }
 
+    @Test func artistAlbumCallsShareTheSpotifyLimiter() async throws {
+        let artists = (0..<10).map { Make.artist("a\($0)", "A\($0)") }
+        let r = rig(library: LibrarySnapshot(followedArtists: artists), limiter: RequestLimiter(permits: 2))
+        _ = try await r.service.newFromYourArtists(since: .distantPast)
+        #expect(await r.spotify.inFlight.peak <= 2)
+        #expect(await r.spotify.artistAlbumCalls.count == 10)
+    }
+
+    @Test func popularIsCappedAtFortyAndResolvedWithShortMissTTL() async throws {
+        let c = CountingResolver()
+        let r3 = DiscoveryService(spotify: FakeDiscoverySpotify(), lastFM: { nil }, resolver: c,
+                                  library: { LibrarySnapshot() }, playLog: nil,
+                                  popularNew: { (0..<100).map { ExternalAlbum(artist: "P\($0)", title: "T", releaseDate: nil, upc: nil) } })
+        _ = try? await r3.newReleaseSections()
+        #expect(c.sizes == [40])
+        #expect(c.missTTLs == [86_400])
+    }
+
+    @Test func resolutionFailuresMakeAListPartial() async {
+        let hit = DMake.album("h", artist: "Big")
+        let r = rig(resolver: FakeResolver(known: ["Big|Hit": hit], failing: ["Down|Nope"]))
+        await r.lastFM.set(chart: ["Big", "Down"])
+        await r.lastFM.set(topAlbum: "Hit", for: "Big")
+        await r.lastFM.set(topAlbum: "Nope", for: "Down")
+        await #expect(throws: DiscoveryError.partial([hit])) { try await r.service.trending(scope: .everyone) }
+    }
+
+    @Test func cancelledArtistPollingThrowsCancellation() async {
+        let r = rig(library: LibrarySnapshot(followedArtists: [Make.artist("a", "A")]))
+        await r.spotify.setFailingAlbums(true)
+        let service = r.service
+        let task = Task { try await service.newFromYourArtists(since: .distantPast) }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
+    @Test func failedSectionWithNothingBeforeKeepsTheNewResult() {
+        var fresh = NewReleaseSections(popular: [DMake.album("q", artist: "Q")])
+        fresh.failed = [.popular]
+        #expect(fresh.keepingFailed(from: NewReleaseSections()).popular.map(\.id) == ["q"])
+    }
+
+    // MARK: Refresh policy
+
+    @Test func refreshPolicyHonoursTTLForceAndBackoff() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let p = RefreshPolicy(backoff: 120)
+        #expect(p.shouldFetch(cacheAge: nil, ttl: 60, lastFailure: nil, force: false, now: now))
+        #expect(!p.shouldFetch(cacheAge: 30, ttl: 60, lastFailure: nil, force: false, now: now))
+        #expect(p.shouldFetch(cacheAge: 90, ttl: 60, lastFailure: nil, force: false, now: now))
+        #expect(!p.shouldFetch(cacheAge: 90, ttl: 60, lastFailure: now.addingTimeInterval(-60), force: false, now: now))
+        #expect(p.shouldFetch(cacheAge: 90, ttl: 60, lastFailure: now.addingTimeInterval(-121), force: false, now: now))
+        #expect(p.shouldFetch(cacheAge: 30, ttl: 60, lastFailure: now.addingTimeInterval(-1), force: true, now: now))
+    }
+
+    @Test func refreshPolicyReadsCacheAgeWithInjectedClock() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dpol-\(UUID().uuidString)")
+        let clock = Clock()
+        let cache = DiscoveryCache(directory: dir, now: { clock.now })
+        cache.store(["x"], key: "tags")
+        let p = RefreshPolicy()
+        #expect(!p.shouldFetch(cacheAge: cache.load([String].self, key: "tags")?.age, ttl: 86_400,
+                               lastFailure: nil, force: false, now: clock.now))
+        clock.advance(days: 1.1)
+        #expect(p.shouldFetch(cacheAge: cache.load([String].self, key: "tags")?.age, ttl: 86_400,
+                              lastFailure: nil, force: false, now: clock.now))
+    }
+
     // MARK: Keep listening
 
     @Test func keepListeningMergesPlayLogAndRecentlyPlayedWithoutDuplicates() async throws {
@@ -291,5 +386,18 @@ enum DMake {
         let cache = DiscoveryCache(directory: dir)
         cache.store([Album](), key: "empty")
         #expect(cache.load([Album].self, key: "empty") == nil)
+    }
+}
+
+/// Records each resolve call's size and miss TTL.
+final class CountingResolver: AlbumResolving, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _sizes: [Int] = []
+    private var _ttls: [TimeInterval?] = []
+    var sizes: [Int] { lock.withLock { _sizes } }
+    var missTTLs: [TimeInterval?] { lock.withLock { _ttls } }
+    func resolve(_ list: [ExternalAlbum], missTTL: TimeInterval?) async -> [AlbumResolution] {
+        lock.withLock { _sizes.append(list.count); _ttls.append(missTTL) }
+        return list.map { _ in .miss }
     }
 }

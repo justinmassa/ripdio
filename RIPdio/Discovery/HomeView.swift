@@ -31,7 +31,7 @@ struct HomeView: View {
         let albums = discovery.trending[scope] ?? []
         DiscoveryHeading(title: "Trending") { model.navigate(.trending) }
         if albums.isEmpty {
-            DiscoveryStatusNote(state: discovery.state(DiscoveryModel.trendingKey(scope)),
+            DiscoveryStatusNote(model: model, state: discovery.state(DiscoveryModel.trendingKey(scope)),
                                 empty: "Play some music and your heavy rotation shows up here.")
         } else {
             TileRow(items: albums) { AlbumTile.album($0, model: model) }
@@ -41,22 +41,21 @@ struct HomeView: View {
     @ViewBuilder private var recommendationsRow: some View {
         DiscoveryHeading(title: "Recommendations",
                          seeAll: discovery.recommendations.isEmpty ? nil : { model.navigate(.recommendations) })
-        switch discovery.state("recommendations") {
-        case .needsLastFM(let invalid) where discovery.recommendations.isEmpty:
-            NeedsLastFMState(model: model, invalidKey: invalid)
-        case let state where discovery.recommendations.isEmpty:
-            DiscoveryStatusNote(state: state)
-        default:
+        if discovery.recommendations.isEmpty {
+            DiscoveryStatusNote(model: model, state: discovery.state("recommendations"))
+        } else {
             TileRow(items: discovery.recommendations) { AlbumTile.album($0, model: model) }
         }
     }
 
+    /// Each section paints from its cache at once; only the network fetches that need the
+    /// library wait for it.
     private func load() async {
-        await model.awaitLibrary()
-        async let a: Void = discovery.loadKeepListening()
-        async let b: Void = discovery.loadNewReleases()
+        let library: @MainActor @Sendable () async -> Void = { [model] in await model.awaitLibrary() }
+        async let a: Void = discovery.loadKeepListening(prepare: library)
+        async let b: Void = discovery.loadNewReleases(prepare: library)
         async let c: Void = discovery.loadTrending(discovery.trendingScope)
-        async let d: Void = discovery.loadRecommendations()
+        async let d: Void = discovery.loadRecommendations(prepare: library)
         _ = await (a, b, c, d)
     }
 }

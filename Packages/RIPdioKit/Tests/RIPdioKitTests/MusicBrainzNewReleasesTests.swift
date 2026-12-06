@@ -37,12 +37,15 @@ import Testing
         ("Artist \($0)|Title \($0)", DMake.album("\($0)", artist: "Artist \($0)"))
     }))
 
-    static func group(_ n: Int, score: Int = 100, date: String = "2027-01-10") -> String {
-        #"{"id":"rg\#(n)","score":\#(score),"title":"Title \#(n)","first-release-date":"\#(date)","primary-type":"Album","artist-credit":[{"name":"Artist \#(n)","joinphrase":"","artist":{"id":"a\#(n)","name":"Artist \#(n)"}}]}"#
+    /// A release in release-group `rg<group ?? n>`, credited to "Artist n" (plus a guest when `guest`).
+    static func group(_ n: Int, score: Int = 100, date: String = "2027-01-10", group: Int? = nil, guest: Bool = false) -> String {
+        let extra = guest ? #",{"name":"Guest","joinphrase":"","artist":{"id":"g","name":"Guest"}}"# : ""
+        let join = guest ? " & " : ""
+        return #"{"id":"r\#(n)","score":\#(score),"title":"Title \#(n)","status":"Official","date":"\#(date)","artist-credit":[{"name":"Artist \#(n)","joinphrase":"\#(join)","artist":{"id":"a\#(n)","name":"Artist \#(n)"}}\#(extra)],"release-group":{"id":"rg\#(group ?? n)","primary-type":"Album"}}"#
     }
 
-    static func page(_ groups: [String], count: Int? = nil) -> String {
-        #"{"created":"2027-01-15T08:00:00.000Z","count":\#(count ?? groups.count),"offset":0,"release-groups":[\#(groups.joined(separator: ","))]}"#
+    static func page(_ releases: [String], count: Int? = nil) -> String {
+        #"{"created":"2027-01-15T08:00:00.000Z","count":\#(count ?? releases.count),"offset":0,"releases":[\#(releases.joined(separator: ","))]}"#
     }
 
     // MARK: Query
@@ -55,19 +58,26 @@ import Testing
         _ = try await r.mb.albums(since: since)
         let req = try #require(r.stub.requests.first)
         #expect(req.url?.absoluteString ==
-            "https://musicbrainz.org/ws/2/release-group/?query=firstreleasedate%3A%5B2026-11-28%20TO%20%2A%5D%20AND%20primarytype%3Aalbum%20AND%20status%3Aofficial&fmt=json&limit=100&offset=0")
+            "https://musicbrainz.org/ws/2/release/?query=date%3A%5B2026-11-28%20TO%202027-01-15%5D%20AND%20primarytype%3Aalbum%20AND%20status%3Aofficial&fmt=json&limit=100&offset=0")
         #expect(req.value(forHTTPHeaderField: "User-Agent") == MusicBrainz.userAgent)
         #expect(MusicBrainz.userAgent == "RIPdio/\(RIPdioKit.version) ( https://github.com/ripdio )")
     }
 
-    @Test func pagingStopsAtLimit() async throws {
-        let r = rig { offset in Self.page((offset..<offset + 100).map { Self.group($0) }, count: 1_000) }
-        let out = try await r.mb.albums(since: Date(timeIntervalSince1970: 0), limit: 200)
-        #expect(r.stub.requests.count == 2)
-        #expect(SpotifyAPITests.query(r.stub.requests[1])["offset"] == "100")
-        #expect(out.count == 200)
+    @Test func pagingStopsAtFivePages() async throws {
+        let r = rig { offset in Self.page((offset..<offset + 100).map { Self.group($0) }, count: 10_000) }
+        let out = try await r.mb.albums(since: Date(timeIntervalSince1970: 0))
+        #expect(r.stub.requests.count == 5)
+        #expect(SpotifyAPITests.query(r.stub.requests[4])["offset"] == "400")
+        #expect(out.count == 500)
         #expect(out.first == ExternalAlbum(artist: "Artist 0", title: "Title 0",
                                            releaseDate: out.first?.releaseDate, upc: nil))
+    }
+
+    @Test func deduplicatesByReleaseGroupAndUsesFirstArtistCredit() async throws {
+        let r = rig { _ in Self.page([Self.group(1, guest: true), Self.group(2, group: 1), Self.group(3)]) }
+        let out = try await r.mb.albums(since: Date(timeIntervalSince1970: 0))
+        #expect(out.map(\.title) == ["Title 1", "Title 3"])
+        #expect(out.first?.artist == "Artist 1")
     }
 
     @Test func pagingStopsWhenResultsRunOut() async throws {
@@ -77,14 +87,34 @@ import Testing
         #expect(out.count == 40)
     }
 
-    @Test func dropsPartialAndFutureDatesAndJoinsArtistCredits() async throws {
-        let duo = #"{"id":"d","score":100,"title":"Duet","first-release-date":"2027-01-12","artist-credit":[{"name":"One","joinphrase":" & "},{"name":"Two","joinphrase":""}]}"#
+    @Test func keepsOnlyFullDatesInRange() async throws {
         let r = rig { _ in Self.page([Self.group(1, date: "2027"), Self.group(2, date: "2027-01"),
-                                      Self.group(3, date: "2205-09-19"), Self.group(4, date: "2027-01-14"), duo]) }
+                                      Self.group(3, date: "2205-09-19"), Self.group(4, date: "2027-01-14"),
+                                      Self.group(5, date: "2026-12-01"), Self.group(6, date: "2027-01-08")]) }
         let since = r.clock.now.addingTimeInterval(-7 * 86_400)
         let out = try await r.mb.albums(since: since)
-        #expect(out.map(\.title) == ["Title 4", "Duet"])
-        #expect(out.last?.artist == "One & Two")
+        #expect(out.map(\.title) == ["Title 4", "Title 6"])
+    }
+
+    @Test func cancelledRequestThrowsCancellation() async {
+        let stub = Stub()
+        stub.handler = { _ in throw URLError(.cancelled) }
+        let mb = MusicBrainzNewReleases(session: stub.session, throttle: MusicBrainzThrottle(sleep: { _ in }),
+                                        resolver: Self.resolveAll,
+                                        cacheDirectory: FileManager.default.temporaryDirectory.appendingPathComponent("mbx-\(UUID().uuidString)"))
+        await #expect(throws: CancellationError.self) { try await mb.albums(since: .distantPast) }
+    }
+
+    @Test func resolutionFailuresAreNotCachedAndReportPartial() async throws {
+        let clock = Clock()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mbf-\(UUID().uuidString)")
+        let flaky = FakeResolver(known: ["Artist 1|Title 1": DMake.album("1", artist: "Artist 1")],
+                                 failing: ["Artist 2|Title 2"])
+        let r = rig(resolver: flaky, dir: dir, clock: clock) { _ in Self.page([Self.group(1), Self.group(2)]) }
+        await #expect(throws: DiscoveryError.partial([DMake.album("1", artist: "Artist 1")])) { try await r.mb.outThisWeek() }
+        _ = try? await r.mb.outThisWeek()
+        #expect(r.stub.requests.count == 2)
+        #expect(flaky.missTTLs.allSatisfy { $0 == 86_400 })
     }
 
     // MARK: Throttle
@@ -94,7 +124,7 @@ import Testing
         let throttle = MusicBrainzThrottle(sleep: { waits.record($0) })
         let stub = Stub()
         stub.handler = { req in
-            let body = req.url?.path.contains("release-group") == true ? Self.page([]) : #"{"releases":[],"results":[]}"#
+            let body = #"{"releases":[],"results":[],"count":0}"#
             return (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
         }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mbt-\(UUID().uuidString)")
@@ -178,6 +208,61 @@ import Testing
         #expect(try await r.mb.outThisWeek().isEmpty)
         _ = try await r.mb.outThisWeek()
         #expect(r.stub.requests.count == 2)
+    }
+}
+
+@Suite struct CancellationTests {
+    func cancelledSession() -> Stub {
+        let stub = Stub()
+        stub.handler = { _ in throw URLError(.cancelled) }
+        return stub
+    }
+
+    @Test func cancelledLastFMCallThrowsCancellation() async {
+        let lfm = LastFM(apiKey: "K", session: cancelledSession().session)
+        await #expect(throws: CancellationError.self) { try await lfm.topTags(limit: 1) }
+    }
+
+    @Test func cancelledAppleCallThrowsCancellation() async {
+        let apple = AppleNewReleases(session: cancelledSession().session)
+        await #expect(throws: CancellationError.self) { try await apple.albums(country: "us") }
+    }
+}
+
+@Suite struct ResolverOutcomeTests {
+    func tmp() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent("rout-\(UUID().uuidString)") }
+    static let q = #"album:"OK Computer" artist:"Radiohead""#
+    static let item = ExternalAlbum(artist: "Radiohead", title: "OK Computer", releaseDate: nil, upc: nil)
+    static let ghost = ExternalAlbum(artist: "Nobody", title: "Nothing", releaseDate: nil, upc: nil)
+
+    @Test func resolveReportsFoundMissAndFailedDistinctly() async {
+        let fake = FakeSearch()
+        await fake.set(Self.q, Make.albums([Make.album("1", "OK Computer", artist: "Radiohead")]))
+        let r = SpotifyResolver(search: fake, cacheDirectory: tmp())
+        let out = await r.resolve([Self.item, Self.ghost], missTTL: nil)
+        #expect(out.map(\.album?.id) == ["1", nil])
+        #expect(out[1] == .miss)
+        let failing = FakeSearch()
+        await failing.setFailing(true)
+        let r2 = SpotifyResolver(search: failing, cacheDirectory: tmp())
+        #expect(await r2.resolve([Self.item], missTTL: nil) == [.failed])
+    }
+
+    @Test func shortMissTTLRetriesMissesAfterADay() async {
+        let fake = FakeSearch()
+        let clock = Clock()
+        let r = SpotifyResolver(search: fake, cacheDirectory: tmp(), now: { clock.now })
+        _ = await r.resolve([Self.ghost], missTTL: 86_400)
+        clock.advance(days: 0.9)
+        _ = await r.resolve([Self.ghost], missTTL: 86_400)
+        #expect(await fake.queries.count == 1)
+        clock.advance(days: 0.2)
+        _ = await r.resolve([Self.ghost], missTTL: 86_400)
+        #expect(await fake.queries.count == 2)
+        // Elsewhere misses still last 7 days.
+        clock.advance(days: 2)
+        _ = await r.resolve([Self.ghost], missTTL: nil)
+        #expect(await fake.queries.count == 2)
     }
 }
 

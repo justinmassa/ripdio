@@ -97,17 +97,20 @@ struct AlbumGrid: View {
     }
 }
 
-/// Shown in place of a section's tiles while nothing is cached: loading, or the fetch failed (the
-/// error strip has the retry).
+/// Shown in place of a section's tiles while it has none: loading, empty, failed (the error strip
+/// has the retry), or waiting for a Last.fm key. Every state is handled here so no screen can
+/// leave a Last.fm section on "Loading…".
 struct DiscoveryStatusNote: View {
+    let model: AppModel
     let state: LoadState
     var empty = "Nothing here yet."
 
     var body: some View {
         switch state {
+        case .needsLastFM(let invalid): NeedsLastFMState(model: model, invalidKey: invalid)
         case .failed: PageNote(text: "Couldn't load this. Try again from the bar above.")
         case .loaded: PageNote(text: empty)
-        default: PageNote(text: "Loading\u{2026}")
+        case .idle, .loading: PageNote(text: "Loading\u{2026}")
         }
     }
 }

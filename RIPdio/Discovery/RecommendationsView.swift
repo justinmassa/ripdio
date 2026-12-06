@@ -10,18 +10,13 @@ struct RecommendationsView: View {
     var body: some View {
         let albums = discovery.recommendations
         DiscoveryPage(model: model, title: "Recommendations") {
-            switch discovery.state("recommendations") {
-            case .needsLastFM(let invalid) where albums.isEmpty:
-                NeedsLastFMState(model: model, invalidKey: invalid)
-            case let state where albums.isEmpty:
-                DiscoveryStatusNote(state: state, empty: "Play some music and recommendations show up here.")
-            default:
+            if albums.isEmpty {
+                DiscoveryStatusNote(model: model, state: discovery.state("recommendations"),
+                                    empty: "Play some music and recommendations show up here.")
+            } else {
                 AlbumGrid(model: model, albums: albums)
             }
         }
-        .task {
-            await model.awaitLibrary()
-            await discovery.loadRecommendations()
-        }
+        .task { await discovery.loadRecommendations(prepare: { [model] in await model.awaitLibrary() }) }
     }
 }

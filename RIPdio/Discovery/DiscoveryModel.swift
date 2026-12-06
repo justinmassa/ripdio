@@ -22,7 +22,8 @@ enum LoadState: Equatable {
 }
 
 /// Discovery data for the screens: paints cached results at once (`DiscoveryCache`), refreshes
-/// each section when it is older than its TTL, and reports failures in the error strip with a retry.
+/// each section when it is older than its TTL (`RefreshPolicy`, with a two-minute back-off after a
+/// failure), and reports failures in the error strip, where "Try again" retries every failed section.
 @MainActor @Observable
 final class DiscoveryModel {
     enum TTL {
@@ -41,38 +42,46 @@ final class DiscoveryModel {
     private(set) var tags: [String] = []
     private(set) var tagAlbums: [String: [Album]] = [:]
     private(set) var states: [String: LoadState] = [:]
-    /// Trending's toggle; starts on Everyone when a Last.fm key exists, else You.
+    /// Trending's toggle; Everyone when a Last.fm key exists, else You. Reset when a key is added
+    /// or removed.
     var trendingScope: TrendingScope
-    /// A failed refresh, shown in the error strip with "Try again".
+    /// Failed refreshes, shown in the error strip with "Try again". Dismissing hides the strip.
     var error: UserFacingError?
 
     @ObservationIgnored private let source: any DiscoverySource
     @ObservationIgnored private let cache: DiscoveryCache
     @ObservationIgnored private let lastFMKeyExists: () -> Bool
     @ObservationIgnored private let spotifyReady: () -> Bool
-    @ObservationIgnored private var retryAction: (() -> Void)?
+    @ObservationIgnored private let policy = RefreshPolicy()
+    @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private var failures: [String: (message: String, retry: () -> Void)] = [:]
+    @ObservationIgnored private var lastFailure: [String: Date] = [:]
     @ObservationIgnored private var inFlight: Set<String> = []
+    @ObservationIgnored private var knownKeyPresence: Bool
 
     /// - Parameter spotifyReady: false until a Spotify Client ID is stored; nothing loads before
     ///   then (the pages show "Set up Spotify" instead of errors).
     init(source: any DiscoverySource, cache: DiscoveryCache, lastFMKeyExists: @escaping () -> Bool,
-         spotifyReady: @escaping () -> Bool = { true }) {
+         spotifyReady: @escaping () -> Bool = { true }, now: @escaping () -> Date = { Date() }) {
         self.source = source
         self.cache = cache
         self.lastFMKeyExists = lastFMKeyExists
         self.spotifyReady = spotifyReady
-        self.trendingScope = lastFMKeyExists() ? .everyone : .you
+        self.now = now
+        let has = lastFMKeyExists()
+        self.knownKeyPresence = has
+        self.trendingScope = has ? .everyone : .you
     }
 
     var hasLastFM: Bool { lastFMKeyExists() }
 
     func state(_ key: String) -> LoadState { states[key] ?? .idle }
 
+    /// Retries every section that failed, ignoring the back-off.
     func retry() {
         error = nil
-        let action = retryAction
-        retryAction = nil
-        action?()
+        let pending = failures.values.map(\.retry)
+        pending.forEach { $0() }
     }
 
     // MARK: Sections
@@ -80,21 +89,25 @@ final class DiscoveryModel {
     static func trendingKey(_ scope: TrendingScope) -> String { "trending-\(scope.rawValue)" }
     static func tagKey(_ tag: String) -> String { "tag-\(tag)" }
 
-    func loadKeepListening(force: Bool = false) async {
-        await load("keep-listening", ttl: TTL.keepListening, force: force, label: "Home",
-                   apply: { self.keepListening = Self.keep($0, over: self.keepListening) }, persist: { self.cache.store($0, key: "keep-listening") },
+    /// - Parameter prepare: awaited after the cached copy is painted and before the network fetch
+    ///   (the library load, for sections that exclude or include what you saved).
+    func loadKeepListening(prepare: @escaping @MainActor @Sendable () async -> Void = {}) async {
+        await load("keep-listening", ttl: TTL.keepListening, label: "Home", prepare: prepare,
+                   apply: { self.keepListening = Self.keep($0, over: self.keepListening) },
+                   persist: { self.cache.store($0, key: "keep-listening") },
                    fetch: { [source] in try await source.keepListening() })
     }
 
-    func loadTrending(_ scope: TrendingScope, force: Bool = false) async {
+    func loadTrending(_ scope: TrendingScope) async {
         let key = Self.trendingKey(scope)
-        await load(key, ttl: TTL.trending, force: force, label: "Trending",
-                   apply: { self.trending[scope] = Self.keep($0, over: self.trending[scope] ?? []) }, persist: { self.cache.store($0, key: key) },
+        await load(key, ttl: TTL.trending, label: "Trending",
+                   apply: { self.trending[scope] = Self.keep($0, over: self.trending[scope] ?? []) },
+                   persist: { self.cache.store($0, key: key) }, fromPartial: { $0 },
                    fetch: { [source] in try await source.trending(scope: scope) })
     }
 
-    func loadNewReleases(force: Bool = false) async {
-        await load("new-releases", ttl: TTL.newReleases, force: force, label: "New Releases",
+    func loadNewReleases(prepare: @escaping @MainActor @Sendable () async -> Void = {}) async {
+        await load("new-releases", ttl: TTL.newReleases, label: "New Releases", prepare: prepare,
                    apply: { fresh in
                        let merged = fresh.keepingFailed(from: self.newReleases)
                        if !merged.isEmpty || self.newReleases.isEmpty { self.newReleases = merged }
@@ -104,86 +117,131 @@ final class DiscoveryModel {
                    fetch: { [source] in try await source.newReleaseSections() })
     }
 
-    func loadRecommendations(force: Bool = false) async {
-        await load("recommendations", ttl: TTL.recommendations, force: force, label: "Recommendations",
-                   apply: { self.recommendations = Self.keep($0, over: self.recommendations) }, persist: { self.cache.store($0, key: "recommendations") },
+    func loadRecommendations(prepare: @escaping @MainActor @Sendable () async -> Void = {}) async {
+        await load("recommendations", ttl: TTL.recommendations, label: "Recommendations", prepare: prepare,
+                   apply: { self.recommendations = Self.keep($0, over: self.recommendations) },
+                   persist: { self.cache.store($0, key: "recommendations") }, fromPartial: { $0 },
                    fetch: { [source] in try await source.recommendations() })
     }
 
-    func loadTags(force: Bool = false) async {
-        await load("tags", ttl: TTL.tags, force: force, label: "Browse",
-                   apply: { self.tags = Self.keep($0, over: self.tags) }, persist: { self.cache.store($0, key: "tags") },
+    func loadTags() async {
+        await load("tags", ttl: TTL.tags, label: "Browse",
+                   apply: { self.tags = Self.keep($0, over: self.tags) },
+                   persist: { self.cache.store($0, key: "tags") },
                    fetch: { [source] in try await source.browseTags() })
     }
 
-    func loadAlbums(forTag tag: String, force: Bool = false) async {
+    func loadAlbums(forTag tag: String) async {
         let key = Self.tagKey(tag)
-        await load(key, ttl: TTL.tagAlbums, force: force, label: "\u{201C}\(tag)\u{201D}",
-                   apply: { self.tagAlbums[tag] = Self.keep($0, over: self.tagAlbums[tag] ?? []) }, persist: { self.cache.store($0, key: key) },
+        await load(key, ttl: TTL.tagAlbums, label: "\u{201C}\(tag)\u{201D}",
+                   apply: { self.tagAlbums[tag] = Self.keep($0, over: self.tagAlbums[tag] ?? []) },
+                   persist: { self.cache.store($0, key: key) }, fromPartial: { $0 },
                    fetch: { [source] in try await source.albums(forTag: tag) })
     }
 
     // MARK: Loader
 
-    /// An empty result never replaces content already on screen: the resolver reports a failed
-    /// Spotify search as "not found", so empty often means a failure rather than nothing.
+    /// An empty result never replaces content already on screen: an empty list often means a
+    /// failure rather than nothing.
     private static func keep<T: Collection>(_ new: T, over old: T) -> T { new.isEmpty && !old.isEmpty ? old : new }
 
-    /// Shows the cached value first; fetches when there is none, it is older than `ttl`, or `force`.
-    /// A `partial` result (some sources failed) is shown but not cached, and raises the error strip.
-    private func load<T: Codable & Sendable>(_ key: String, ttl: TimeInterval, force: Bool, label: String,
+    /// Paints the cached value, then fetches when `RefreshPolicy` says so. A `partial` result
+    /// (some sources failed) is shown but not cached, and goes to the error strip. A cancelled
+    /// load (the page went away) changes nothing.
+    private func load<T: Codable & Sendable>(_ key: String, ttl: TimeInterval, label: String, force: Bool = false,
+                                             prepare: @escaping @MainActor @Sendable () async -> Void = {},
                                              apply: @escaping (T) -> Void, persist: @escaping (T) -> Void,
                                              partial: @escaping (T) -> Bool = { _ in false },
+                                             fromPartial: @escaping ([Album]) -> T? = { _ in nil },
                                              fetch: @escaping @Sendable () async throws -> T) async {
         guard spotifyReady() else { return }
-        var fresh = false
-        if states[key] == nil, let hit = cache.load(T.self, key: key) {
+        syncLastFMKey()
+        let hit = cache.load(T.self, key: key)
+        if let hit, states[key] == nil {
             apply(hit.value)
             states[key] = .loaded
-            fresh = hit.age < ttl
-        } else if states[key] == .loaded, !force {
-            // Already shown this session; refresh only when the disk copy has gone stale.
-            fresh = (cache.load(T.self, key: key)?.age ?? .infinity) < ttl
         }
-        guard force || !fresh, !inFlight.contains(key) else { return }
+        guard policy.shouldFetch(cacheAge: hit?.age, ttl: ttl, lastFailure: lastFailure[key], force: force, now: now()),
+              !inFlight.contains(key) else { return }
         inFlight.insert(key)
         defer { inFlight.remove(key) }
+        let retry = { [weak self] in
+            guard let self else { return }
+            Task {
+                await self.load(key, ttl: ttl, label: label, force: true, prepare: prepare, apply: apply,
+                                persist: persist, partial: partial, fromPartial: fromPartial, fetch: fetch)
+            }
+        }
+        await prepare()
+        if Task.isCancelled { return }
         if states[key] != .loaded { states[key] = .loading }
         do {
             let value = try await fetch()
+            // A cancelled fetch can return a truncated list; never show or keep it.
+            if Task.isCancelled { settleCancelled(key); return }
             apply(value)
             states[key] = .loaded
             if partial(value) {
-                fail(key, ttl: ttl, label: label, apply: apply, persist: persist, partial: partial, fetch: fetch)
+                recordFailure(key, "Couldn't load all of \(label). Check your connection.", retry: retry)
             } else {
                 persist(value)
+                clearFailure(key)
             }
+        } catch DiscoveryError.partial(let found) {
+            if Task.isCancelled { settleCancelled(key); return }
+            if let value = fromPartial(found) { apply(value); states[key] = .loaded }
+            recordFailure(key, "Couldn't load all of \(label). Check your connection.", retry: retry)
         } catch DiscoveryError.lastfmMissing {
             states[key] = .needsLastFM(invalid: false)
+            clearFailure(key)
         } catch DiscoveryError.lastfmKeyInvalid {
             states[key] = .needsLastFM(invalid: true)
-        } catch is CancellationError {
-            if states[key] == .loading { states[key] = .idle }
-        } catch let e as URLError where e.code == .cancelled {
-            if states[key] == .loading { states[key] = .idle }
+            clearFailure(key)
         } catch {
+            if Self.isCancellation(error) { settleCancelled(key); return }
             if states[key] != .loaded { states[key] = .failed }
-            fail(key, ttl: ttl, label: label, apply: apply, persist: persist, partial: partial, fetch: fetch)
+            recordFailure(key, "Couldn't load \(label). Check your connection.", retry: retry)
         }
     }
 
-    /// Puts the failure in the error strip, with "Try again" forcing the same load.
-    private func fail<T: Codable & Sendable>(_ key: String, ttl: TimeInterval, label: String,
-                                             apply: @escaping (T) -> Void, persist: @escaping (T) -> Void,
-                                             partial: @escaping (T) -> Bool,
-                                             fetch: @escaping @Sendable () async throws -> T) {
-        error = UserFacingError(message: "Couldn't load all of \(label). Check your connection.",
-                                actionTitle: "Try again")
-        retryAction = { [weak self] in
-            Task {
-                await self?.load(key, ttl: ttl, force: true, label: label, apply: apply, persist: persist,
-                                 partial: partial, fetch: fetch)
-            }
+    private static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled
+    }
+
+    private func settleCancelled(_ key: String) {
+        if states[key] == .loading { states[key] = .idle }
+    }
+
+    private func recordFailure(_ key: String, _ message: String, retry: @escaping () -> Void) {
+        failures[key] = (message, retry)
+        lastFailure[key] = now()
+        showFailures()
+    }
+
+    private func clearFailure(_ key: String) {
+        guard failures.removeValue(forKey: key) != nil || lastFailure[key] != nil else { return }
+        lastFailure[key] = nil
+        showFailures()
+    }
+
+    private func showFailures() {
+        switch failures.count {
+        case 0: error = nil
+        case 1: error = UserFacingError(message: failures.values.first!.message, actionTitle: "Try again")
+        default: error = UserFacingError(message: "Couldn't load some sections. Check your connection.",
+                                         actionTitle: "Try again")
+        }
+    }
+
+    /// A Last.fm key added or removed: pick Trending's default again and let sections that were
+    /// waiting for a key (or had it refused) load.
+    private func syncLastFMKey() {
+        let has = lastFMKeyExists()
+        guard has != knownKeyPresence else { return }
+        knownKeyPresence = has
+        trendingScope = has ? .everyone : .you
+        for (key, state) in states {
+            if case .needsLastFM = state { states[key] = nil }
         }
     }
 }

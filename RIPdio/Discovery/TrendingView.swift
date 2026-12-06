@@ -17,14 +17,12 @@ struct TrendingView: View {
             .accessibilityLabel("Whose trending albums")
             .padding(.bottom, 26)
             let albums = discovery.trending[scope] ?? []
-            switch discovery.state(DiscoveryModel.trendingKey(scope)) {
-            case .needsLastFM(let invalid) where albums.isEmpty:
-                NeedsLastFMState(model: model, invalidKey: invalid)
-            case let state where albums.isEmpty:
-                DiscoveryStatusNote(state: state, empty: scope == .you
-                                    ? "Play some music and your heavy rotation shows up here."
-                                    : "Nothing is charting right now.")
-            default:
+            if albums.isEmpty {
+                DiscoveryStatusNote(model: model, state: discovery.state(DiscoveryModel.trendingKey(scope)),
+                                    empty: scope == .you
+                                        ? "Play some music and your heavy rotation shows up here."
+                                        : "Nothing is charting right now.")
+            } else {
                 AlbumGrid(model: model, albums: albums)
             }
         }

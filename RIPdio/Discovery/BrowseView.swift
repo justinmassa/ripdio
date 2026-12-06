@@ -9,12 +9,9 @@ struct BrowseView: View {
 
     var body: some View {
         DiscoveryPage(model: model, title: "Browse") {
-            switch discovery.state("tags") {
-            case .needsLastFM(let invalid) where discovery.tags.isEmpty:
-                NeedsLastFMState(model: model, invalidKey: invalid)
-            case let state where discovery.tags.isEmpty:
-                DiscoveryStatusNote(state: state)
-            default:
+            if discovery.tags.isEmpty {
+                DiscoveryStatusNote(model: model, state: discovery.state("tags"))
+            } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: RdioTheme.Metric.gridTile, maximum: RdioTheme.Metric.gridTile),
                                              spacing: RdioTheme.Metric.gridGutter, alignment: .topLeading)],
                           alignment: .leading, spacing: 16) {
@@ -59,12 +56,10 @@ struct TagView: View {
     var body: some View {
         let albums = discovery.tagAlbums[tag] ?? []
         DiscoveryPage(model: model, title: tag.prefix(1).uppercased() + tag.dropFirst()) {
-            switch discovery.state(DiscoveryModel.tagKey(tag)) {
-            case .needsLastFM(let invalid) where albums.isEmpty:
-                NeedsLastFMState(model: model, invalidKey: invalid)
-            case let state where albums.isEmpty:
-                DiscoveryStatusNote(state: state, empty: "No albums found for this tag.")
-            default:
+            if albums.isEmpty {
+                DiscoveryStatusNote(model: model, state: discovery.state(DiscoveryModel.tagKey(tag)),
+                                    empty: "No albums found for this tag.")
+            } else {
                 AlbumGrid(model: model, albums: albums)
             }
         }

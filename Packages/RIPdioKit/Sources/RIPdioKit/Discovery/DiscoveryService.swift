@@ -11,6 +11,9 @@ public actor DiscoveryService {
     static let recommendationSeeds = 5
     static let similarPerSeed = 10
     static let maxRecommendations = 30
+    static let maxPopular = 40
+    /// Misses for brand-new albums are retried after a day; they reach Spotify late.
+    static let newReleaseMissTTL: TimeInterval = 86_400
 
     private let spotify: any DiscoverySpotifyAPI
     private let lastFMProvider: @Sendable () -> (any LastFMDiscovering)?
@@ -19,6 +22,7 @@ public actor DiscoveryService {
     private let playLog: PlayLog?
     private let outThisWeek: @Sendable () async throws -> [Album]
     private let popularNew: @Sendable () async throws -> [ExternalAlbum]
+    private let limiter: RequestLimiter
     private let now: @Sendable () -> Date
 
     /// - Parameters:
@@ -26,6 +30,7 @@ public actor DiscoveryService {
     ///   - library: what the user has saved and follows; the caller should wait for it to load.
     ///   - outThisWeek: MusicBrainz "Out this week", already ranked and resolved.
     ///   - popularNew: Apple's most-played albums released recently.
+    ///   - limiter: the Spotify request limiter, shared with the resolver.
     public init(spotify: any DiscoverySpotifyAPI,
                 lastFM: @escaping @Sendable () -> (any LastFMDiscovering)?,
                 resolver: any AlbumResolving,
@@ -33,6 +38,7 @@ public actor DiscoveryService {
                 playLog: PlayLog?,
                 outThisWeek: @escaping @Sendable () async throws -> [Album] = { [] },
                 popularNew: @escaping @Sendable () async throws -> [ExternalAlbum] = { [] },
+                limiter: RequestLimiter = RequestLimiter(),
                 now: @escaping @Sendable () -> Date = { Date() }) {
         self.spotify = spotify
         self.lastFMProvider = lastFM
@@ -41,6 +47,7 @@ public actor DiscoveryService {
         self.playLog = playLog
         self.outThisWeek = outThisWeek
         self.popularNew = popularNew
+        self.limiter = limiter
         self.now = now
     }
 
@@ -109,12 +116,14 @@ public actor DiscoveryService {
         where seen.insert(id).inserted {
             ids.append(id)
         }
-        let spotify = spotify
+        let spotify = spotify, limiter = limiter
         let polled = Array(ids.prefix(Self.maxArtistsPolled))
         // One artist failing is skipped; every artist failing is an outage, not "nothing new".
         let pages: [[Album]?] = try await FanOut.map(polled, limit: 4) { id in
-            try? await spotify.artistAlbums(id: id, groups: [.album], offset: 0).items
+            try? await limiter.run { try await spotify.artistAlbums(id: id, groups: [.album], offset: 0).items }
         }
+        // Cancelled pages also come back nil; that is not an outage, and the list is incomplete.
+        if Task.isCancelled { throw CancellationError() }
         if !polled.isEmpty, pages.allSatisfy({ $0 == nil }) { throw DiscoveryError.network }
         var albumIDs = Set<String>()
         return pages.compactMap { $0 }.joined()
@@ -165,12 +174,24 @@ public actor DiscoveryService {
         let since = now().addingTimeInterval(-Self.newFromArtistsWindow)
         var failed: Set<NewReleaseSections.Part> = []
         var firstError: Error?
-        var mine: [Album] = [], week: [Album] = [], popular: [Album] = []
-        do { mine = try await newFromYourArtists(since: since) } catch { failed.insert(.fromYourArtists); firstError = error }
-        do { week = try await outThisWeek() } catch { failed.insert(.outThisWeek); firstError = firstError ?? error }
-        do { popular = await resolver.albums(try await popularNew()).compactMap { $0 } } catch {
-            failed.insert(.popular); firstError = firstError ?? error
+        let mineOutcome = await outcome { try await newFromYourArtists(since: since) }
+        let weekOutcome = await outcome { try await outThisWeek() }
+        let popularOutcome = await outcome {
+            let external = Array(try await popularNew().prefix(Self.maxPopular))
+            return try await resolver.resolve(external, missTTL: Self.newReleaseMissTTL).foundOrPartial()
         }
+        // A partial section keeps what it found and is marked failed (so it isn't cached).
+        func take(_ part: NewReleaseSections.Part, _ o: Outcome) throws -> [Album] {
+            switch o {
+            case .ok(let a): return a
+            case .partial(let a): failed.insert(part); return a
+            case .cancelled: throw CancellationError()
+            case .failed(let e): failed.insert(part); firstError = firstError ?? e; return []
+            }
+        }
+        let mine = try take(.fromYourArtists, mineOutcome)
+        let week = try take(.outThisWeek, weekOutcome)
+        let popular = try take(.popular, popularOutcome)
         if failed.count == 3, let firstError { throw firstError }
         var seen = Set(mine.map(\.id))
         let weekOnly = week.filter { seen.insert($0.id).inserted }
@@ -178,6 +199,18 @@ public actor DiscoveryService {
                                           popular: popular.filter { seen.insert($0.id).inserted })
         sections.failed = failed
         return sections
+    }
+
+    private enum Outcome: Sendable {
+        case ok([Album]), partial([Album]), cancelled, failed(any Error)
+    }
+
+    private func outcome(_ op: () async throws -> [Album]) async -> Outcome {
+        do { return .ok(try await op()) } catch DiscoveryError.partial(let found) {
+            return .partial(found)
+        } catch {
+            return isCancellation(error) ? .cancelled : .failed(error)
+        }
     }
 
     /// The three sections as one list: your artists first, no duplicates, unresolved dropped.
@@ -217,7 +250,7 @@ public actor DiscoveryService {
     public func albums(forTag tag: String) async throws -> [Album] {
         let found = try await lastFM().topAlbums(tag: tag, limit: 30)
         let external = found.map { ExternalAlbum(artist: $0.artist, title: $0.name, releaseDate: nil, upc: nil) }
-        return Self.unique(await resolver.albums(external).compactMap { $0 })
+        return Self.unique(try await resolver.resolve(external, missTTL: nil).foundOrPartial())
     }
 
     // MARK: Helpers
@@ -228,7 +261,7 @@ public actor DiscoveryService {
             guard let top = try await lfm.artistTopAlbums(name, limit: 1).first else { return nil }
             return ExternalAlbum(artist: top.artist, title: top.name, releaseDate: nil, upc: nil)
         }
-        return Self.unique(await resolver.albums(picks.compactMap { $0 }).compactMap { $0 })
+        return Self.unique(try await resolver.resolve(picks.compactMap { $0 }, missTTL: nil).foundOrPartial())
     }
 
     private static func unique(_ albums: [Album]) -> [Album] {
