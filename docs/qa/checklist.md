@@ -80,7 +80,7 @@ Use the Release build or a plain Debug launch (no `-RIPdioPreview`). Spotify for
    - Expected: RIPdio skips it and keeps playing the next song; the queue never stalls.
    - If 5 in a row fail: "Couldn't play the next few songs. Skipping ahead didn't help."
 4. **Revoke the app.** At spotify.com/account/apps, remove access for your RIPdio developer app. Quit and relaunch RIPdio (an access token already in memory keeps working for up to an hour), then press play.
-   - Expected: "Sign in to Spotify again." with "Open Spotify setup", and the queue is kept.
+   - Expected: "Sign in to Spotify again." with "Open Spotify setup", and the queue is kept. Polling stops (no requests to accounts.spotify.com every few seconds in Console) until you sign in again.
    - Also test removing yourself from User Management. Expected: "Add your Spotify account under User Management in your Spotify developer app."
 5. **Remove the Last.fm key.** Clear the key in Settings.
    - Expected: Trending (with You selected by default), Recommendations, Browse and Stations show "Connect Last.fm to turn this on" with "Open settings". There is no error strip and no empty grid. Home's Last.fm rows show the same state.
@@ -104,6 +104,7 @@ Use the Release build or a plain Debug launch (no `-RIPdioPreview`). Spotify for
   - Dropping on a followed (not owned) playlist is refused.
 - **Media keys and Control Center:**
   - Play/pause, next and previous on the keyboard drive RIPdio.
+  - With Spotify running hidden in the background, the keyboard's media keys go to RIPdio, not to the hidden Spotify app. If Spotify gets them, its own next desyncs RIPdio's queue and RIPdio suspends itself as if you took over in Spotify. Note which app answered.
   - Control Center's Now Playing shows the song, artist and art, and its buttons work.
 - **Cmd-W:** with the window open, press Cmd-W.
   - Expected: the window closes, the app keeps running and the music keeps playing.
@@ -116,3 +117,16 @@ Use the Release build or a plain Debug launch (no `-RIPdioPreview`). Spotify for
   - Expected: the sidebar playlists and Favorites empty at once, polling stops (no Spotify calls in Console), and signing in again reloads everything.
 - **VoiceOver:** turn on VoiceOver and open now playing.
   - Expected: VO-arrow keys move only through now playing and the toolbar and player bar, never into the hidden sidebar or page.
+
+### Gaps from the final review (owner session)
+- **Playback spike and the Connect gate.** `docs/spike-results.md` is still pending. Record: how many seconds after a hidden launch Spotify's device appears, the median play and pause latency (the gate is 1.5 seconds), and whether a followed playlist plays by ID. Everything in playback rests on this gate; if it fails, Connect may not stay the engine.
+- **rAIdio end to end with a real key, on each provider you expect friends to use** (Anthropic, OpenAI or a compatible server, Gemini). Make a list, refine it once, then save it.
+  - The three wire formats have only been tested against fixtures.
+  - Run once with `-RIPdioRAIdioLog` (DEBUG build) and read the logged request bodies: nothing from Spotify (no song, album or artist names RIPdio got from Spotify, no Spotify links or IDs).
+- **Hearts.** Save and unsave an album and a song. Confirm each change in Spotify.
+- **Saving a rAIdio playlist.** Expected: a private playlist in Spotify, songs in the order rAIdio showed.
+- **A clean transition across a full album.** Let an album play through several track boundaries. Expected: no gap over a couple of seconds, and no Spotify Autoplay song sneaking in between.
+- **Pause for 15 minutes or more, then press Space** (or sleep the Mac, wake it, press Space). Expected: the music picks up where it was, relaunching Spotify hidden if needed. If Spotify can't be reached, the strip says "Open Spotify once and sign in, then try again." and the play button stays off.
+- **Background art match rate.** Play 20 or more albums from your own library and count how many get real blurred art (iTunes or the Cover Art Archive) instead of the color mesh. Target: 80% or more.
+- **Last.fm terms decision before publishing.** Decide whether RIPdio's use fits Last.fm's API terms (the commercial and Pro account wording, and the clause about training AI). This is a decision, not a code change, and it blocks making the repo public.
+- **Overlay contrast on near-white covers.** The player bar's darkening is measured from the blur's 90th-percentile luminance, so the very brightest patches of a near-white cover can dip below 4.5:1 for white text. Play one or two near-white albums and judge whether the title stays readable.
