@@ -62,6 +62,46 @@ actor FakeLastFM: LastFMDiscovering {
     }
 }
 
+/// ListenBrainz sitewide stats, scripted; records every call.
+actor FakeListenBrainz: ListenBrainzDiscovering {
+    var groups: [LBReleaseGroup] = []
+    var popularity: [String: Int] = [:]
+    var error: Error?
+    var popularityError: Error?
+    private(set) var releaseGroupCalls: [(range: LBRange, count: Int, offset: Int)] = []
+    private(set) var popularityCalls: [[String]] = []
+    private(set) var artistCalls = 0
+
+    func set(releaseGroups: [LBReleaseGroup]) { groups = releaseGroups }
+    func set(popularity: [String: Int]) { self.popularity = popularity }
+    func set(error: Error?) { self.error = error }
+    func set(popularityError: Error?) { self.popularityError = popularityError }
+    var totalCalls: Int { releaseGroupCalls.count + popularityCalls.count + artistCalls }
+
+    func sitewideTopReleaseGroups(range: LBRange, count: Int, offset: Int) async throws -> [LBReleaseGroup] {
+        releaseGroupCalls.append((range, count, offset))
+        if let error { throw error }
+        return Array(groups.dropFirst(offset).prefix(count))
+    }
+    func sitewideTopArtists(range: LBRange, count: Int) async throws -> [LBArtist] { artistCalls += 1; return [] }
+    func releaseGroupPopularity(_ mbids: [String]) async throws -> [String: Int] {
+        popularityCalls.append(mbids)
+        if let popularityError { throw popularityError }
+        return popularity
+    }
+}
+
+/// MusicBrainz tag search, scripted.
+actor FakeGenres: GenreAlbumSearching {
+    var result: [LBReleaseGroup] = []
+    private(set) var calls: [(tag: String, limit: Int)] = []
+    func set(_ r: [LBReleaseGroup]) { result = r }
+    func releaseGroups(tag: String, limit: Int) async throws -> [LBReleaseGroup] {
+        calls.append((tag, limit))
+        return Array(result.prefix(limit))
+    }
+}
+
 /// Resolves by "artist|title"; anything not listed is a miss, anything in `failing` a failure.
 final class FakeResolver: AlbumResolving, @unchecked Sendable {
     let known: [String: Album]
@@ -121,21 +161,24 @@ enum DMake {
     struct Rig {
         let service: DiscoveryService
         let spotify: FakeDiscoverySpotify
-        let lastFM: FakeLastFM
+        let lb: FakeListenBrainz
+        let genres: FakeGenres
     }
 
-    func rig(lastFM hasKey: Bool = true, resolver: FakeResolver = FakeResolver(known: [:]),
+    func rig(resolver: any AlbumResolving = FakeResolver(known: [:]),
              library: LibrarySnapshot = LibrarySnapshot(), playLog: PlayLog? = nil,
              outThisWeek: @escaping @Sendable () async throws -> [Album] = { [] },
              popular: @escaping @Sendable () async throws -> [ExternalAlbum] = { [] },
              limiter: RequestLimiter = RequestLimiter(permits: 4),
              now: Date = Date(timeIntervalSince1970: 1_800_000_000)) -> Rig {
         let spotify = FakeDiscoverySpotify()
-        let lfm = FakeLastFM()
-        let service = DiscoveryService(spotify: spotify, lastFM: { hasKey ? lfm : nil }, resolver: resolver,
+        let lb = FakeListenBrainz()
+        let genres = FakeGenres()
+        let service = DiscoveryService(spotify: spotify, listenBrainz: lb, genres: genres, resolver: resolver,
                                        library: { library }, playLog: playLog,
-                                       outThisWeek: outThisWeek, popularNew: popular, limiter: limiter, now: { now })
-        return Rig(service: service, spotify: spotify, lastFM: lfm)
+                                       outThisWeek: outThisWeek, popularNew: popular, limiter: limiter, now: { now },
+                                       quotaBlockedUntil: { nil })
+        return Rig(service: service, spotify: spotify, lb: lb, genres: genres)
     }
 
     // MARK: Trending
@@ -152,40 +195,95 @@ enum DMake {
         #expect(albums.first?.images.first?.url == "https://i.scdn.co/y")
     }
 
-    @Test func trendingEveryoneWithoutLastFMKeyThrowsMissing() async {
-        let r = rig(lastFM: false)
-        await #expect(throws: DiscoveryError.lastfmMissing) { try await r.service.trending(scope: .everyone) }
+    static func groups(_ n: Int) -> [LBReleaseGroup] {
+        (0..<n).map { LBReleaseGroup(artist: "Artist \($0)", title: "Title \($0)", mbid: "mb\($0)") }
+    }
+    static func known(_ n: Int) -> [String: Album] {
+        Dictionary(uniqueKeysWithValues: (0..<n).map { ("Artist \($0)|Title \($0)", DMake.album("id\($0)", artist: "Artist \($0)")) })
     }
 
-    @Test func trendingEveryoneResolvesChartArtistsTopAlbums() async throws {
-        let hit = DMake.album("h", artist: "Big")
-        let r = rig(resolver: FakeResolver(known: ["Big|Hit": hit]))
-        await r.lastFM.set(chart: ["Big", "Unknown"])
-        await r.lastFM.set(topAlbum: "Hit", for: "Big")
-        await r.lastFM.set(topAlbum: "Nope", for: "Unknown")
-        #expect(try await r.service.trending(scope: .everyone) == [hit])
+    @Test func trendingEveryoneUsesSitewideReleaseGroups() async throws {
+        let r = rig(resolver: FakeResolver(known: Self.known(48)))
+        await r.lb.set(releaseGroups: Self.groups(48))
+        let list = try await r.service.trendingEveryone()
+        let call = try #require(await r.lb.releaseGroupCalls.first)
+        #expect(call.range == .thisWeek)
+        #expect(call.count == 48)
+        #expect(call.offset == 0)
+        #expect(list.albums.count == 24)
+        #expect(list.pending.count == 24)
+        #expect(list.albums.map(\.id) == (0..<24).map { "id\($0)" })
+        #expect(list.pending.first?.artist == "Artist 24")
+        #expect(list.pending.first?.title == "Title 24")
     }
 
-    // MARK: Recommendations
-
-    @Test func recommendationsExcludeSavedAlbumsAndFollowedArtists() async throws {
-        let saved = DMake.album("s", artist: "Sim1")
-        let fresh = DMake.album("f", artist: "Sim2")
-        let followedAlbum = DMake.album("g", artist: "Followed")
-        let library = LibrarySnapshot(savedAlbums: [saved], followedArtists: [Make.artist("ar-Followed", "Followed")])
-        let r = rig(resolver: FakeResolver(known: ["Sim1|S": saved, "Sim2|F": fresh, "Followed|G": followedAlbum]),
-                    library: library)
-        await r.spotify.set(topArtists: [Make.artist("seed", "Seed")])
-        await r.lastFM.set(similar: ["Sim1", "Sim2", "Followed"], for: "Seed")
-        await r.lastFM.set(topAlbum: "S", for: "Sim1")
-        await r.lastFM.set(topAlbum: "F", for: "Sim2")
-        await r.lastFM.set(topAlbum: "G", for: "Followed")
-        #expect(try await r.service.recommendations() == [fresh])
+    @Test func trendingEveryoneNotReady() async {
+        let r = rig()
+        await r.lb.set(error: DiscoveryError.listenBrainzNotReady)
+        await #expect(throws: DiscoveryError.listenBrainzNotReady) { try await r.service.trendingEveryone() }
     }
 
-    @Test func recommendationsWithoutLastFMKeyThrowsMissing() async {
-        let r = rig(lastFM: false)
-        await #expect(throws: DiscoveryError.lastfmMissing) { try await r.service.recommendations() }
+    @Test func trendingEveryoneResolutionFailureIsPartialLazy() async {
+        let r = rig(resolver: FakeResolver(known: Self.known(2), failing: ["Artist 2|Title 2"]))
+        await r.lb.set(releaseGroups: Self.groups(3))
+        do {
+            _ = try await r.service.trendingEveryone()
+            Issue.record("expected partialLazy")
+        } catch DiscoveryError.partialLazy(let list) {
+            #expect(list.albums.map(\.id) == ["id0", "id1"])
+            #expect(list.pending.map(\.title) == ["Title 2"])
+        } catch { Issue.record("wrong error \(error)") }
+    }
+
+    // MARK: Browse
+
+    @Test func browseGenresNoNetwork() async {
+        let r = rig()
+        #expect(r.service.browseGenres() == BrowseGenres.all)
+        #expect(await r.lb.totalCalls == 0)
+        #expect(await r.genres.calls.isEmpty)
+    }
+
+    static func tagGroups(_ n: Int) -> [LBReleaseGroup] {
+        (0..<n).map { LBReleaseGroup(artist: "Artist \($0)", title: "Title \($0)", mbid: "mb\($0)") }
+    }
+
+    @Test func genreRankedByPopularity() async throws {
+        let r = rig(resolver: FakeResolver(known: Self.known(2)))
+        await r.genres.set([LBReleaseGroup(artist: "Artist 0", title: "Title 0", mbid: "a"),
+                            LBReleaseGroup(artist: "Artist 1", title: "Title 1", mbid: "b")])
+        await r.lb.set(popularity: ["b": 900, "a": 10])
+        let list = try await r.service.albums(forGenre: "shoegaze")
+        #expect(list.albums.map(\.id) == ["id1", "id0"])
+        let call = try #require(await r.genres.calls.first)
+        #expect(call.tag == "shoegaze")
+        #expect(call.limit == 100)
+    }
+
+    @Test func genrePopularityFailureKeepsMBOrder() async throws {
+        let r = rig(resolver: FakeResolver(known: Self.known(2)))
+        await r.genres.set([LBReleaseGroup(artist: "Artist 0", title: "Title 0", mbid: "a"),
+                            LBReleaseGroup(artist: "Artist 1", title: "Title 1", mbid: "b")])
+        await r.lb.set(popularityError: DiscoveryError.network)
+        #expect(try await r.service.albums(forGenre: "x").albums.map(\.id) == ["id0", "id1"])
+    }
+
+    @Test func genreFirstPageIs20AndKeeps60() async throws {
+        let r = rig(resolver: FakeResolver(known: Self.known(100)))
+        await r.genres.set(Self.tagGroups(100))
+        let list = try await r.service.albums(forGenre: "rock")
+        #expect(list.albums.count == 20)
+        #expect(list.pending.count == 40)
+    }
+
+    @Test func moreResolvesNext20() async throws {
+        let r = rig(resolver: FakeResolver(known: Self.known(100)))
+        await r.genres.set(Self.tagGroups(100))
+        let first = try await r.service.albums(forGenre: "rock")
+        let second = try await r.service.more(first)
+        #expect(second.albums.count == 40)
+        #expect(second.pending.count == 20)
+        #expect(second.albums.map(\.id) == (0..<40).map { "id\($0)" })
     }
 
     // MARK: New releases
@@ -275,21 +373,12 @@ enum DMake {
 
     @Test func popularIsCappedAtFortyAndResolvedWithShortMissTTL() async throws {
         let c = CountingResolver()
-        let r3 = DiscoveryService(spotify: FakeDiscoverySpotify(), lastFM: { nil }, resolver: c,
+        let r3 = DiscoveryService(spotify: FakeDiscoverySpotify(), listenBrainz: FakeListenBrainz(), genres: FakeGenres(), resolver: c,
                                   library: { LibrarySnapshot() }, playLog: nil,
                                   popularNew: { (0..<100).map { ExternalAlbum(artist: "P\($0)", title: "T", releaseDate: nil, upc: nil) } })
         _ = try? await r3.newReleaseSections()
         #expect(c.sizes == [40])
         #expect(c.missTTLs == [86_400])
-    }
-
-    @Test func resolutionFailuresMakeAListPartial() async {
-        let hit = DMake.album("h", artist: "Big")
-        let r = rig(resolver: FakeResolver(known: ["Big|Hit": hit], failing: ["Down|Nope"]))
-        await r.lastFM.set(chart: ["Big", "Down"])
-        await r.lastFM.set(topAlbum: "Hit", for: "Big")
-        await r.lastFM.set(topAlbum: "Nope", for: "Down")
-        await #expect(throws: DiscoveryError.partial([hit])) { try await r.service.trending(scope: .everyone) }
     }
 
     @Test func cancelledArtistPollingThrowsCancellation() async {

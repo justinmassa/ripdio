@@ -2,41 +2,33 @@ import Foundation
 
 /// New Releases' "Out this week": Spotify's own `tag:new` album search (albums released in about
 /// the past two weeks). MusicBrainz can't do this: its search dates recent releases by year only
-/// (docs/spike-results.md). With a Last.fm key the list is ranked by each artist's listener count.
+/// (docs/spike-results.md). The list is ranked by each artist's sitewide ListenBrainz rank when one is available.
 public actor SpotifyNewReleases {
     public static let query = "tag:new"
     static let pageSize = 10   // Spotify's Dev Mode search maximum
     static let maxPages = 10
     static let keep = 60
     static let listTTL: TimeInterval = 86_400
-    static let maxListenerLookups = 100
-    static let listenerTTL: TimeInterval = 7 * 86_400
 
     private let search: any SpotifySearching
     private let limiter: RequestLimiter
-    private let listeners: @Sendable () -> (any ListenerCounting)?
+    private let ranks: @Sendable () -> (any ArtistRanking)?
     private let listURL: URL
-    private let listenersURL: URL
     private let now: @Sendable () -> Date
 
     private struct ListCache: Codable { let storedAt: Date; let albums: [Album] }
-    private struct Count: Codable { let listeners: Int; let storedAt: Date }
-    private var counts: [String: Count]
 
     /// - Parameter limiter: the Spotify limiter shared with the resolver and artist polls.
     public init(search: any SpotifySearching,
                 limiter: RequestLimiter = RequestLimiter(),
-                listeners: @escaping @Sendable () -> (any ListenerCounting)? = { nil },
+                ranks: @escaping @Sendable () -> (any ArtistRanking)? = { nil },
                 cacheDirectory: URL = SpotifyResolver.defaultCacheDirectory,
                 now: @escaping @Sendable () -> Date = { Date() }) {
         self.search = search
         self.limiter = limiter
-        self.listeners = listeners
+        self.ranks = ranks
         self.listURL = cacheDirectory.appendingPathComponent("spotify-new-releases.json")
-        self.listenersURL = cacheDirectory.appendingPathComponent("lastfm-listeners.json")
         self.now = now
-        counts = (try? Data(contentsOf: listenersURL))
-            .flatMap { try? JSONDecoder().decode([String: Count].self, from: $0) } ?? [:]
     }
 
     /// Up to 60 new albums (album type "album" only), best first. Refreshes at most once a day; the last complete list is
@@ -80,37 +72,17 @@ public actor SpotifyNewReleases {
     /// Full albums only: `tag:new` also returns singles and compilations.
     static func isAlbum(_ a: Album) -> Bool { a.albumType.lowercased() == "album" }
 
-    /// Listener-count order when a Last.fm key exists (at most 100 new lookups per refresh,
-    /// counts cached 7 days); otherwise Spotify's order.
+    /// Sitewide-artist-rank order when ranks are available (best rank first); unranked albums
+    /// follow in Spotify's order. A failed or missing ranking keeps Spotify's order.
     private func rank(_ albums: [Album]) async -> [Album] {
-        guard let lfm = listeners() else { return albums }
-        var lookups = 0
-        var dirty = false
-        for name in albums.compactMap(\.artists.first?.name) where fresh(name) == nil {
-            guard lookups < Self.maxListenerLookups, !Task.isCancelled else { break }
-            lookups += 1
-            // A failed lookup is retried next refresh; "no count" is remembered as zero.
-            // (`try?` would flatten the nil count into a failure.)
-            let n: Int?
-            do { n = try await lfm.artistListeners(name) } catch { continue }
-            counts[key(name)] = Count(listeners: n ?? 0, storedAt: now())
-            dirty = true
+        guard let source = ranks(), let table = try? await source.artistRanks(), !table.isEmpty else { return albums }
+        func score(_ a: Album) -> Int {
+            a.artists.compactMap { table[TitleNormalizer.normalize($0.name)] }.min() ?? Int.max
         }
-        if dirty, let data = try? JSONEncoder().encode(counts.filter { now().timeIntervalSince($0.value.storedAt) < Self.listenerTTL }) {
-            write(data, to: listenersURL)
-        }
-        func score(_ a: Album) -> Int { a.artists.first.flatMap { fresh($0.name) } ?? 0 }
         return albums.enumerated()
-            .sorted { (score($0.element), -$0.offset) > (score($1.element), -$1.offset) }
+            .sorted { (score($0.element), $0.offset) < (score($1.element), $1.offset) }
             .map(\.element)
     }
-
-    private func fresh(_ artist: String) -> Int? {
-        guard let c = counts[key(artist)], now().timeIntervalSince(c.storedAt) < Self.listenerTTL else { return nil }
-        return c.listeners
-    }
-
-    private func key(_ artist: String) -> String { TitleNormalizer.normalize(artist) }
 
     private func write(_ data: Data, to url: URL) {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -131,5 +103,54 @@ public struct LastFMKeyTracker: Sendable {
         guard now != hasKey else { return nil }
         hasKey = now
         return defaultScope
+    }
+}
+
+/// ListenBrainz's most-listened artists of the month (top 1000), as name to rank. Kept 24 hours in
+/// memory and in `lb-cache/sitewide-artists.json`; a failed refresh falls back to the stale copy.
+public actor SitewideArtistRanks: ArtistRanking {
+    static let ttl: TimeInterval = 86_400
+    static let count = 1000
+
+    private struct Stored: Codable { let storedAt: Date; let ranks: [String: Int] }
+
+    private let listenBrainz: any ListenBrainzDiscovering
+    private let fileURL: URL
+    private let now: @Sendable () -> Date
+    private var memory: Stored?
+
+    public init(listenBrainz: any ListenBrainzDiscovering,
+                cacheDirectory: URL = SpotifyResolver.defaultCacheDirectory,
+                now: @escaping @Sendable () -> Date = { Date() }) {
+        self.listenBrainz = listenBrainz
+        self.fileURL = cacheDirectory.appendingPathComponent("lb-cache").appendingPathComponent("sitewide-artists.json")
+        self.now = now
+    }
+
+    public func artistRanks() async throws -> [String: Int] {
+        let stored = memory ?? (try? Data(contentsOf: fileURL)).flatMap { try? JSONDecoder().decode(Stored.self, from: $0) }
+        if let stored, now().timeIntervalSince(stored.storedAt) < Self.ttl {
+            memory = stored
+            return stored.ranks
+        }
+        do {
+            let artists = try await listenBrainz.sitewideTopArtists(range: .thisMonth, count: Self.count)
+            var ranks: [String: Int] = [:]
+            for (i, a) in artists.enumerated() {
+                let key = TitleNormalizer.normalize(a.name)
+                if ranks[key] == nil { ranks[key] = i + 1 }
+            }
+            let fresh = Stored(storedAt: now(), ranks: ranks)
+            memory = fresh
+            if let data = try? JSONEncoder().encode(fresh) {
+                try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? data.write(to: fileURL, options: .atomic)
+            }
+            return ranks
+        } catch {
+            if isCancellation(error) { throw CancellationError() }
+            if let stored { return stored.ranks }
+            throw error
+        }
     }
 }

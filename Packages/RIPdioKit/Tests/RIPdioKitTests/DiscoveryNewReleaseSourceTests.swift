@@ -28,21 +28,35 @@ actor PagedSearch: SpotifySearching {
     }
 }
 
+/// Scripted sitewide artist ranks.
+actor FakeRanks: ArtistRanking {
+    let ranks: [String: Int]
+    private(set) var calls = 0
+    private var failing = false
+    init(_ ranks: [String: Int]) { self.ranks = ranks }
+    func fail() { failing = true }
+    func artistRanks() async throws -> [String: Int] {
+        calls += 1
+        if failing { throw DiscoveryError.network }
+        return ranks
+    }
+}
+
 @Suite struct SpotifyNewReleasesTests {
     struct Rig {
         let source: SpotifyNewReleases
         let search: PagedSearch
-        let lastFM: FakeLastFM
+        let ranks: FakeRanks
         let clock: Clock
         let dir: URL
     }
 
-    func rig(lastFM hasKey: Bool = false, dir: URL? = nil, clock: Clock = Clock(), search: PagedSearch = PagedSearch()) -> Rig {
-        let lfm = FakeLastFM()
+    func rig(ranked: [String: Int]? = nil, dir: URL? = nil, clock: Clock = Clock(), search: PagedSearch = PagedSearch()) -> Rig {
+        let ranks = FakeRanks(ranked ?? [:])
         let dir = dir ?? FileManager.default.temporaryDirectory.appendingPathComponent("snr-\(UUID().uuidString)")
         let source = SpotifyNewReleases(search: search, limiter: RequestLimiter(permits: 4),
-                                        listeners: { hasKey ? lfm : nil }, cacheDirectory: dir, now: { clock.now })
-        return Rig(source: source, search: search, lastFM: lfm, clock: clock, dir: dir)
+                                        ranks: { ranked == nil ? nil : ranks }, cacheDirectory: dir, now: { clock.now })
+        return Rig(source: source, search: search, ranks: ranks, clock: clock, dir: dir)
     }
 
     /// Ten albums per page: page at offset o holds albums o..<o+10 by "Artist n".
@@ -78,30 +92,25 @@ actor PagedSearch: SpotifySearching {
         #expect(out.count == 20)
     }
 
-    @Test func ranksByListenersWithALastFMKey() async throws {
-        let r = rig(lastFM: true)
-        await r.search.set(pages: [0: Array(Self.page(0).prefix(3))])
-        await r.lastFM.set(listeners: ["Artist 0": 10, "Artist 2": 9_000])
-        #expect(try await r.source.albums().map(\.id) == ["2", "0", "1"])
+    @Test func newReleasesRankedBySitewideArtists() async throws {
+        let r = rig(ranked: [TitleNormalizer.normalize("Artist 3"): 3, TitleNormalizer.normalize("Artist 1"): 40])
+        await r.search.set(pages: [0: Array(Self.page(0).prefix(5))])
+        // 3 (rank 3) before 1 (rank 40) before the unranked 0, 2, 4 in Spotify order.
+        #expect(try await r.source.albums().map(\.id) == ["3", "1", "0", "2", "4"])
     }
 
-    @Test func keepsSpotifyOrderWithoutAKey() async throws {
-        let r = rig(lastFM: false)
+    @Test func noRanksKeepsSpotifyOrder() async throws {
+        let r = rig(ranked: nil)
         await r.search.set(pages: [0: Array(Self.page(0).prefix(3))])
         #expect(try await r.source.albums().map(\.id) == ["0", "1", "2"])
-        #expect(await r.lastFM.listenerLookups.isEmpty)
+        #expect(await r.ranks.calls == 0)
     }
 
-    @Test func listenerLookupsAreCappedAndCachedForAWeek() async throws {
-        let clock = Clock()
-        let r = rig(lastFM: true, clock: clock)
-        await r.search.set(pages: Dictionary(uniqueKeysWithValues: stride(from: 0, to: 100, by: 10).map { ($0, Self.page($0)) }),
-                           alwaysNext: true)
-        _ = try await r.source.albums()
-        #expect(await r.lastFM.listenerLookups.count == 100)
-        clock.advance(days: 1.1)
-        _ = try await r.source.albums()
-        #expect(await r.lastFM.listenerLookups.count == 100)
+    @Test func rankingFailureKeepsSpotifyOrder() async throws {
+        let r = rig(ranked: [:])
+        await r.ranks.fail()
+        await r.search.set(pages: [0: Array(Self.page(0).prefix(3))])
+        #expect(try await r.source.albums().map(\.id) == ["0", "1", "2"])
     }
 
     @Test func cancelledSearchThrowsCancellation() async {
@@ -176,6 +185,57 @@ actor PagedSearch: SpotifySearching {
         #expect(try await r.source.albums().isEmpty)
         _ = try await r.source.albums()
         #expect(await r.search.calls.count == 2)
+    }
+}
+
+@Suite struct SitewideArtistRanksTests {
+    func rig(dir: URL? = nil, clock: Clock = Clock(), status: Int = 200) throws -> (SitewideArtistRanks, Stub, Clock, URL) {
+        let stub = Stub()
+        let body = #"{"payload":{"artists":[{"artist_name":"Top Act","artist_mbid":"m1","listen_count":99},{"artist_name":"The Second","listen_count":50},{"artist_name":"top act","listen_count":1}]}}"#
+        stub.handler = { req in
+            (HTTPURLResponse(url: req.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        let lb = ListenBrainz(session: stub.session, throttle: PoliteThrottle(sleep: { _ in }), sleep: { _ in })
+        let dir = dir ?? FileManager.default.temporaryDirectory.appendingPathComponent("sar-\(UUID().uuidString)")
+        return (SitewideArtistRanks(listenBrainz: lb, cacheDirectory: dir, now: { clock.now }), stub, clock, dir)
+    }
+
+    @Test func rankedByNormalizedNameFirstWins() async throws {
+        let (r, stub, _, _) = try rig()
+        let ranks = try await r.artistRanks()
+        #expect(ranks[TitleNormalizer.normalize("Top Act")] == 1)
+        #expect(ranks[TitleNormalizer.normalize("The Second")] == 2)
+        #expect(ranks.count == 2)
+        let url = try #require(stub.requests.first?.url)
+        #expect(url.path == "/1/stats/sitewide/artists")
+        #expect(url.query?.contains("range=this_month") == true)
+        #expect(url.query?.contains("count=1000") == true)
+    }
+
+    @Test func ranksCachedADay() async throws {
+        let (r, stub, clock, dir) = try rig()
+        _ = try await r.artistRanks()
+        clock.advance(days: 0.9)
+        _ = try await r.artistRanks()
+        #expect(stub.requests.count == 1)
+        // A relaunch reads the file.
+        let (again, stub2, _, _) = try rig(dir: dir, clock: clock)
+        _ = try await again.artistRanks()
+        #expect(stub2.requests.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("lb-cache/sitewide-artists.json").path))
+        clock.advance(days: 0.2)
+        _ = try await r.artistRanks()
+        #expect(stub.requests.count == 2)
+    }
+
+    @Test func failureServesStaleCacheOtherwiseThrows() async throws {
+        let (r, _, clock, dir) = try rig()
+        _ = try await r.artistRanks()
+        clock.advance(days: 2)
+        let (down, _, _, _) = try rig(dir: dir, clock: clock, status: 500)
+        #expect(try await down.artistRanks().count == 2)
+        let (empty, _, _, _) = try rig(status: 500)
+        await #expect(throws: DiscoveryError.network) { try await empty.artistRanks() }
     }
 }
 

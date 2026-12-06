@@ -1,22 +1,25 @@
 import Foundation
 
-/// Discovery for Home, Trending, New Releases, Recommendations and Browse (spec 5.2 to 5.6).
-/// Pure fetching: no caching here (see `DiscoveryCache`), and nothing involves AI. Last.fm-backed
-/// calls throw `DiscoveryError.lastfmMissing` when no key is stored.
+/// Discovery for Home, Trending, New Releases and Browse (spec 5.2 to 5.6), on ListenBrainz and
+/// MusicBrainz. Pure fetching: no caching here (see `DiscoveryCache`), and nothing involves AI.
+/// Recommendations live elsewhere.
 public actor DiscoveryService {
     /// How far back "New from your artists" looks.
     public static let newFromArtistsWindow: TimeInterval = 28 * 86_400
     static let maxArtistsPolled = 40
-    static let chartArtists = 24
-    static let recommendationSeeds = 5
-    static let similarPerSeed = 10
-    static let maxRecommendations = 30
+    static let trendingFetch = 48
+    static let trendingFirstPage = 24
+    static let genreFetch = 100
+    static let genreKeep = 60
+    static let genrePage = 20
     static let maxPopular = 40
     /// Misses for brand-new albums are retried after a day; they reach Spotify late.
     static let newReleaseMissTTL: TimeInterval = 86_400
 
     private let spotify: any DiscoverySpotifyAPI
-    private let lastFMProvider: @Sendable () -> (any LastFMDiscovering)?
+    private let listenBrainz: any ListenBrainzDiscovering
+    private let genres: any GenreAlbumSearching
+    private let lazy: LazyResolver
     private let resolver: any AlbumResolving
     private let library: @Sendable () async -> LibrarySnapshot
     private let playLog: PlayLog?
@@ -26,22 +29,28 @@ public actor DiscoveryService {
     private let now: @Sendable () -> Date
 
     /// - Parameters:
-    ///   - lastFM: read on every call, so a key added in Settings takes effect without a relaunch.
+    ///   - listenBrainz: sitewide charts and popularity (public data, no token).
+    ///   - genres: MusicBrainz's albums by tag.
     ///   - library: what the user has saved and follows; the caller should wait for it to load.
     ///   - outThisWeek: "Out this week" (Spotify `tag:new`), already ranked.
     ///   - popularNew: Apple's most-played albums released recently.
     ///   - limiter: the Spotify request limiter, shared with the resolver.
+    ///   - quotaBlockedUntil: when Spotify's daily quota is spent; lazy lists send nothing until then.
     public init(spotify: any DiscoverySpotifyAPI,
-                lastFM: @escaping @Sendable () -> (any LastFMDiscovering)?,
+                listenBrainz: any ListenBrainzDiscovering,
+                genres: any GenreAlbumSearching,
                 resolver: any AlbumResolving,
                 library: @escaping @Sendable () async -> LibrarySnapshot,
                 playLog: PlayLog?,
                 outThisWeek: @escaping @Sendable () async throws -> [Album] = { [] },
                 popularNew: @escaping @Sendable () async throws -> [ExternalAlbum] = { [] },
                 limiter: RequestLimiter = RequestLimiter(),
-                now: @escaping @Sendable () -> Date = { Date() }) {
+                now: @escaping @Sendable () -> Date = { Date() },
+                quotaBlockedUntil: @escaping @Sendable () -> Date? = { SpotifyQuota.persistent.exhaustedUntil }) {
         self.spotify = spotify
-        self.lastFMProvider = lastFM
+        self.listenBrainz = listenBrainz
+        self.genres = genres
+        self.lazy = LazyResolver(resolver: resolver, quotaBlockedUntil: quotaBlockedUntil, now: now)
         self.resolver = resolver
         self.library = library
         self.playLog = playLog
@@ -49,13 +58,6 @@ public actor DiscoveryService {
         self.popularNew = popularNew
         self.limiter = limiter
         self.now = now
-    }
-
-    public var hasLastFM: Bool { lastFMProvider() != nil }
-
-    private func lastFM() throws -> any LastFMDiscovering {
-        guard let l = lastFMProvider() else { throw DiscoveryError.lastfmMissing }
-        return l
     }
 
     // MARK: Home
@@ -139,7 +141,7 @@ public actor DiscoveryService {
     // MARK: Trending
 
     /// `.you`: albums ranked by how many of your top tracks (about four weeks) they hold.
-    /// `.everyone`: Last.fm's chart artists, each represented by their top album on Spotify.
+    /// `.everyone`: the first page of `trendingEveryone()`.
     public func trending(scope: TrendingScope) async throws -> [Album] {
         switch scope {
         case .you:
@@ -159,10 +161,16 @@ public actor DiscoveryService {
                 .sorted { (counts[$0.element]!, -$0.offset) > (counts[$1.element]!, -$1.offset) }
                 .compactMap { albums[$0.element] }
         case .everyone:
-            let lfm = try lastFM()
-            let artists = try await lfm.chartTopArtists(limit: Self.chartArtists)
-            return try await topAlbums(of: artists.map(\.name), lastFM: lfm)
+            return try await trendingEveryone().albums
         }
+    }
+
+    /// What everyone on ListenBrainz played this week: the top 48 release groups in chart order, the
+    /// first 24 looked up on Spotify, the rest waiting in `pending` for `more(_:)`.
+    public func trendingEveryone() async throws -> LazyAlbums {
+        let groups = try await listenBrainz.sitewideTopReleaseGroups(range: .thisWeek, count: Self.trendingFetch, offset: 0)
+        let list = LazyAlbums(pending: Self.externals(groups))
+        return try await lazy.next(list, count: Self.trendingFirstPage, filter: nil)
     }
 
     // MARK: New releases
@@ -218,50 +226,44 @@ public actor DiscoveryService {
         try await newReleaseSections().all
     }
 
-    // MARK: Recommendations
-
-    /// Albums by Last.fm artists similar to your Spotify top artists, leaving out albums you saved
-    /// and artists you already follow (or that seeded the list).
-    public func recommendations() async throws -> [Album] {
-        let lfm = try lastFM()
-        let seeds = try await spotify.topArtists(range: .mediumTerm).prefix(Self.recommendationSeeds)
-        let lib = await library()
-        let known = Set((lib.followedArtists.map(\.name) + seeds.map(\.name)).map(TitleNormalizer.normalize))
-        var names: [String] = []
-        var seen = known
-        for seed in seeds {
-            for a in try await lfm.similarArtists(seed.name, limit: Self.similarPerSeed)
-            where seen.insert(TitleNormalizer.normalize(a.name)).inserted {
-                names.append(a.name)
-            }
-        }
-        let saved = Set(lib.savedAlbums.map(\.id))
-        let followedIDs = Set(lib.followedArtists.map(\.id))
-        return try await topAlbums(of: Array(names.prefix(Self.maxRecommendations)), lastFM: lfm)
-            .filter { a in !saved.contains(a.id) && !a.artists.contains { followedIDs.contains($0.id) } }
-    }
-
     // MARK: Browse
 
-    public func browseTags() async throws -> [String] {
-        try await lastFM().topTags(limit: 30)
+    /// The fixed genre list; no network.
+    public nonisolated func browseGenres() -> [String] { BrowseGenres.all }
+
+    /// A genre's albums: MusicBrainz's 100 tagged release groups ranked by ListenBrainz play counts
+    /// (MusicBrainz's order when that call fails), the top 60 kept, the first 20 looked up on Spotify.
+    public func albums(forGenre genre: String) async throws -> LazyAlbums {
+        var groups = try await genres.releaseGroups(tag: genre, limit: Self.genreFetch)
+        let ids = groups.compactMap(\.mbid)
+        if !ids.isEmpty {
+            do {
+                let plays = try await listenBrainz.releaseGroupPopularity(ids)
+                groups = groups.enumerated()
+                    .sorted { (plays[$0.element.mbid ?? ""] ?? 0, -$0.offset) > (plays[$1.element.mbid ?? ""] ?? 0, -$1.offset) }
+                    .map(\.element)
+            } catch {
+                if isCancellation(error) { throw CancellationError() }
+            }
+        }
+        let list = LazyAlbums(pending: Array(Self.externals(groups).prefix(Self.genreKeep)))
+        return try await lazy.next(list, count: Self.genrePage, filter: nil)
     }
 
-    public func albums(forTag tag: String) async throws -> [Album] {
-        let found = try await lastFM().topAlbums(tag: tag, limit: 30)
-        let external = found.map { ExternalAlbum(artist: $0.artist, title: $0.name, releaseDate: nil, upc: nil) }
-        return Self.unique(try await resolver.resolve(external, missTTL: nil).foundOrPartial())
+    /// The next 20 of a lazy list.
+    public func more(_ list: LazyAlbums) async throws -> LazyAlbums {
+        try await lazy.next(list, count: Self.genrePage, filter: nil)
     }
 
     // MARK: Helpers
 
-    /// Each artist's top Last.fm album, resolved on Spotify; misses dropped, order kept.
-    private func topAlbums(of artists: [String], lastFM lfm: any LastFMDiscovering) async throws -> [Album] {
-        let picks = try await FanOut.map(artists, limit: 4) { name -> ExternalAlbum? in
-            guard let top = try await lfm.artistTopAlbums(name, limit: 1).first else { return nil }
-            return ExternalAlbum(artist: top.artist, title: top.name, releaseDate: nil, upc: nil)
+    /// Release groups as lookups, each artist and title once.
+    private static func externals(_ groups: [LBReleaseGroup]) -> [ExternalAlbum] {
+        var seen = Set<String>()
+        return groups.compactMap { g in
+            guard seen.insert(TitleNormalizer.normalize(g.artist) + "|" + TitleNormalizer.normalize(g.title)).inserted else { return nil }
+            return ExternalAlbum(artist: g.artist, title: g.title, releaseDate: nil, upc: nil)
         }
-        return Self.unique(try await resolver.resolve(picks.compactMap { $0 }, missTTL: nil).foundOrPartial())
     }
 
     private static func unique(_ albums: [Album]) -> [Album] {

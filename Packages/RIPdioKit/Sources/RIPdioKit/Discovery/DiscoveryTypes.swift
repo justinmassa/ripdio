@@ -36,6 +36,25 @@ public protocol DiscoverySpotifyAPI: Sendable {
 }
 extension SpotifyAPI: DiscoverySpotifyAPI {}
 
+/// The ListenBrainz reads discovery needs. `ListenBrainz` conforms; tests use fakes.
+public protocol ListenBrainzDiscovering: Sendable {
+    func sitewideTopReleaseGroups(range: LBRange, count: Int, offset: Int) async throws -> [LBReleaseGroup]
+    func sitewideTopArtists(range: LBRange, count: Int) async throws -> [LBArtist]
+    func releaseGroupPopularity(_ mbids: [String]) async throws -> [String: Int]
+}
+extension ListenBrainz: ListenBrainzDiscovering {}
+
+/// Albums tagged with a genre (MusicBrainz). `MusicBrainzLookup` conforms.
+public protocol GenreAlbumSearching: Sendable {
+    func releaseGroups(tag: String, limit: Int) async throws -> [LBReleaseGroup]
+}
+extension MusicBrainzLookup: GenreAlbumSearching {}
+
+/// How listened-to each artist is across ListenBrainz: normalized name to rank (1 is the most).
+public protocol ArtistRanking: Sendable {
+    func artistRanks() async throws -> [String: Int]
+}
+
 /// An artist's Last.fm listener count, for ranking new releases.
 public protocol ListenerCounting: Sendable {
     func artistListeners(_ name: String) async throws -> Int?
