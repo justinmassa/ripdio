@@ -96,6 +96,19 @@ public actor LastFM {
         }
     }
 
+    /// The cheapest call that needs a valid key: throws `lastfmKeyInvalid` when Last.fm refuses it.
+    public func verifyKey() async throws {
+        _ = try await call("chart.gettopartists", ["limit": "1"])
+    }
+
+    /// False when Last.fm has no such user (its error 6); throws for a bad key or a network failure.
+    public func userExists(_ name: String) async throws -> Bool {
+        let root = try await fetch("user.getinfo", ["user": name])
+        guard let code = root["error"] as? Int else { return true }
+        if code == 6 { return false }
+        throw Self.mapError(code)
+    }
+
     // MARK: Shapes
 
     private struct ArtistName: Decodable {
@@ -146,6 +159,18 @@ public actor LastFM {
     }
 
     private func call(_ method: String, _ params: [String: String]) async throws -> [String: Any] {
+        let root = try await fetch(method, params)
+        if let code = root["error"] as? Int { throw Self.mapError(code) }
+        return root
+    }
+
+    /// 10 = invalid key, 26 = key suspended: either way the key needs replacing.
+    private static func mapError(_ code: Int) -> DiscoveryError {
+        (code == 10 || code == 26) ? .lastfmKeyInvalid : .network
+    }
+
+    /// The raw JSON reply, Last.fm's own `error` code left in place for the caller.
+    private func fetch(_ method: String, _ params: [String: String]) async throws -> [String: Any] {
         guard !apiKey.isEmpty else { throw DiscoveryError.lastfmMissing }
         var c = URLComponents(url: Self.baseURL, resolvingAgainstBaseURL: false)!
         var q = params
@@ -163,10 +188,6 @@ public actor LastFM {
         }
         guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             throw DiscoveryError.network
-        }
-        if let code = root["error"] as? Int {
-            // 10 = invalid key, 26 = key suspended: either way the key needs replacing.
-            throw (code == 10 || code == 26) ? DiscoveryError.lastfmKeyInvalid : DiscoveryError.network
         }
         return root
     }

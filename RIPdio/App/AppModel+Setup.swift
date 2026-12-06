@@ -1,0 +1,180 @@
+import AppKit
+import Foundation
+import RIPdioKit
+
+/// Every secret RIPdio stores. Live: the Keychain. DEBUG preview: memory only, so screenshots
+/// never read or write the real Keychain.
+final class SecretStore: @unchecked Sendable {
+    private let keychain: KeychainStore?
+    private let lock = NSLock()
+    private var memory: [SecretKey: String] = [:]
+
+    init(keychain: KeychainStore?) { self.keychain = keychain }
+
+    func get(_ key: SecretKey) -> String? {
+        if let keychain { return keychain.get(key) }
+        return lock.withLock { memory[key] }
+    }
+
+    /// Trims the value; an empty value removes the item rather than storing "".
+    func set(_ raw: String, for key: SecretKey) throws {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { remove(key); return }
+        if let keychain { try keychain.set(value, for: key) } else { lock.withLock { memory[key] = value } }
+    }
+
+    func remove(_ key: SecretKey) {
+        if let keychain { keychain.remove(key) } else { _ = lock.withLock { memory.removeValue(forKey: key) } }
+    }
+
+    func has(_ key: SecretKey) -> Bool { !(get(key) ?? "").isEmpty }
+}
+
+/// The links the wizard, Settings and "How RIPdio works" open (always in the default browser).
+enum SetupLinks {
+    static let spotifyDashboard = URL(string: "https://developer.spotify.com/dashboard")!
+    static let spotifyDevelopers = URL(string: "https://developer.spotify.com")!
+    static let spotifyDownload = URL(string: "https://www.spotify.com/download/mac/")!
+    static let lastfmCreateAPI = URL(string: "https://www.last.fm/api/account/create")!
+    static let lastfmAPIAccounts = URL(string: "https://www.last.fm/api/accounts")!
+    static let lastfm = URL(string: "https://www.last.fm")!
+    static let lastfmAPI = URL(string: "https://www.last.fm/api")!
+
+    static func open(_ url: URL) { NSWorkspace.shared.open(url) }
+
+    /// The dashboard page for the user's own Spotify app (it needs their Client ID).
+    static func spotifyApp(clientID: String) -> URL {
+        let id = clientID.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        return id.isEmpty ? spotifyDashboard : URL(string: "https://developer.spotify.com/dashboard/\(id)")!
+    }
+
+    /// Where to get a key for each AI provider.
+    static func aiKeys(_ kind: AIProviderKind) -> URL? {
+        switch kind {
+        case .anthropic: URL(string: "https://console.anthropic.com/settings/keys")
+        case .openai: URL(string: "https://platform.openai.com/api-keys")
+        case .gemini: URL(string: "https://aistudio.google.com/apikey")
+        case .compatible: nil
+        }
+    }
+
+    /// The provider's own site, for "How RIPdio works".
+    static func aiProvider(_ kind: AIProviderKind) -> URL? {
+        switch kind {
+        case .anthropic: URL(string: "https://www.anthropic.com")
+        case .openai: URL(string: "https://openai.com")
+        case .gemini: URL(string: "https://ai.google.dev")
+        case .compatible: nil
+        }
+    }
+}
+
+extension AIProviderKind {
+    var displayName: String {
+        switch self {
+        case .anthropic: "Anthropic"
+        case .openai: "OpenAI"
+        case .gemini: "Google Gemini"
+        case .compatible: "OpenAI-compatible server"
+        }
+    }
+}
+
+extension AppModel {
+    // MARK: - Spotify
+
+    var spotifyClientID: String { secrets.get(.spotifyClientID) ?? "" }
+
+    /// Stores (or, when empty, removes) the Client ID and swaps sign-in over to it. A new Client
+    /// ID drops the old refresh token: it belongs to the old app.
+    func saveSpotifyClientID(_ raw: String) throws {
+        let id = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard id != spotifyClientID else { return }
+        secrets.remove(.spotifyRefreshToken)
+        tokens.auth = nil
+        userName = nil
+        userID = nil
+        guard !id.isEmpty else {
+            secrets.remove(.spotifyClientID)
+            isSpotifyConfigured = isPreview
+            return
+        }
+        try secrets.set(id, for: .spotifyClientID)
+        if !isPreview {
+            tokens.auth = SpotifyAuth(clientID: id, keychain: KeychainStore(service: Self.keychainService))
+        }
+        isSpotifyConfigured = true
+    }
+
+    /// Opens Spotify's sign-in page in the browser and waits for the redirect. Cancel the calling
+    /// task to stop waiting (the loopback listener closes).
+    func signInToSpotify() async throws {
+        guard let auth = tokens.auth else { throw SpotifyAuthError.notSignedIn }
+        try await auth.signIn()
+        spotifyDidConnect()
+    }
+
+    /// Runs what `start()` skipped when there was no Client ID: polling, profile, library, discovery.
+    func spotifyDidConnect() {
+        coordinator.start()
+        Task {
+            await loadProfile()
+            discovery.retry()
+        }
+    }
+
+    // MARK: - Last.fm and rAIdio
+
+    func saveLastFM(key: String, username: String) throws {
+        try secrets.set(key, for: .lastfmAPIKey)
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !isPreview {
+            var s = Settings()
+            s.lastfmUsername = user.isEmpty ? nil : user
+        }
+        discovery.refreshKeyPresence()
+    }
+
+    func saveAIKey(_ key: String, for kind: AIProviderKind) throws {
+        try secrets.set(key, for: LLMProviders.secretKey(for: kind))
+    }
+
+    /// Ends the wizard on Home.
+    func finishOnboarding() {
+        showOnboarding = false
+        navigate(.home)
+    }
+
+    // MARK: - Checks
+
+    func makeSetupChecks() -> SetupChecks {
+        let secrets = secrets
+        let api = api
+        #if DEBUG
+        if isPreview {
+            let forbidden = CommandLine.arguments.contains("-RIPdioPreviewSpotifyForbidden")
+            return SetupChecks(
+                spotifyClientID: { secrets.get(.spotifyClientID) },
+                spotifyProfile: {
+                    if forbidden { throw SpotifyError.forbidden(reason: nil) }
+                    let json = Data(#"{"id":"preview","display_name":"Preview User","images":[]}"#.utf8)
+                    return try SpotifyAPI.decoder.decode(SpotifyUser.self, from: json)
+                },
+                spotifyPremiumProbe: {},
+                spotifyApp: SpotifyAppLauncher(),
+                aiProvider: { _, _ in throw RAIdioError.network })
+        }
+        #endif
+        return SetupChecks(
+            spotifyClientID: { secrets.get(.spotifyClientID) },
+            spotifyProfile: { try await api.me() },
+            // Player endpoints are the only place Spotify still says "Premium required".
+            spotifyPremiumProbe: { _ = try await api.devices() },
+            spotifyApp: SpotifyAppLauncher(),
+            aiProvider: { kind, key in
+                let s = Settings()
+                return try LLMProviders.make(kind: kind, model: s.aiModel, compatibleBaseURL: s.compatibleBaseURL,
+                                             key: { _ in key }, checker: RAIdioRequestGuard())
+            })
+    }
+}

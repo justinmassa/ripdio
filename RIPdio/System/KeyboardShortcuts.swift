@@ -87,6 +87,13 @@ struct ShellCommands: Commands {
             .keyboardShortcut("w", modifiers: .command)
         }
         CommandGroup(replacing: .saveItem) {}
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings\u{2026}") { model.navigate(.settings) }
+                .keyboardShortcut(",", modifiers: .command)
+        }
+        CommandGroup(after: .appInfo) {
+            Button("How RIPdio works") { model.navigate(.howItWorks) }
+        }
         CommandMenu("Controls") {
             Button("Play/pause") { model.coordinator.togglePlay() }
             Button("Next") { model.coordinator.next() }

@@ -58,6 +58,8 @@ actor PreviewCatalog: CatalogAPI {
         case "stations": .stations
         case "raidio": .raidio
         case "tag": .tag("Preview genre 1")
+        case "settings": .settings
+        case "how": .howItWorks
         default: .trending
         }
     }

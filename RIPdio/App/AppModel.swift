@@ -12,6 +12,8 @@ enum Route: Hashable {
     /// One Browse genre or mood.
     case tag(String)
     case raidio, settings
+    /// "How RIPdio works": what each service does, what stays on this Mac, credits.
+    case howItWorks
 
     var title: String {
         switch self {
@@ -30,6 +32,7 @@ enum Route: Hashable {
         case .tag(let t): t
         case .raidio: "rAIdio"
         case .settings: "Settings"
+        case .howItWorks: "How RIPdio works"
         }
     }
 }
@@ -53,6 +56,27 @@ private struct UnconfiguredTokens: SpotifyTokenProviding {
     func invalidateAccessToken() async {}
 }
 
+/// The one token source behind `SpotifyAPI`. Onboarding and Settings swap the `SpotifyAuth` in
+/// when a Client ID is saved, so the app never needs a relaunch.
+final class SpotifyTokenSwitch: SpotifyTokenProviding, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _auth: SpotifyAuth?
+
+    init(_ auth: SpotifyAuth?) { _auth = auth }
+
+    var auth: SpotifyAuth? {
+        get { lock.withLock { _auth } }
+        set { lock.withLock { _auth = newValue } }
+    }
+
+    func accessToken() async throws -> String {
+        guard let auth else { throw SpotifyAuthError.notSignedIn }
+        return try await auth.accessToken()
+    }
+
+    func invalidateAccessToken() async { await auth?.invalidateAccessToken() }
+}
+
 @MainActor @Observable
 final class AppModel {
     /// Keychain service for every RIPdio secret (Spotify Client ID, refresh token, keys).
@@ -74,7 +98,9 @@ final class AppModel {
     private(set) var forwardStack: [Route] = []
 
     /// False until a Spotify Client ID is in the Keychain.
-    private(set) var isSpotifyConfigured: Bool
+    var isSpotifyConfigured: Bool
+    /// The setup wizard, shown over the window on first launch and from Settings.
+    var showOnboarding = false
     var userName: String?
     /// The signed-in Spotify user's ID, for "is this playlist mine".
     var userID: String?
@@ -106,10 +132,15 @@ final class AppModel {
 
     @ObservationIgnored let artLoader: ArtDataLoader
     @ObservationIgnored private let engine: any PlaybackEngine
-    @ObservationIgnored private let auth: SpotifyAuth?
+    /// Spotify sign-in; its `SpotifyAuth` is replaced when the Client ID changes.
+    @ObservationIgnored let tokens: SpotifyTokenSwitch
+    /// Every secret RIPdio stores: the Keychain, or memory only in the DEBUG preview.
+    @ObservationIgnored let secrets: SecretStore
+    /// The wizard's and Settings' Check buttons.
+    @ObservationIgnored private(set) lazy var setupChecks: SetupChecks = makeSetupChecks()
     @ObservationIgnored private let artCache: ArtCache
     @ObservationIgnored private let blurArt: BlurArtSource
-    @ObservationIgnored private let isPreview: Bool
+    @ObservationIgnored let isPreview: Bool
     @ObservationIgnored private var started = false
     @ObservationIgnored private var bridge: NowPlayingBridge?
     @ObservationIgnored private var keyboard: KeyboardShortcuts?
@@ -120,7 +151,8 @@ final class AppModel {
     @ObservationIgnored var stationTask: Task<Void, Never>?
 
     private init(api: SpotifyAPI, catalog: (any CatalogAPI)? = nil, engine: any PlaybackEngine,
-                 coordinator: PlaybackCoordinator, auth: SpotifyAuth?, configured: Bool, preview: Bool,
+                 coordinator: PlaybackCoordinator, tokens: SpotifyTokenSwitch, secrets: SecretStore,
+                 configured: Bool, preview: Bool,
                  artLoader: ArtDataLoader? = nil, discovery: (LibraryStore) -> DiscoveryModel,
                  stations: (LibraryStore) -> StationBuilder,
                  raidio: (LibraryStore) -> RAIdioPanelModel) {
@@ -138,7 +170,8 @@ final class AppModel {
         self.autoPlay = settings.autoPlay
         self.engine = engine
         self.coordinator = coordinator
-        self.auth = auth
+        self.tokens = tokens
+        self.secrets = secrets
         self.isSpotifyConfigured = configured
         self.isPreview = preview
         let cache = ArtCache()
@@ -160,18 +193,19 @@ final class AppModel {
         let keychain = KeychainStore(service: keychainService)
         let clientID = keychain.get(.spotifyClientID) ?? ""
         let auth = clientID.isEmpty ? nil : SpotifyAuth(clientID: clientID, keychain: keychain)
+        let tokens = SpotifyTokenSwitch(auth)
         // Every name any Spotify response carries, for rAIdio's request guard.
         let corpus = SpotifyNameCorpus()
-        let api = SpotifyAPI(tokens: auth.map { $0 as SpotifyTokenProviding } ?? UnconfiguredTokens(),
-                             nameCorpus: corpus)
+        let api = SpotifyAPI(tokens: tokens, nameCorpus: corpus)
         let deviceName = Host.current().localizedName ?? ""
         let engine = ConnectEngine(api: api, localDeviceName: deviceName)
         let coordinator = PlaybackCoordinator(engine: engine, localDeviceName: deviceName)
         // One limiter for every Spotify call discovery and stations make.
         let limiter = RequestLimiter(permits: 4)
         let resolver = SpotifyResolver(search: api, limiter: limiter)
-        return AppModel(api: api, engine: engine, coordinator: coordinator,
-                        auth: auth, configured: auth != nil, preview: false,
+        let model = AppModel(api: api, engine: engine, coordinator: coordinator,
+                        tokens: tokens, secrets: SecretStore(keychain: keychain),
+                        configured: auth != nil, preview: false,
                         discovery: { library in
                             liveDiscovery(api: api, library: library, limiter: limiter, resolver: resolver)
                         },
@@ -179,6 +213,9 @@ final class AppModel {
                             liveStations(api: api, library: library, limiter: limiter, resolver: resolver)
                         },
                         raidio: { library in liveRAIdio(api: api, corpus: corpus, resolver: resolver) })
+        // First launch: no Client ID yet, so the setup wizard opens over the window.
+        model.showOnboarding = auth == nil
+        return model
     }
 
     // MARK: - Lifecycle
@@ -207,7 +244,7 @@ final class AppModel {
         coordinator.flush()
     }
 
-    private func loadProfile() async {
+    func loadProfile() async {
         if let me = try? await api.me() {
             userName = me.displayName ?? me.id
             userID = me.id
@@ -253,9 +290,10 @@ final class AppModel {
     }
 
     func signOut() {
-        guard let auth else { return }
+        guard let auth = tokens.auth else { return }
         Task { await auth.signOut() }
         userName = nil
+        userID = nil
         playlists = []
     }
 
@@ -348,9 +386,9 @@ extension AppModel {
                                               queueStore: QueueStore(directory: dir),
                                               playLog: PlayLog(directory: dir),
                                               localDeviceName: localName)
-        let tokens = UnconfiguredTokens()
-        let model = AppModel(api: SpotifyAPI(tokens: tokens), catalog: PreviewCatalog(), engine: engine,
-                             coordinator: coordinator, auth: nil, configured: true, preview: true,
+        let model = AppModel(api: SpotifyAPI(tokens: UnconfiguredTokens()), catalog: PreviewCatalog(), engine: engine,
+                             coordinator: coordinator, tokens: SpotifyTokenSwitch(nil),
+                             secrets: SecretStore(keychain: nil), configured: true, preview: true,
                              artLoader: PreviewCatalog.artLoader,
                              discovery: { _ in PreviewDiscovery.model(directory: dir) },
                              stations: { _ in PreviewStations.builder() },
@@ -359,6 +397,12 @@ extension AppModel {
         model.userID = PreviewCatalog.userID
         model.blurSource = .mesh(previewColors)
         model.route = PreviewCatalog.launchRoute()
+        if PreviewSetup.onboardingStep != nil {
+            // A first launch: the wizard is open and nobody is signed in yet.
+            model.showOnboarding = true
+            model.userName = nil
+            try? model.secrets.set("0123456789abcdef0123456789abcdef", for: .spotifyClientID)
+        }
         if PreviewStations.seedsRecents { PreviewStations.seedRecents(PlayLog(directory: dir)) }
         model.previewSetup = { m in
             _ = m.libraryTask()

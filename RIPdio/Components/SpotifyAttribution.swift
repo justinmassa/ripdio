@@ -18,16 +18,10 @@ struct SpotifyAttribution: View {
 
     /// The SVG is 823x225; 80pt wide keeps the icon about 20pt tall, above the 70pt minimum width.
     static let logoWidth: CGFloat = 80
-    private static let logoHeight: CGFloat = logoWidth * 225.25 / 823.46
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(onLight ? "SpotifyLogoBlack" : "SpotifyLogoWhite")
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: Self.logoWidth, height: Self.logoHeight)
-                .padding(Self.logoHeight / 2)   // clear space: half the icon height
-                .accessibilityLabel("Spotify")
+            SpotifyLogo(onLight: onLight)
             if let url = SpotifyLink.url(for: uri) {
                 Link("Open in Spotify", destination: url)
                     .font(.system(size: 12))
@@ -36,4 +30,21 @@ struct SpotifyAttribution: View {
         }
         .fixedSize()
     }
+}
+
+/// Spotify's full logo alone (icon and wordmark), at the attribution size with its clear space.
+/// Black on light pages, the white monochrome logo on dark ones; never recolored.
+struct SpotifyLogo: View {
+    let onLight: Bool
+
+    var body: some View {
+        Image(onLight ? "SpotifyLogoBlack" : "SpotifyLogoWhite")
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .frame(width: SpotifyAttribution.logoWidth, height: Self.height)
+            .padding(Self.height / 2)   // clear space: half the icon height
+            .accessibilityLabel("Spotify")
+    }
+
+    static let height: CGFloat = SpotifyAttribution.logoWidth * 225.25 / 823.46
 }

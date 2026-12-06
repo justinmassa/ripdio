@@ -21,6 +21,8 @@ struct RouteView: View {
         case .stations: StationsView(model: model)
         case .raidio: RAIdioView(model: model)
         case .tag(let t): TagView(model: model, tag: t).id(t)
+        case .settings: SettingsView(model: model)
+        case .howItWorks: HowItWorksView(model: model)
         default: RoutePlaceholder(model: model)
         }
     }

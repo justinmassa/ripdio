@@ -24,6 +24,9 @@ struct MainWindow: View {
         }
         .overlay(alignment: .topLeading) { searchDropdown }
         .overlay { ActionMenuHost(model: model) }
+        .overlay {
+            if model.showOnboarding { OnboardingFlow(model: model) }
+        }
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 940, minHeight: 600)
         .background(Color.rdio(.page))
@@ -105,7 +108,7 @@ struct RoutePlaceholder: View {
                 .font(.system(size: 22, weight: .light))
                 .foregroundStyle(Color.rdio(.textPrimary))
             if !model.isSpotifyConfigured {
-                SetUpSpotifyNote { model.navigate(.settings) }
+                SetUpSpotifyNote { model.showOnboarding = true }
             }
             Spacer()
         }
@@ -116,7 +119,7 @@ struct RoutePlaceholder: View {
     }
 }
 
-/// Shown when no Spotify Client ID is stored. Onboarding arrives in a later task.
+/// Shown when no Spotify Client ID is stored; opens the setup wizard.
 private struct SetUpSpotifyNote: View {
     let open: () -> Void
 
