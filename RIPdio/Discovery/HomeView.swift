@@ -48,7 +48,7 @@ struct HomeView: View {
         DiscoveryHeading(title: "Recommendations",
                          seeAll: discovery.recommendations.isEmpty ? nil : { model.navigate(.recommendations) })
         if discovery.recommendations.isEmpty {
-            DiscoveryStatusNote(model: model, state: discovery.state("recommendations"))
+            DiscoveryStatusNote(model: model, state: discovery.state(DiscoveryCache.Key.recommendations))
         } else {
             TileRow(items: discovery.recommendations) { AlbumTile.album($0, model: model) }
         }

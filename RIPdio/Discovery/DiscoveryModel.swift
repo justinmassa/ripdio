@@ -54,7 +54,7 @@ final class DiscoveryModel {
     @ObservationIgnored private let spotifyReady: () -> Bool
     @ObservationIgnored private let policy = RefreshPolicy()
     @ObservationIgnored private let now: () -> Date
-    @ObservationIgnored private var failures: [String: (message: String, retry: () -> Void)] = [:]
+    @ObservationIgnored private var failures: [String: (error: UserFacingError, retry: () -> Void)] = [:]
     @ObservationIgnored private var lastFailure: [String: Date] = [:]
     @ObservationIgnored private var inFlight: Set<String> = []
     @ObservationIgnored private var keyTracker: LastFMKeyTracker
@@ -108,15 +108,17 @@ final class DiscoveryModel {
 
     // MARK: Sections
 
-    static func trendingKey(_ scope: TrendingScope) -> String { "trending-\(scope.rawValue)" }
-    static func tagKey(_ tag: String) -> String { "tag-\(tag)" }
+    /// The cache keys live in the Kit (`DiscoveryCache.Key`), so sign-out's `accountKeys` always
+    /// name the files these sections write.
+    static func trendingKey(_ scope: TrendingScope) -> String { DiscoveryCache.Key.trending(scope) }
+    static func tagKey(_ tag: String) -> String { DiscoveryCache.Key.tag(tag) }
 
     /// - Parameter prepare: awaited after the cached copy is painted and before the network fetch
     ///   (the library load, for sections that exclude or include what you saved).
     func loadKeepListening(prepare: @escaping @MainActor @Sendable () async -> Void = {}) async {
-        await load("keep-listening", ttl: TTL.keepListening, label: "Home", prepare: prepare,
+        await load(DiscoveryCache.Key.keepListening, ttl: TTL.keepListening, label: "Home", prepare: prepare,
                    apply: { self.keepListening = Self.keep($0, over: self.keepListening) },
-                   persist: { self.cache.store($0, key: "keep-listening") },
+                   persist: { self.cache.store($0, key: DiscoveryCache.Key.keepListening) },
                    fetch: { [source] in try await source.keepListening() })
     }
 
@@ -129,27 +131,27 @@ final class DiscoveryModel {
     }
 
     func loadNewReleases(prepare: @escaping @MainActor @Sendable () async -> Void = {}) async {
-        await load("new-releases", ttl: TTL.newReleases, label: "New Releases", prepare: prepare,
+        await load(DiscoveryCache.Key.newReleases, ttl: TTL.newReleases, label: "New Releases", prepare: prepare,
                    apply: { fresh in
                        let merged = fresh.keepingFailed(from: self.newReleases)
                        if !merged.isEmpty || self.newReleases.isEmpty { self.newReleases = merged }
                    },
-                   persist: { self.cache.store($0, key: "new-releases") },
+                   persist: { self.cache.store($0, key: DiscoveryCache.Key.newReleases) },
                    partial: { !$0.failed.isEmpty },
                    fetch: { [source] in try await source.newReleaseSections() })
     }
 
     func loadRecommendations(prepare: @escaping @MainActor @Sendable () async -> Void = {}) async {
-        await load("recommendations", ttl: TTL.recommendations, label: "Recommendations", prepare: prepare,
+        await load(DiscoveryCache.Key.recommendations, ttl: TTL.recommendations, label: "Recommendations", prepare: prepare,
                    apply: { self.recommendations = Self.keep($0, over: self.recommendations) },
-                   persist: { self.cache.store($0, key: "recommendations") }, fromPartial: { $0 },
+                   persist: { self.cache.store($0, key: DiscoveryCache.Key.recommendations) }, fromPartial: { $0 },
                    fetch: { [source] in try await source.recommendations() })
     }
 
     func loadTags() async {
-        await load("tags", ttl: TTL.tags, label: "Browse",
+        await load(DiscoveryCache.Key.tags, ttl: TTL.tags, label: "Browse",
                    apply: { self.tags = Self.keep($0, over: self.tags) },
-                   persist: { self.cache.store($0, key: "tags") },
+                   persist: { self.cache.store($0, key: DiscoveryCache.Key.tags) },
                    fetch: { [source] in try await source.browseTags() })
     }
 
@@ -207,7 +209,8 @@ final class DiscoveryModel {
             apply(value)
             states[key] = .loaded
             if partial(value) {
-                recordFailure(key, "Couldn't load all of \(label). Check your connection.", retry: retry)
+                recordFailure(key, UserFacingError(message: "Couldn't load all of \(label). Check your connection.",
+                                                   actionTitle: "Try again"), retry: retry)
             } else {
                 persist(value)
                 clearFailure(key)
@@ -216,7 +219,8 @@ final class DiscoveryModel {
             guard gen == generation else { return }
             if Task.isCancelled { settleCancelled(key); return }
             if let value = fromPartial(found) { apply(value); states[key] = .loaded }
-            recordFailure(key, "Couldn't load all of \(label). Check your connection.", retry: retry)
+            recordFailure(key, UserFacingError(message: "Couldn't load all of \(label). Check your connection.",
+                                               actionTitle: "Try again"), retry: retry)
         } catch DiscoveryError.lastfmMissing {
             guard gen == generation else { return }
             states[key] = .needsLastFM(invalid: false)
@@ -229,7 +233,7 @@ final class DiscoveryModel {
             guard gen == generation else { return }
             if Self.isCancellation(error) { settleCancelled(key); return }
             if states[key] != .loaded { states[key] = .failed }
-            recordFailure(key, "Couldn't load \(label). Check your connection.", retry: retry)
+            recordFailure(key, Self.failure(error, label: label), retry: retry)
         }
     }
 
@@ -241,8 +245,17 @@ final class DiscoveryModel {
         if states[key] == .loading { states[key] = .idle }
     }
 
-    private func recordFailure(_ key: String, _ message: String, retry: @escaping () -> Void) {
-        failures[key] = (message, retry)
+    /// The precise cause when it is known (sign-in, User Management, Premium, rate limit, network:
+    /// the same copy the player uses), else "Couldn't load <label>". Causes with a fix in Spotify
+    /// setup keep that action; everything else offers "Try again".
+    static func failure(_ error: Error, label: String) -> UserFacingError {
+        var e = UserFacingError(error, fallback: "Couldn't load \(label). Check your connection.")
+        if e.action == nil { e.actionTitle = "Try again" }
+        return e
+    }
+
+    private func recordFailure(_ key: String, _ error: UserFacingError, retry: @escaping () -> Void) {
+        failures[key] = (error, retry)
         lastFailure[key] = now()
         showFailures()
     }
@@ -253,13 +266,16 @@ final class DiscoveryModel {
         showFailures()
     }
 
+    /// One failure shows as itself. Several show one line: a cause with a setup fix (sign in again,
+    /// User Management) first, then a cause they all share, else the generic line.
     private func showFailures() {
-        switch failures.count {
-        case 0: error = nil
-        case 1: error = UserFacingError(message: failures.values.first!.message, actionTitle: "Try again")
-        default: error = UserFacingError(message: "Couldn't load some sections. Check your connection.",
-                                         actionTitle: "Try again")
-        }
+        let all = failures.values.map(\.error)
+        if all.isEmpty { error = nil; return }
+        if all.count == 1 { error = all[0]; return }
+        if let setup = all.first(where: { $0.action != nil }) { error = setup; return }
+        let distinct = Set(all.map(\.message))
+        if distinct.count == 1 { error = all[0]; return }
+        error = UserFacingError(message: "Couldn't load some sections. Check your connection.", actionTitle: "Try again")
     }
 
     /// A Last.fm key added or removed: pick Trending's default again and let sections that were

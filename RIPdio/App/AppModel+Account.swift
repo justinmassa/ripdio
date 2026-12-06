@@ -72,9 +72,10 @@ extension AppModel {
     }
 
     /// Drops everything that belonged to the signed-in account (profile, library, sidebar
-    /// playlists) and stops polling Spotify until the next sign-in (`spotifyDidConnect`).
+    /// playlists, the queue and play log on disk) and stops polling Spotify until the next
+    /// sign-in (`spotifyDidConnect`).
     func forgetAccount() {
-        coordinator.stop()
+        coordinator.forgetAccount()
         libraryLoad?.cancel()
         libraryLoad = nil
         library.reset()

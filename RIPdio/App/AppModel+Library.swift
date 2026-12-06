@@ -63,7 +63,7 @@ extension AppModel {
                 coordinator.play(item, gesture: gesture)
                 if shuffle { coordinator.setShuffle(true) }
             } catch {
-                actionError = UserFacingError(message: "Couldn't load that to play. Try again.")
+                actionError = UserFacingError(error, fallback: "Couldn't load that to play. Try again.")
             }
         }
     }

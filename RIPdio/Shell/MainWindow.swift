@@ -85,11 +85,16 @@ private struct ContentArea: View {
             RouteView(model: model)
             // Library actions never fail silently: their errors take the strip first.
             if let error = model.actionError {
-                ErrorStrip(error: error, action: {}, dismiss: { model.actionError = nil })
+                ErrorStrip(error: error, action: { model.navigate(.settings) }, dismiss: { model.actionError = nil })
             } else if let error = model.library.lastError {
                 ErrorStrip(error: error, action: {}, dismiss: { model.library.lastError = nil })
+            } else if let error = model.library.loadError {
+                ErrorStrip(error: error, action: { model.navigate(.settings) },
+                           dismiss: { model.library.loadError = nil })
             } else if model.route.isDiscovery, let error = model.discovery.error {
-                ErrorStrip(error: error, action: { model.discovery.retry() },
+                // A cause fixed in Spotify setup opens it; anything else retries.
+                ErrorStrip(error: error,
+                           action: { if error.action != nil { model.navigate(.settings) } else { model.discovery.retry() } },
                            dismiss: { model.discovery.error = nil })
             } else if let error = model.coordinator.lastError {
                 ErrorStrip(error: error) { model.navigate(.settings) }

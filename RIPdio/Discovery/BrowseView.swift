@@ -10,7 +10,7 @@ struct BrowseView: View {
     var body: some View {
         DiscoveryPage(model: model, title: "Browse") {
             if discovery.tags.isEmpty {
-                DiscoveryStatusNote(model: model, state: discovery.state("tags"))
+                DiscoveryStatusNote(model: model, state: discovery.state(DiscoveryCache.Key.tags))
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: RdioTheme.Metric.gridTile, maximum: RdioTheme.Metric.gridTile),
                                              spacing: RdioTheme.Metric.gridGutter, alignment: .topLeading)],

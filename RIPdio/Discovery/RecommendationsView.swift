@@ -11,7 +11,7 @@ struct RecommendationsView: View {
         let albums = discovery.recommendations
         DiscoveryPage(model: model, title: "Recommendations") {
             if albums.isEmpty {
-                DiscoveryStatusNote(model: model, state: discovery.state("recommendations"),
+                DiscoveryStatusNote(model: model, state: discovery.state(DiscoveryCache.Key.recommendations),
                                     empty: "Play some music and recommendations show up here.")
             } else {
                 AlbumGrid(model: model, albums: albums)

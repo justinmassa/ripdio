@@ -12,7 +12,7 @@ struct NewReleasesView: View {
         let sections = discovery.newReleases
         DiscoveryPage(model: model, title: "New Releases") {
             if sections.isEmpty {
-                DiscoveryStatusNote(model: model, state: discovery.state("new-releases"),
+                DiscoveryStatusNote(model: model, state: discovery.state(DiscoveryCache.Key.newReleases),
                                     empty: "No new releases found this week.")
             }
             section("New from your artists", sections.fromYourArtists, first: true)
