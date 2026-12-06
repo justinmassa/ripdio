@@ -121,6 +121,26 @@ final class WaitLog: @unchecked Sendable {
         #expect(r.waits.waits.allSatisfy { $0 > 0 && $0 <= 1 })
     }
 
+    @Test func concurrentMusicBrainzRequestsGetStaggeredSlots() async {
+        let r = rig()
+        r.stub.handler = { req in
+            req.url?.host == "musicbrainz.org"
+                ? (Self.resp(req), Self.json(#"{"releases":[]}"#))
+                : (Self.resp(req), Self.json(Self.empty))
+        }
+        let source = r.source
+        await withTaskGroup(of: Void.self) { group in
+            for i in 1...3 {
+                group.addTask { _ = await source.blurSource(upc: "\(i)", artist: "A", album: "B") }
+            }
+        }
+        let waits = r.waits.waits.sorted()
+        #expect(waits.count == 2)
+        guard waits.count == 2 else { return }
+        #expect(waits[0] > 0.8 && waits[0] <= 1.0)
+        #expect(waits[1] > 1.8 && waits[1] <= 2.0)
+    }
+
     @Test func nothingFoundFallsBackToMeshFromProvidedImage() async {
         let r = rig()
         r.stub.handler = { req in

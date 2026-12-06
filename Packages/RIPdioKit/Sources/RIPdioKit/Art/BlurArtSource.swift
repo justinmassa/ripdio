@@ -125,15 +125,17 @@ public actor BlurArtSource {
         return art
     }
 
-    /// Keeps MusicBrainz requests at least one second apart.
+    /// Keeps MusicBrainz requests at least one second apart. The slot is reserved before
+    /// suspending, so concurrent callers (actor reentrancy) each get their own later slot.
     private func throttleMusicBrainz() async {
         let clock = ContinuousClock()
-        if let last = lastMusicBrainz {
-            let elapsed = last.duration(to: clock.now)
-            let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
-            if seconds < musicBrainzInterval { await sleep(musicBrainzInterval - seconds) }
-        }
-        lastMusicBrainz = clock.now
+        let now = clock.now
+        let interval = Duration.seconds(musicBrainzInterval)
+        let next = max(now, lastMusicBrainz.map { $0 + interval } ?? now)
+        lastMusicBrainz = next
+        guard next > now else { return }
+        let d = now.duration(to: next)
+        await sleep(Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18)
     }
 
     // MARK: Helpers
