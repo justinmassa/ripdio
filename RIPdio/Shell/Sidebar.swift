@@ -9,7 +9,36 @@ struct Sidebar: View {
 
     let model: AppModel
 
+    @AppStorage("sidebarMineExpanded") private var mineExpanded = true
+    @AppStorage("sidebarOthersExpanded") private var othersExpanded = true
+
     private static let primary: [Route] = [.home, .trending, .newReleases, .recommendations, .browse, .stations]
+
+    /// Collapsible group title with the toolbar's small caret: pointing down when open, right
+    /// when closed. Open or closed is remembered between launches.
+    private func groupHeader(_ title: String, expanded: Binding<Bool>) -> some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.15)) { expanded.wrappedValue.toggle() }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: Icons.caret)
+                    .font(.system(size: 7, weight: .bold))
+                    .rotationEffect(.degrees(expanded.wrappedValue ? 0 : -90))
+                    .frame(width: 8)
+                Text(title)
+                    .font(.system(size: 11))
+            }
+            .foregroundStyle(Color.rdio(.textSecondary).opacity(0.8))
+            .padding(.leading, 4)
+            .padding(.top, 8)
+            .padding(.bottom, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title) playlists")
+        .accessibilityValue(expanded.wrappedValue ? "expanded" : "collapsed")
+        .accessibilityAddTraits(.isHeader)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -22,9 +51,23 @@ struct Sidebar: View {
                         .padding(.top, 22)
                         .padding(.bottom, 6)
                     row(.favorites)
-                    row(.playlists)
-                    ForEach(model.playlists) { playlist in
-                        playlistRow(playlist)
+                    HStack(spacing: 6) {
+                        row(.playlists)
+                            .fixedSize(horizontal: true, vertical: false)
+                        PlaylistsHelpBubble()
+                        Spacer(minLength: 0)
+                    }
+                    // Grouped (a departure from 2014 Rdio): playlists you made or collaborate on
+                    // show their songs; other people's and Spotify's play whole.
+                    let mine = model.playlists.filter(\.editable)
+                    let others = model.playlists.filter { !$0.editable }
+                    if !mine.isEmpty {
+                        if !others.isEmpty { groupHeader("Mine", expanded: $mineExpanded) }
+                        if mineExpanded || others.isEmpty { ForEach(mine) { playlistRow($0) } }
+                    }
+                    if !others.isEmpty {
+                        groupHeader("Others", expanded: $othersExpanded)
+                        if othersExpanded { ForEach(others) { playlistRow($0) } }
                     }
                 }
                 .padding(.leading, 30)
@@ -119,3 +162,30 @@ private struct PlaylistDropRow: View {
         } isTargeted: { targeted = $0 && playlist.editable }
     }
 }
+
+/// A faint "?" by Playlists that explains, once, which playlists RIPdio can show songs for.
+/// Hovering opens the note; once it has been seen the "?" is gone for good on this Mac.
+private struct PlaylistsHelpBubble: View {
+    @AppStorage("playlistsHelpSeen") private var seen = false
+    @State private var showing = false
+
+    var body: some View {
+        if !seen {
+            Image(systemName: "questionmark.circle")
+                .font(.system(size: 11))
+                .foregroundStyle(Color.rdio(.textSecondary).opacity(0.6))
+                .contentShape(Rectangle())
+                .onHover { inside in if inside { showing = true } }
+                .popover(isPresented: $showing, arrowEdge: .trailing) {
+                    Text("Your own playlists, and ones you collaborate on, work fully here. Playlists made by other people or by Spotify still play, but Spotify picks each song and doesn\u{2019}t show RIPdio their song lists.")
+                        .font(.system(size: 12))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: 260)
+                        .padding(12)
+                }
+                .onChange(of: showing) { _, open in if !open { seen = true } }
+                .accessibilityLabel("About playlists")
+        }
+    }
+}
+
