@@ -24,15 +24,14 @@ actor PreviewDiscovery: DiscoverySource {
         return args[i + 1]
     }()
 
-    @MainActor static func model(directory: URL) -> DiscoveryModel {
+    @MainActor static func model(directory: URL, requestGuard: RAIdioRequestGuard) -> DiscoveryModel {
         let consent = PreviewFlag(recommendationsMode != "consent")
         let inputs: @Sendable () -> RecommendationInputs = { recommendationInputs(accepted: consent.value) }
-        let guardInstance = RAIdioRequestGuard()
         let feed = RecommendationFeed(
             fileURL: directory.appendingPathComponent("discovery").appendingPathComponent("recommendations-feed.json"),
             taste: PreviewTaste(), agent: { PreviewRecommender() }, cf: PreviewCF(),
             lazy: LazyResolver(resolver: PreviewAlbumResolver(), quotaBlockedUntil: { nil }),
-            library: { LibrarySnapshot() }, inputs: inputs, requestGuard: guardInstance)
+            library: { LibrarySnapshot() }, inputs: inputs, requestGuard: requestGuard)
         let model = DiscoveryModel(source: PreviewDiscovery(), recommendations: feed,
                                    cache: DiscoveryCache(directory: directory.appendingPathComponent("discovery")),
                                    recommendationInputs: inputs,

@@ -65,7 +65,7 @@ struct RecommendationsView: View {
         case .missing where inputs.aiConfigured:
             return "Your AI needs something to go on. Add a few words about your taste in Settings, or your ListenBrainz username so it can pick from what you play. Both together work best."
         case .missing:
-            return "Recommendations need one of two things: a ListenBrainz account with some listening history, or an AI key plus a few words about your taste. Both together work best. Everything else in RIPdio works with Spotify alone."
+            return "RIPdio needs only Spotify. ListenBrainz and an AI key are both optional, but Recommendations need one of them: a ListenBrainz account with some listening history, or an AI key plus a few words about your taste. Both together work best."
         case .notReady where inputs.aiConfigured && !typed:
             return NeedsListenBrainzState.text(.notReady) + " Or add a few words about your taste in Settings for your AI to work from."
         case .unknownUser, .notReady:

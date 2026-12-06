@@ -82,6 +82,9 @@ final class DiscoveryModel {
     @ObservationIgnored private var failures: [String: (error: UserFacingError, retry: () -> Void)] = [:]
     @ObservationIgnored private var lastFailure: [String: Date] = [:]
     @ObservationIgnored private var inFlight: Set<String> = []
+    /// A load that arrived while the same section was already loading. Run once that load ends
+    /// cancelled (its page went away), so the section never sits on "Loading…" with nothing running.
+    @ObservationIgnored private var rerun: [String: () -> Void] = [:]
     /// Bumped by `reset()`; a load started before it applies nothing.
     @ObservationIgnored private var generation = 0
 
@@ -134,6 +137,7 @@ final class DiscoveryModel {
         failures = [:]
         lastFailure = [:]
         inFlight = []
+        rerun = [:]
         error = nil
         trendingScope = .everyone
         cache.removeAccountData()
@@ -312,7 +316,9 @@ final class DiscoveryModel {
                 settleNeeds(.needsAIConsent)
             case DiscoveryError.partialLazy:
                 // The feed saved what it found; show it, and offer to look up the rest again.
-                if let s = await feed?.cached(), gen == generation { recommendations = s }
+                let saved = await feed?.cached()
+                guard gen == generation else { return }
+                if let saved { recommendations = saved }
                 states[key] = .loaded
                 recordFailure(key, Self.partialError(label), retry: retry)
             case DiscoveryError.ai(let e):
@@ -376,11 +382,8 @@ final class DiscoveryModel {
             apply(hit.value)
             states[key] = .loaded
         }
-        guard policy.shouldFetch(cacheAge: hit?.age, ttl: ttl, lastFailure: lastFailure[key], force: force, now: now()),
-              !inFlight.contains(key) else { return }
-        let gen = generation
-        inFlight.insert(key)
-        defer { if gen == generation { inFlight.remove(key) } }
+        guard policy.shouldFetch(cacheAge: hit?.age, ttl: ttl, lastFailure: lastFailure[key], force: force, now: now())
+        else { return }
         let retry = { [weak self] in
             guard let self else { return }
             Task {
@@ -389,9 +392,22 @@ final class DiscoveryModel {
                                 fromPartialLazy: fromPartialLazy, fetch: fetch)
             }
         }
+        // Joins the running load; if that one ends cancelled, this one runs after it.
+        if inFlight.contains(key) { rerun[key] = retry; return }
+        let gen = generation
+        inFlight.insert(key)
+        var endedCancelled = false
+        defer {
+            if gen == generation {
+                inFlight.remove(key)
+                let again = rerun.removeValue(forKey: key)
+                if endedCancelled { again?() }
+            }
+        }
         discoveryLog.debug("\(key, privacy: .public): preparing")
         await prepare()
-        if Task.isCancelled || gen != generation { return }
+        if gen != generation { return }
+        if Task.isCancelled { endedCancelled = true; return }
         if states[key] != .loaded { states[key] = .loading }
         discoveryLog.debug("\(key, privacy: .public): fetching")
         defer { discoveryLog.debug("\(key, privacy: .public): done, state \(String(describing: self.states[key]), privacy: .public)") }
@@ -400,7 +416,7 @@ final class DiscoveryModel {
             // Signed out meanwhile: the result belongs to the old account.
             guard gen == generation else { return }
             // A cancelled fetch can return a truncated list; never show or keep it.
-            if Task.isCancelled { settleCancelled(key); return }
+            if Task.isCancelled { endedCancelled = true; settleCancelled(key); return }
             apply(value)
             states[key] = .loaded
             if partial(value) {
@@ -411,19 +427,19 @@ final class DiscoveryModel {
             }
         } catch DiscoveryError.partial(let found) {
             guard gen == generation else { return }
-            if Task.isCancelled { settleCancelled(key); return }
+            if Task.isCancelled { endedCancelled = true; settleCancelled(key); return }
             if let value = fromPartial(found) { apply(value); states[key] = .loaded }
             recordFailure(key, Self.partialError(label), retry: retry)
         } catch DiscoveryError.partialLazy(let found) {
             // Show what was found (not cached); "Try again" looks up the rest.
             guard gen == generation else { return }
-            if Task.isCancelled { settleCancelled(key); return }
+            if Task.isCancelled { endedCancelled = true; settleCancelled(key); return }
             if let value = fromPartialLazy(found) { apply(value) }
             states[key] = .loaded
             recordFailure(key, Self.partialError(label), retry: retry)
         } catch {
             guard gen == generation else { return }
-            if Self.isCancellation(error) { settleCancelled(key); return }
+            if Self.isCancellation(error) { endedCancelled = true; settleCancelled(key); return }
             if states[key] != .loaded { states[key] = .failed }
             recordFailure(key, Self.failure(error, label: label), retry: retry)
         }

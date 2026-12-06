@@ -39,7 +39,7 @@ extension AppModel {
                              coordinator: coordinator, tokens: SpotifyTokenSwitch(nil),
                              secrets: SecretStore(keychain: nil), configured: true, preview: true,
                              artLoader: PreviewCatalog.artLoader, requestGuard: requestGuard,
-                             discovery: { _ in PreviewDiscovery.model(directory: dir) },
+                             discovery: { _ in PreviewDiscovery.model(directory: dir, requestGuard: requestGuard) },
                              stations: { _ in PreviewStations.builder() },
                              raidio: { _ in PreviewRAIdio.panel(requestGuard: requestGuard) })
         model.userName = "Preview User"
