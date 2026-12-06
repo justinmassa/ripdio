@@ -205,6 +205,8 @@ struct Rig {
         let rig = Rig(); let c = rig.make()
         c.play(album("A", 3), gesture: .plain)
         await c.actionTask?.value
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true, progress: 30_000)])
+        await c.tick()
         let queueBefore = c.queue
         try await rig.engine.setStates([state(uri: "spotify:track:Z9", playing: true, progress: 1_000)])
         await c.tick()
@@ -445,6 +447,24 @@ struct Rig {
         try await rig.engine.setStates([state(uri: "spotify:track:A2", playing: false, progress: 0)])
         await c.tick()                                   // not suspended: A3 plays
         #expect(await rig.engine.plays.last?.uris == ["spotify:track:A3"])
+    }
+
+    @Test func staleAutoplayStateWithinGraceAfterAdvanceDoesNotSuspend() async throws {
+        let rig = Rig(); let c = rig.make()
+        c.play(album("A", 4), gesture: .plain); await c.actionTask?.value
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true, progress: 199_000)])
+        await c.tick()
+        try await rig.engine.setStates([state(uri: "spotify:track:RADIO1", playing: true, progress: 500)])
+        await c.tick()                                   // Autoplay seen: A2 sent
+        #expect(await rig.engine.plays.last?.uris == ["spotify:track:A2"])
+        try await rig.engine.setStates([state(uri: "spotify:track:RADIO1", playing: true, progress: 1_500)])
+        await c.tick()                                   // stale: Spotify still shows the radio track
+        #expect(await rig.engine.plays.count == 2)
+        try await rig.engine.setStates([state(uri: "spotify:track:A2", playing: true, progress: 199_000)])
+        await c.tick()
+        try await rig.engine.setStates([state(uri: "spotify:track:A2", playing: false, progress: 0)])
+        await c.tick()
+        #expect(await rig.engine.plays.last?.uris == ["spotify:track:A3"])   // not suspended
     }
 
     @Test func staleStatePastGraceWindowIsNoLongerIgnored() async throws {

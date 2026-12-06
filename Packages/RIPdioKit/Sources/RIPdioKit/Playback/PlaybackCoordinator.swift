@@ -45,8 +45,9 @@ public final class PlaybackCoordinator {
     @ObservationIgnored private var pollErrorActive = false
     /// Bumped on every engine.play; a state fetched before the latest play is dropped.
     @ObservationIgnored private var playGeneration = 0
-    /// Spotify's API often still reports the previous track for a moment after a play.
-    @ObservationIgnored private var stalePrevURI: String?
+    /// After a play, Spotify's API may keep reporting whatever it showed before (our last track,
+    /// an Autoplay track, anything) until it shows the new one. Ignore all of it during the grace window.
+    @ObservationIgnored private var awaitingSentURI = false
     @ObservationIgnored private var graceStart = Date.distantPast
     @ObservationIgnored private var transferring = false
     /// A failed play: no track-end trigger until the user (or a successful play) restarts things.
@@ -144,10 +145,9 @@ public final class PlaybackCoordinator {
         mode = .local
 
         let uri = state.item?.uri
-        // Stale: still showing the track we replaced, within the grace window.
-        if let stale = stalePrevURI {
-            if uri == sentURI || !inGrace { stalePrevURI = nil }
-            else if uri == stale { return }
+        // Within the grace window after a play, ignore every state that isn't the track we sent.
+        if awaitingSentURI {
+            if uri == sentURI || !inGrace { awaitingSentURI = false } else { return }
         }
         if suspended || sentURI == nil || stopped {
             reflect(state)
@@ -326,11 +326,10 @@ public final class PlaybackCoordinator {
         var skips = 0
         var start = startMs
         while let uri = queue.currentTrackURI {
-            let previous = sentURI
             playGeneration += 1
             do {
                 try await engine.play(trackURIs: [uri], startMs: start)
-                stalePrevURI = previous == uri ? nil : previous
+                awaitingSentURI = true
                 graceStart = now()
                 sentURI = uri
                 isPlaying = true
