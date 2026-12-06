@@ -220,8 +220,8 @@ final class AppModel {
                             liveStations(api: api, library: library, limiter: limiter, resolver: resolver)
                         },
                         raidio: { library in liveRAIdio(api: api, corpus: corpus, resolver: resolver) })
-        // First launch: no Client ID yet, so the setup wizard opens over the window.
-        model.showOnboarding = auth == nil
+        // First launch (no Client ID), or setup left before sign-in finished: open the wizard.
+        model.showOnboarding = auth == nil || keychain.get(.spotifyRefreshToken) == nil
         return model
     }
 
