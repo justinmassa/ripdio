@@ -27,6 +27,7 @@ extension AppModel {
             playLog: PlayLog(),
             outThisWeek: { try await musicBrainz.outThisWeek() },
             popularNew: { try await apple.albums(country: country) })
-        return DiscoveryModel(source: service, cache: DiscoveryCache(), lastFMKeyExists: { lastFM() != nil })
+        return DiscoveryModel(source: service, cache: DiscoveryCache(), lastFMKeyExists: { lastFM() != nil },
+                              spotifyReady: { !(keychain.get(.spotifyClientID) ?? "").isEmpty })
     }
 }

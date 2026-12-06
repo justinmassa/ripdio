@@ -49,13 +49,18 @@ final class DiscoveryModel {
     @ObservationIgnored private let source: any DiscoverySource
     @ObservationIgnored private let cache: DiscoveryCache
     @ObservationIgnored private let lastFMKeyExists: () -> Bool
+    @ObservationIgnored private let spotifyReady: () -> Bool
     @ObservationIgnored private var retryAction: (() -> Void)?
     @ObservationIgnored private var inFlight: Set<String> = []
 
-    init(source: any DiscoverySource, cache: DiscoveryCache, lastFMKeyExists: @escaping () -> Bool) {
+    /// - Parameter spotifyReady: false until a Spotify Client ID is stored; nothing loads before
+    ///   then (the pages show "Set up Spotify" instead of errors).
+    init(source: any DiscoverySource, cache: DiscoveryCache, lastFMKeyExists: @escaping () -> Bool,
+         spotifyReady: @escaping () -> Bool = { true }) {
         self.source = source
         self.cache = cache
         self.lastFMKeyExists = lastFMKeyExists
+        self.spotifyReady = spotifyReady
         self.trendingScope = lastFMKeyExists() ? .everyone : .you
     }
 
@@ -119,6 +124,7 @@ final class DiscoveryModel {
     private func load<T: Codable & Sendable>(_ key: String, ttl: TimeInterval, force: Bool, label: String,
                                              apply: @escaping (T) -> Void, persist: @escaping (T) -> Void,
                                              fetch: @escaping @Sendable () async throws -> T) async {
+        guard spotifyReady() else { return }
         var fresh = false
         if states[key] == nil, let hit = cache.load(T.self, key: key) {
             apply(hit.value)
