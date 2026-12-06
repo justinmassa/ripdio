@@ -277,6 +277,25 @@ private func run(_ b: StationBuilder, seed: StationSeed, batches: Int, size: Int
         #expect(Set(uris).count == uris.count)
     }
 
+    @Test func catalogFallbackFetchesAtMostTwoArtistsPerBatch() async throws {
+        var f = FakeSimilarity()
+        f.similar[World.seed] = (0..<30).map { "S\($0)" }
+        var byArtist: [String: [StationTrack]] = [:]
+        for a in [World.seed] + (0..<30).map({ "S\($0)" }) {
+            byArtist[a] = (0..<3).map { StationTrack(uri: "spotify:track:\(a)|c\($0)", artist: a) }
+        }
+        let cat = CountingCatalog(byArtist)
+        let sim = f
+        let b = StationBuilder(similarity: { sim }, resolver: FakeStationResolver(), catalog: cat,
+                               library: { StationLibrary(artists: [], tracks: []) }, rng: SeededRNG(11))
+        let uris = try await b.nextBatch(for: seed(1), size: 10, exclude: [])
+        #expect(!uris.isEmpty)
+        #expect(Set(cat.asked).count <= StationBuilder.catalogArtistsPerBatch, "asked \(cat.asked)")
+        let before = Set(cat.asked)
+        _ = try await b.nextBatch(for: seed(1), size: 10, exclude: Set(uris))
+        #expect(Set(cat.asked).subtracting(before).count <= StationBuilder.catalogArtistsPerBatch)
+    }
+
     @Test func batchBudget() async throws {
         let resolver = FakeStationResolver()
         for a in [World.seed] + World.libraryArtists + World.similarArtists {
@@ -359,13 +378,21 @@ struct FakeStationSpotify: StationSpotify {
         #expect(try await catalog.tracks(byArtist: "Nobody").isEmpty)
     }
 
+    @Test func defaultsToTheFirstTwoAlbums() async throws {
+        var fake = FakeStationSpotify()
+        fake.albums["ar1"] = (1...8).map { Make.album("al\($0)", "Album \($0)", artist: "Seed") }
+        for n in 1...8 { fake.tracksByAlbum["al\(n)"] = [Make.track("t\(n)", "Song \(n)", artist: "Seed")] }
+        let catalog = SpotifyStationCatalog(spotify: fake, artistID: { _ in "ar1" })
+        #expect(try await catalog.tracks(byArtist: "Seed").map(\.uri) == ["spotify:track:t1", "spotify:track:t2"])
+    }
+
     @Test func fetchesAlbumsConcurrentlyUpToTheLimiterAndKeepsAlbumOrder() async throws {
         var fake = FakeStationSpotify()
         let gauge = Gauge()
         fake.gauge = gauge
         fake.albums["ar1"] = (1...6).map { Make.album("al\($0)", "Album \($0)", artist: "Seed") }
         for n in 1...6 { fake.tracksByAlbum["al\(n)"] = [Make.track("t\(n)", "Song \(n)", artist: "Seed")] }
-        let catalog = SpotifyStationCatalog(spotify: fake, artistID: { _ in "ar1" }, limiter: RequestLimiter(permits: 4))
+        let catalog = SpotifyStationCatalog(spotify: fake, artistID: { _ in "ar1" }, limiter: RequestLimiter(permits: 4), albumLimit: 6)
         let tracks = try await catalog.tracks(byArtist: "Seed")
         #expect(tracks.map(\.uri) == (1...6).map { "spotify:track:t\($0)" })
         #expect(gauge.peak > 1 && gauge.peak <= 4, "peak \(gauge.peak)")

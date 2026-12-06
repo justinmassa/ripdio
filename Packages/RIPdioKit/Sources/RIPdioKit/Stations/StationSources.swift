@@ -20,7 +20,7 @@ public protocol StationSpotify: Sendable {
 }
 extension SpotifyAPI: StationSpotify {}
 
-/// An artist's own songs from Spotify: the songs on their first few albums and singles.
+/// An artist's own songs from Spotify: the songs on their first two albums and singles (each artist costs a search, an albums page and up to two track pages).
 /// Every call goes through the shared limiter. Used for artists ListenBrainz has no songs for.
 public actor SpotifyStationCatalog: StationCatalog {
     private let spotify: any StationSpotify
@@ -30,7 +30,7 @@ public actor SpotifyStationCatalog: StationCatalog {
 
     /// - Parameter artistID: finds a Spotify artist ID from a name (`SpotifyResolver.artist`).
     public init(spotify: any StationSpotify, artistID: @escaping @Sendable (String) async -> String?,
-                limiter: RequestLimiter = RequestLimiter(permits: 4), albumLimit: Int = 6) {
+                limiter: RequestLimiter = RequestLimiter(permits: 4), albumLimit: Int = 2) {
         self.spotify = spotify
         self.artistID = artistID
         self.limiter = limiter

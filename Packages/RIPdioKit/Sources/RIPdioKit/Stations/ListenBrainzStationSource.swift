@@ -20,6 +20,8 @@ public actor ListenBrainzStationSource: StationSimilarity {
     private let now: @Sendable () -> Date
     private var similar: [String: Entry]
     private var top: [String: Entry]
+    /// Set once ListenBrainz refuses top songs for lack of a token. Memory only, never saved: adding a token fixes it.
+    private var topRefused = false
 
     public init(listenBrainz: ListenBrainz, artists: MusicBrainzLookup,
                 cacheDirectory: URL = SpotifyResolver.defaultCacheDirectory.appendingPathComponent("lb-cache", isDirectory: true),
@@ -50,7 +52,8 @@ public actor ListenBrainzStationSource: StationSimilarity {
     }
 
     public func topTrackNames(_ artist: String, limit: Int) async throws -> [String] {
-        guard limit > 0, let mbid = try await mbid(of: artist) else { return [] }
+        // Top songs need a token. Without one, don't spend a throttled request per artist to be refused.
+        guard limit > 0, listenBrainz.hasToken, !topRefused, let mbid = try await mbid(of: artist) else { return [] }
         if let hit = fresh(top[mbid]) { return Array(hit.prefix(limit)) }
         do {
             let recordings = try await listenBrainz.topRecordings(artistMBID: mbid)
@@ -62,6 +65,7 @@ public actor ListenBrainzStationSource: StationSimilarity {
             return Array(names.prefix(limit))
         } catch {
             if isCancellation(error) || Task.isCancelled { throw CancellationError() }
+            if case DiscoveryError.listenBrainzMissing = error { topRefused = true }
             return []   // no token (401), not ready, or down: the builder uses the artist's Spotify songs
         }
     }

@@ -118,6 +118,9 @@ import Testing
     @Test func noTokenTopTracksGiveEmptyWithoutThrowing() async throws {
         let r = try rig(token: nil, topStatus: 401)
         #expect(try await r.source.topTrackNames("Radiohead", limit: 5) == [])
+        #expect(try await r.source.topTrackNames("Muse", limit: 5) == [])
+        #expect(r.count(host: "api.listenbrainz.org") == 0)   // no token: never asked, not even a lookup
+        #expect(r.count(host: "musicbrainz.org") == 0)
         // Similar artists are public and still work.
         #expect(try await r.source.similarArtistNames("Radiohead", limit: 2).count == 2)
     }
@@ -129,5 +132,26 @@ import Testing
             return try await r.source.similarArtistNames("Radiohead", limit: 5)
         }
         await #expect(throws: CancellationError.self) { _ = try await task.value }
+    }
+
+    @Test func coldBatchWithNoTokenStaysWithinTheRequestBudget() async throws {
+        let r = try rig(token: nil, topStatus: 401)
+        let cat = CountingCatalog(Dictionary(uniqueKeysWithValues:
+            ["Radiohead", "Nirvana", "Red Hot Chili Peppers", "Muse"].map { a in
+                (a, (0..<4).map { StationTrack(uri: "spotify:track:\(a)|c\($0)", artist: a) })
+            }))
+        let resolver = FakeStationResolver()
+        let source = r.source
+        let b = StationBuilder(similarity: { source }, resolver: resolver, catalog: cat,
+                               library: { StationLibrary(artists: [], tracks: []) }, rng: SeededRNG(2))
+        let uris = try await b.nextBatch(for: StationSeed(kind: .artist(name: "Radiohead"), adventurousness: 0.5),
+                                         size: 10, exclude: [])
+        #expect(!uris.isEmpty)
+        #expect(r.count(host: "musicbrainz.org") == 1)
+        #expect(r.count(host: "api.listenbrainz.org") == 0)
+        #expect(r.count(host: "musicbrainz.org") + r.count(host: "labs.api.listenbrainz.org")
+                + r.count(host: "api.listenbrainz.org") <= 5)   // one MusicBrainz call plus three or four ListenBrainz calls
+        #expect(Set(cat.asked).count <= StationBuilder.catalogArtistsPerBatch)
+        #expect(resolver.calls.isEmpty)
     }
 }

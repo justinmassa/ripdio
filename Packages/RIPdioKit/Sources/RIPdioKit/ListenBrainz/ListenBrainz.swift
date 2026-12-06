@@ -26,6 +26,8 @@ public actor ListenBrainz {
     }()
 
     private let token: String?
+    /// Whether a token is set. Endpoints that refuse anonymous calls aren't worth trying without one.
+    public nonisolated let hasToken: Bool
     private let session: URLSession
     private let throttle: PoliteThrottle
     private let sleep: @Sendable (Double) async -> Void
@@ -36,6 +38,7 @@ public actor ListenBrainz {
                 throttle: PoliteThrottle = .listenBrainz,
                 sleep: @escaping @Sendable (Double) async -> Void = { s in try? await Task.sleep(for: .seconds(s)) }) {
         self.token = (token?.isEmpty ?? true) ? nil : token
+        self.hasToken = !(token?.isEmpty ?? true)
         self.session = session
         self.throttle = throttle
         self.sleep = sleep

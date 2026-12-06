@@ -62,6 +62,8 @@ public actor StationBuilder {
     private static let topTrackLimit = 20
     private static let similarLimit = 30
     private static let youFMSampleArtists = 5
+    /// Artists a batch may fetch Spotify catalogs for, when ListenBrainz knows no songs for them.
+    static let catalogArtistsPerBatch = 2
 
     private let similarity: @Sendable () -> (any StationSimilarity)?
     private let resolver: any StationTrackResolving
@@ -193,6 +195,7 @@ public actor StationBuilder {
         var previous: String?
         var seedKey: String?
         var saved: [String: [StationTrack]]
+        var catalogBudget = StationBuilder.catalogArtistsPerBatch
         var exhausted: Set<String> = []
         var tried: Set<String> = []
     }
@@ -255,7 +258,13 @@ public actor StationBuilder {
         }
         let titles = try await topTracks(of: artist, fm)
         if titles.isEmpty {
-            // Nothing known about this artist's songs (no ListenBrainz match or token): use their Spotify albums.
+            // Nothing known about this artist's songs (no ListenBrainz match or token): use their Spotify
+            // albums. Fetching a catalog is costly, so a batch fetches at most a couple; artists already
+            // fetched (this batch or earlier) are free, and the rest of the slots fill from them and the library.
+            if catalogCache[k] == nil {
+                guard run.catalogBudget > 0 else { return nil }
+                run.catalogBudget -= 1
+            }
             let theirs = try await catalogTracks(artist).filter { !run.used.contains($0.uri) }
             guard let t = theirs.randomElement(using: &rng) else { return nil }
             run.used.insert(t.uri)
