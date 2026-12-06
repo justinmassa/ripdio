@@ -305,6 +305,8 @@ public struct QueueModel: Codable, Equatable, Sendable {
 /// An array that skips elements it can't decode instead of failing as a whole.
 struct Lossy<Element: Decodable>: Decodable {
     var items: [Element]
+    /// How many elements the array had, readable or not.
+    var listed = 0
 
     init(from decoder: Decoder) throws {
         var c = try decoder.unkeyedContainer()
@@ -312,6 +314,7 @@ struct Lossy<Element: Decodable>: Decodable {
         while !c.isAtEnd {
             // Decoding `Slot` always succeeds, so the container always moves on.
             if let e = try c.decode(Slot.self).value { out.append(e) }
+            listed += 1
         }
         items = out
     }

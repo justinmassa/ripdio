@@ -63,8 +63,9 @@ extension PlaybackCoordinator {
         }
         guard generation == playGeneration else { return }   // fetched before the latest play
         guard let state else {
-            // Spotify can answer 204 (no player) right after a single-track play ends.
-            if mode == .local, !suspended, !stopped, !awaitingSentURI, sentURI != nil, atTrackEnd {
+            // Spotify can answer 204 (no player) right after a single-track play ends. Only while
+            // playing: a song the user paused near its end must not start the next one later.
+            if mode == .local, isPlaying, !suspended, !stopped, !awaitingSentURI, sentURI != nil, atTrackEnd {
                 await advanceAndPlay()
                 return
             }

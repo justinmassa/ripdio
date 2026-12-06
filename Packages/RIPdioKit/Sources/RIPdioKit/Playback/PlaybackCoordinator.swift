@@ -313,7 +313,8 @@ public final class PlaybackCoordinator {
         guard settings.autoPlay, let provider = autoPlayProvider else { return }
         let generation = autoPlayGeneration
         autoPlayTask = Task { [weak self] in
-            let item = await provider()
+            // Spawned from the chain: background work keeps SpotifyAPI's one Retry-After wait.
+            let item = await SpotifyAPI.$failFastOnRateLimit.withValue(false) { await provider() }
             guard let self, !Task.isCancelled, let item, !item.trackURIs.isEmpty else { return }
             let play = self.enqueue { c in
                 guard c.autoPlayGeneration == generation, c.queue.current == nil, c.queue.upNext.isEmpty else { return }
@@ -369,10 +370,12 @@ public final class PlaybackCoordinator {
                 queue.skipUnplayable(using: &rng)
                 scheduleSave()
             } catch let error as SpotifyError {
-                if case .rateLimited = error, retryCount < Self.maxRateLimitRetries {
+                if case .rateLimited(let retryAfter, _) = error, retryCount < Self.maxRateLimitRetries {
                     retryCount += 1
                     retryPending = true
                     retryStartMs = start
+                    // The chain never sleeps (I6), so the retry waits on the poll clock instead.
+                    pollBackoffUntil = now().addingTimeInterval(min(Double(max(retryAfter, 1)), Self.maxPollBackoff))
                     failPlay(UserFacingError(error), keepRetry: true)
                 } else {
                     failPlay(UserFacingError(error))

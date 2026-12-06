@@ -555,7 +555,7 @@ struct Rig {
         await rig.engine.setPlayErrors(Array(repeating: SpotifyError.rateLimited(retryAfter: 1, quotaExceeded: false), count: 10))
         try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: false, progress: 0)])
         await c.tick()                                   // A2 fails (429)
-        for _ in 0..<6 { await c.tick() }
+        for _ in 0..<6 { rig.nowBox.advance(1); await c.tick() }   // each retry waits out Retry-After
         let plays = await rig.engine.plays.map(\.uris)
         #expect(plays == [["spotify:track:A1"]] + Array(repeating: ["spotify:track:A2"], count: 4))
         #expect(c.queue.currentTrackURI == "spotify:track:A2")
@@ -567,6 +567,7 @@ struct Rig {
         let rig = Rig(); let c = rig.make()
         await rig.engine.setPlayErrors([SpotifyError.rateLimited(retryAfter: 1, quotaExceeded: false)])
         c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        rig.nowBox.advance(1)   // the retry waits out Retry-After
         await c.tick()
         #expect(await rig.engine.plays.map(\.uris) == [["spotify:track:A1"], ["spotify:track:A1"]])
         #expect(c.isPlaying)

@@ -14,7 +14,10 @@ extension PlaybackCoordinator {
             let id = item.id
             let exclude = Set(item.trackURIs)
             refillTasks[id] = Task { [weak self] in
-                let uris = (try? await refiller(seed, exclude)) ?? []
+                // Spawned from the chain: background work keeps SpotifyAPI's one Retry-After wait.
+                let uris = await SpotifyAPI.$failFastOnRateLimit.withValue(false) {
+                    (try? await refiller(seed, exclude)) ?? []
+                }
                 guard let self else { return }
                 let append = self.enqueue { c in
                     c.refillTasks[id] = nil

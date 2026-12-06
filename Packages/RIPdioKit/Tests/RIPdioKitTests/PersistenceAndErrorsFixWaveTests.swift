@@ -18,6 +18,16 @@ private func files(_ dir: URL) -> [String] {
 // MARK: - I5 queue.json and playlog.json
 
 @Suite struct QueuePersistenceTests {
+    @Test func sameVersionFileWithNothingDroppedKeepsNoCopy() throws {
+        let dir = tempDir()
+        let store = QueueStore(directory: dir)
+        var q = QueueModel()
+        q.playNow(QueueItem(kind: .album(id: "a"), title: "A", trackURIs: ["spotify:track:a"]))
+        try store.save(q)
+        #expect(store.loadRecovering().notice == nil)
+        #expect(!files(dir).contains { $0.hasPrefix("queue.kept-") })
+    }
+
     @Test func headWrittenQueueStillLoads() throws {
         let dir = tempDir()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -62,8 +72,13 @@ private func files(_ dir: URL) -> [String] {
          "history":[]}
         """#
         try Data(json.utf8).write(to: store.fileURL)
-        let r = store.loadRecovering()
-        #expect(r.notice == nil)
+        let r = QueueStore(directory: dir, now: { Date(timeIntervalSince1970: 1_800_000_000) }).loadRecovering()
+        // A newer file loses what this version can't read, so a full copy is kept first.
+        let notice = try #require(r.notice)
+        #expect(notice.contains("queue.kept-"))
+        let kept = files(dir).filter { $0.hasPrefix("queue.kept-") }
+        #expect(kept.count == 1)
+        #expect(try Data(contentsOf: dir.appendingPathComponent(kept[0])) == Data(json.utf8))
         #expect(r.queue.current == nil)
         #expect(r.queue.currentIndex == 0)
         #expect(r.queue.shuffleOrder.isEmpty)
@@ -123,8 +138,16 @@ private func files(_ dir: URL) -> [String] {
         let log = PlayLog(directory: dir)
         let json = #"{"version":5,"entries":[{"item":{"id":"11111111-1111-1111-1111-111111111111","kind":{"podcast":{"id":"p"}},"title":"Future","trackURIs":[]},"playedAt":1},{"item":{"id":"22222222-2222-2222-2222-222222222222","kind":{"album":{"id":"a"}},"title":"Kept","trackURIs":["spotify:track:k"]},"playedAt":2}]}"#
         try Data(json.utf8).write(to: log.fileURL)
-        #expect(log.checkIntegrity() == nil)
+        let notice = try #require(log.checkIntegrity())
+        #expect(notice.contains("playlog.kept-"))
+        let kept = files(dir).filter { $0.hasPrefix("playlog.kept-") }
+        #expect(kept.count == 1)
+        #expect(try Data(contentsOf: dir.appendingPathComponent(kept[0])) == Data(json.utf8))
         #expect(log.recent(limit: 5).map(\.title) == ["Kept"])
+        // Kept once: the log is rewritten in this version's format, so later checks are quiet.
+        #expect(log.checkIntegrity() == nil)
+        log.append(QueueItem(kind: .track(id: "n"), title: "New", trackURIs: ["spotify:track:n"]), at: Date())
+        #expect(files(dir).filter { $0.hasPrefix("playlog.kept-") }.count == 1)
     }
 
     @Test func corruptPlayLogIsMovedAsideAndReported() throws {

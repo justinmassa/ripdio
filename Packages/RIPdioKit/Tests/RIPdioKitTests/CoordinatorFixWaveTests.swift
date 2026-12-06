@@ -221,4 +221,53 @@ import Testing
         #expect(names.contains { $0.hasPrefix("queue.corrupt-") && $0.hasSuffix(".json") })
         #expect(!names.contains("queue.json"))
     }
+
+    // MARK: Follow-ups (advisor review of this wave)
+
+    @Test func rateLimitedPlayRetryWaitsOutRetryAfter() async throws {
+        let rig = Rig(); let c = rig.make()
+        await rig.engine.setPlayErrors([SpotifyError.rateLimited(retryAfter: 4, quotaExceeded: false)])
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        await c.tick()
+        rig.nowBox.advance(3)
+        await c.tick()
+        #expect(await rig.engine.plays.count == 1)
+        rig.nowBox.advance(1)
+        await c.tick()
+        #expect(await rig.engine.plays.count == 2)
+        #expect(c.isPlaying)
+    }
+
+    @Test func autoPlayBuildAndStationRefillDoNotInheritFailFast() async throws {
+        final class Seen: @unchecked Sendable {
+            private let lock = NSLock(); private var v: [Bool] = []
+            func add(_ b: Bool) { lock.withLock { v.append(b) } }
+            var values: [Bool] { lock.withLock { v } }
+        }
+        let seen = Seen()
+        let rig = Rig(); let c = rig.make()
+        c.autoPlayProvider = { seen.add(SpotifyAPI.failFastOnRateLimit); return nil }
+        c.stationRefiller = { _, _ in seen.add(SpotifyAPI.failFastOnRateLimit); return [] }
+        c.play(album("A", 1), gesture: .plain); await c.actionTask?.value
+        c.next(); await c.actionTask?.value   // queue runs out inside the chain: AutoPlay builds
+        await c.autoPlayTask?.value
+        let station = QueueItem.station(StationSeed(kind: .artist(name: "X"), adventurousness: 0.5),
+                                        trackURIs: ["spotify:track:s1"])
+        c.play(station, gesture: .plain); await c.actionTask?.value
+        for task in c.refillTasks.values { await task.value }
+        #expect(seen.values.count == 2)
+        #expect(seen.values.allSatisfy { $0 == false })
+    }
+
+    @Test func userPauseNearTheEndThenIdleDoesNotStartTheNextTrack() async throws {
+        let rig = Rig(); let c = rig.make()
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true, progress: 199_000)])
+        await c.tick()
+        c.togglePlay(); await c.actionTask?.value
+        #expect(!c.isPlaying)
+        await rig.engine.setStates([nil])
+        await c.tick()
+        #expect(await rig.engine.plays.count == 1)
+    }
 }
