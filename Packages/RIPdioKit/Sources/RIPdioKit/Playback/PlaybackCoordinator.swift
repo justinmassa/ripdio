@@ -233,6 +233,20 @@ public final class PlaybackCoordinator {
         }
     }
 
+    /// Plays track `index` of the current item now (a click in now playing's track list).
+    /// Ignored if a different item has become current by the time the action runs.
+    public func jump(toTrack index: Int) {
+        guard let current = queue.current, current.trackURIs.indices.contains(index) else { return }
+        let itemID = current.id
+        userActed()
+        runAction { c in
+            guard c.queue.current?.id == itemID else { return }
+            c.queue.jump(toTrack: index)
+            c.scheduleSave()
+            await c.playCurrent()
+        }
+    }
+
     public func seek(ms: Int) {
         runAction { c in
             await c.send { try await c.engine.seek(ms: ms) }

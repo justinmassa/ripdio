@@ -1,0 +1,249 @@
+import SwiftUI
+import RIPdioKit
+
+/// Right half of now playing: the playing song with a speaker glyph, the "UP NEXT" header and
+/// hairline, the current item with its songs numbered (click one to jump to it), then the
+/// rest of the queue. Up next items drag to reorder, "x" removes and the up arrow moves to top;
+/// the current item can't be moved. Every edit goes through the coordinator, which saves it.
+struct UpNextList: View {
+    let model: AppModel
+    /// Spotify's song details for the current item, by URI. The queue only stores URIs.
+    @State private var details: [String: Track] = [:]
+    @State private var detailsFor: UUID?
+
+    private var coordinator: PlaybackCoordinator { model.coordinator }
+    private var queue: QueueModel { coordinator.queue }
+
+    var body: some View {
+        // The playing line and header sit above the List: a first row added after a List appears
+        // leaves it scrolled past that row.
+        VStack(alignment: .leading, spacing: 0) {
+            playingLine
+            header
+            list
+        }
+        .padding(.top, 50)
+        .padding(.trailing, 70)
+        .frame(maxWidth: 640, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: queue.current?.id) { await loadDetails() }
+    }
+
+    private var list: some View {
+        List {
+            if let current = queue.current {
+                ItemRow(item: current)
+                    .nowPlayingRow()
+                ForEach(songs(of: current), id: \.index) { song in
+                    SongRow(number: song.index + 1, track: song.track,
+                            playing: song.index == queue.currentIndex) {
+                        coordinator.jump(toTrack: song.index)
+                    }
+                    .nowPlayingRow()
+                }
+            }
+            if queue.upNext.isEmpty {
+                Text("Nothing up next")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .padding(.top, 18)
+                    .padding(.leading, 14)
+                    .nowPlayingRow()
+            } else {
+                ForEach(queue.upNext) { item in
+                    ItemRow(item: item,
+                            moveToTop: { coordinator.moveToTop(id: item.id) },
+                            remove: { coordinator.remove(id: item.id) })
+                    .nowPlayingRow()
+                }
+                .onMove { coordinator.move(fromOffsets: $0, toOffset: $1) }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 1)
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("UP NEXT")
+                .font(.system(size: RdioTheme.Metric.sectionHeaderSize))
+                .foregroundStyle(.white.opacity(0.8))
+                .accessibilityAddTraits(.isHeader)
+            Rectangle().fill(.white.opacity(0.25)).frame(height: 1)
+        }
+        .padding(.top, 26)
+        .padding(.bottom, 6)
+    }
+
+    /// Keeps its height while Spotify hasn't reported the song yet, so nothing jumps.
+    @ViewBuilder private var playingLine: some View {
+        if let track = coordinator.nowPlaying {
+            playingLine(track)
+        } else {
+            Color.clear.frame(height: 40)
+        }
+    }
+
+    private func playingLine(_ track: Track) -> some View {
+        HStack(spacing: 0) {
+            Image(systemName: Icons.nowPlayingSpeaker)
+                .font(.system(size: 15))
+                .foregroundStyle(.white)
+                .frame(width: 44, alignment: .center)
+            Text(track.name)
+                .font(.system(size: 17))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            Spacer(minLength: 16)
+            Text(Durations.short(track.durationMs))
+                .font(.system(size: 13).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.55))
+                .padding(.trailing, 14)
+        }
+        .frame(height: 40)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Playing \(track.name), \(Durations.short(track.durationMs))")
+    }
+
+    /// The current item's songs that have details, in queue order. Indexes, not URIs, mark the
+    /// playing row and the jump target: a playlist can hold the same song twice.
+    private func songs(of item: QueueItem) -> [(index: Int, track: Track)] {
+        item.trackURIs.enumerated().compactMap { n, uri in
+            let known = detailsFor == item.id ? details[uri] : nil
+            let playing = coordinator.nowPlaying.flatMap { $0.uri == uri ? $0 : nil }
+            return (known ?? playing).map { (n, $0) }
+        }
+    }
+
+    /// Fetches song names and lengths for an album or playlist. Single songs and stations show
+    /// only what Spotify reports as playing; a failed load leaves just that, never made-up rows.
+    private func loadDetails() async {
+        guard let item = queue.current else { details = [:]; detailsFor = nil; return }
+        guard detailsFor != item.id else { return }
+        var tracks: [Track] = []
+        switch item.kind {
+        case .album(let id): tracks = (try? await model.catalog.allAlbumTracks(id: id)) ?? []
+        case .playlist(let id): tracks = ((try? await model.catalog.allPlaylistItems(id: id)) ?? []).compactMap(\.track)
+        case .track, .station: break
+        }
+        guard !Task.isCancelled else { return }
+        details = Dictionary(tracks.map { ($0.uri, $0) }, uniquingKeysWith: { first, _ in first })
+        detailsFor = item.id
+    }
+}
+
+/// A queue item: thumbnail, name over its subtitle, and a pill with its song count. Up next
+/// items also get the up arrow (move to top) and "x" (remove).
+private struct ItemRow: View {
+    let item: QueueItem
+    var moveToTop: (() -> Void)?
+    var remove: (() -> Void)?
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ArtImage(url: item.artURL)
+                .frame(width: 40, height: 40)
+                .padding(.leading, 44)
+                .padding(.trailing, 14)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.system(size: 14))
+                    .foregroundStyle(.white)
+                if !item.subtitle.isEmpty {
+                    Text(item.subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+            }
+            .lineLimit(1)
+            Spacer(minLength: 12)
+            Text(countLabel)
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.85))
+                .padding(.horizontal, 8)
+                .frame(height: 18)
+                .overlay(Capsule().strokeBorder(.white.opacity(0.6), lineWidth: 1))
+                .padding(.trailing, moveToTop == nil ? 14 : 10)
+            if let moveToTop {
+                glyph(Icons.moveToTop, label: "Move \(item.title) to the top", action: moveToTop)
+            }
+            if let remove {
+                glyph(Icons.close, label: "Remove \(item.title) from up next", action: remove)
+                    .padding(.trailing, 6)
+            }
+        }
+        .frame(height: 58)
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(item.title), \(countLabel)")
+    }
+
+    private var countLabel: String {
+        if case .station = item.kind { return "Station" }
+        return Durations.songs(item.trackURIs.count)
+    }
+
+    private func glyph(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white.opacity(hover ? 0.9 : 0.45))
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .help(label)
+    }
+}
+
+/// A numbered song of the current item: white title, grey length. The playing one shows the
+/// speaker glyph in place of its number. Click to play it.
+private struct SongRow: View {
+    let number: Int
+    let track: Track
+    let playing: Bool
+    let jump: () -> Void
+
+    var body: some View {
+        Button(action: jump) {
+            HStack(spacing: 0) {
+                Group {
+                    if playing {
+                        Image(systemName: Icons.nowPlayingSpeaker).font(.system(size: 12))
+                    } else {
+                        Text("\(number)").font(.system(size: 13).monospacedDigit())
+                    }
+                }
+                .foregroundStyle(.white.opacity(playing ? 1 : 0.6))
+                .frame(width: 44)
+                Text(track.name)
+                    .font(.system(size: 14))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Spacer(minLength: 16)
+                Text(Durations.short(track.durationMs))
+                    .font(.system(size: 13).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.55))
+                    .padding(.trailing, 14)
+            }
+            .frame(height: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(playing ? "Playing \(track.name)" : "Play \(track.name), song \(number)")
+    }
+}
+
+private extension View {
+    /// Rows sit straight on the blur: no insets, separators or row backgrounds.
+    func nowPlayingRow() -> some View {
+        listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+    }
+}

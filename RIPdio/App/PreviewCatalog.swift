@@ -7,7 +7,8 @@ import RIPdioKit
 /// cover is a generated solid color, never real artwork.
 ///
 /// Launch arguments: `-RIPdioPreviewRoute favorites|playlists|playlist|followed|album|artist|search`
-/// opens that screen; `-RIPdioPreviewSearch <text>` types into the search field.
+/// opens that screen; `-RIPdioPreviewSearch <text>` types into the search field;
+/// `-RIPdioPreviewNowPlaying` opens now playing; `-RIPdioPreviewEmptyQueue` queues nothing.
 actor PreviewCatalog: CatalogAPI {
     static let userID = "preview-user"
     private static let host = "preview.ripdio.invalid"
@@ -54,6 +55,11 @@ actor PreviewCatalog: CatalogAPI {
     }
 
     @MainActor static func launchSearch() -> String? { argument("-RIPdioPreviewSearch") }
+
+    /// `-RIPdioPreviewNowPlaying` opens now playing at launch; `-RIPdioPreviewEmptyQueue` starts
+    /// with nothing queued.
+    static let opensNowPlaying = CommandLine.arguments.contains("-RIPdioPreviewNowPlaying")
+    static let emptyQueue = CommandLine.arguments.contains("-RIPdioPreviewEmptyQueue")
 
     /// `-RIPdioPreviewHover`: the first album tile draws its hover controls and its "+" menu opens,
     /// so the overlay and menu can be screenshotted without a mouse.

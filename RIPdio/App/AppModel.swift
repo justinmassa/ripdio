@@ -307,11 +307,21 @@ extension AppModel {
                 m.searchText = q
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { m.focusSearch() }
             }
+            m.showNowPlaying = PreviewCatalog.opensNowPlaying
+            m.coordinator.start()
+            // `-RIPdioPreviewEmptyQueue` leaves the queue empty (now playing's empty state).
+            guard !PreviewCatalog.emptyQueue else { return }
             let item = QueueItem(kind: .album(id: "preview-album"), title: "Preview album",
                                  subtitle: "Preview artist", artURL: PreviewCatalog.artURL(0),
                                  trackURIs: PreviewEngine.trackURIs)
             m.coordinator.play(item, gesture: .plain)
-            m.coordinator.start()
+            // A few more preview albums so Up next has rows to show.
+            Task {
+                let more: [ActionTarget] = [2, 5, 9].map { .album(PreviewCatalog.albums[$0]) }
+                for target in more {
+                    if let next = try? await m.queueItem(for: target) { m.coordinator.play(next, gesture: .later) }
+                }
+            }
         }
         return model
     }

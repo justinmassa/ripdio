@@ -367,6 +367,20 @@ struct Rig {
         #expect(await rig.engine.plays.last?.uris == ["spotify:track:A1"])
     }
 
+    @Test func jumpToTrackPlaysItAndSavesTheQueue() async throws {
+        let rig = Rig(); let c = rig.make()
+        let store = QueueStore(directory: rig.dir)
+        c.play(album("A", 4), gesture: .plain); await c.actionTask?.value
+        await settleSave(rig, c)
+        c.jump(toTrack: 2); await c.actionTask?.value
+        #expect(c.queue.currentIndex == 2)
+        #expect(await rig.engine.plays.last?.uris == ["spotify:track:A3"])
+        await settleSave(rig, c)
+        #expect(try store.load().currentIndex == 2)
+        c.next(); await c.actionTask?.value
+        #expect(await rig.engine.plays.last?.uris == ["spotify:track:A4"])
+    }
+
     @Test func togglePlayPausesAndResumes() async throws {
         let rig = Rig(); let c = rig.make()
         c.play(album("A", 3), gesture: .plain); await c.actionTask?.value

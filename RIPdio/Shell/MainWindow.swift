@@ -15,6 +15,8 @@ struct MainWindow: View {
                 Sidebar(model: model)
                 ContentArea(model: model)
             }
+            // Now playing covers everything between the toolbar and the player bar (refs #21, #23).
+            .overlay { NowPlayingHost(model: model) }
             if case .remote(let device) = model.coordinator.mode {
                 RemoteBar(deviceName: device) { model.coordinator.playHereInstead() }
             }
@@ -53,7 +55,7 @@ extension MainWindow {
     }
 }
 
-/// The content area: the current route, the error strip, and the now-playing overlay.
+/// The content area: the current route and the error strip.
 private struct ContentArea: View {
     let model: AppModel
 
@@ -68,12 +70,25 @@ private struct ContentArea: View {
             } else if let error = model.coordinator.lastError {
                 ErrorStrip(error: error) { model.navigate(.settings) }
             }
-            if model.showNowPlaying {
-                NowPlayingPlaceholder(model: model)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(RdioTheme.Color.page))
+    }
+}
+
+/// Shows now playing over the sidebar and content with a short fade; none with Reduce Motion on.
+private struct NowPlayingHost: View {
+    let model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            if model.showNowPlaying {
+                NowPlayingView(model: model)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: model.showNowPlaying)
     }
 }
 
@@ -152,42 +167,6 @@ private struct ErrorStrip: View {
         .frame(height: 32)
         .background(Color(KitColor(hex: "#f2f4f5")))
         .overlay(alignment: .bottom) { Color(RdioTheme.Color.hairline).frame(height: 1) }
-    }
-}
-
-/// Full-window now playing comes in a later task; for now Cmd-U shows the art and a close button.
-private struct NowPlayingPlaceholder: View {
-    let model: AppModel
-
-    var body: some View {
-        ZStack(alignment: .topTrailing) {
-            BlurredArtBackground(source: model.blurSource ?? .mesh([]))
-            VStack(alignment: .leading, spacing: 6) {
-                Text("UP NEXT")
-                    .font(.system(size: RdioTheme.Metric.sectionHeaderSize))
-                    .foregroundStyle(.white.opacity(0.6))
-                Text(model.coordinator.queue.current?.title ?? "Nothing playing")
-                    .font(.system(size: 22, weight: .light))
-                    .foregroundStyle(.white)
-            }
-            .padding(40)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            if let track = model.coordinator.nowPlaying {
-                SpotifyAttribution(uri: track.uri, background: .dark)
-                    .padding(24)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-            }
-            Button { model.showNowPlaying = false } label: {
-                Image(systemName: Icons.close)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(14)
-            .accessibilityLabel("Close now playing")
-        }
     }
 }
 

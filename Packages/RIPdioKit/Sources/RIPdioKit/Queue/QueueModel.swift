@@ -94,6 +94,15 @@ public struct QueueModel: Codable, Equatable, Sendable {
         upNext.insert(upNext.remove(at: i), at: 0)
     }
 
+    // MARK: - Jumping within the current item
+
+    /// Plays track `index` of the current item next; later tracks follow in play order.
+    /// With shuffle on, the shuffled order is kept. Out of range or nothing current: no change.
+    public mutating func jump(toTrack index: Int) {
+        guard let current, current.trackURIs.indices.contains(index) else { return }
+        currentIndex = index
+    }
+
     // MARK: - Shuffle
 
     public mutating func setShuffle(_ on: Bool) {

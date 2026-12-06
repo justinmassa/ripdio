@@ -34,4 +34,6 @@ enum Icons {
     static let queue = "list.bullet"
     static let remote = "hifispeaker.fill"
     static let close = "xmark"
+    static let moveToTop = "arrow.up"
+    static let nowPlayingSpeaker = "speaker.wave.2.fill"
 }

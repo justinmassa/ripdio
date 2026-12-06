@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 /// Rdio's keyboard (spec 5.10): Space play/pause, `[` `]` and the arrow keys for previous/next,
-/// Cmd-U now playing, Cmd-F search. Plain keys pass through while a text field is being edited.
+/// Cmd-U now playing (Escape closes it), Cmd-F search. Plain keys pass through while a text
+/// field is being edited.
 @MainActor
 final class KeyboardShortcuts {
     private weak var model: AppModel?
@@ -16,6 +17,7 @@ final class KeyboardShortcuts {
         static let right: UInt16 = 124
         static let u: UInt16 = 32
         static let f: UInt16 = 3
+        static let escape: UInt16 = 53
     }
 
     init(model: AppModel) {
@@ -52,6 +54,12 @@ final class KeyboardShortcuts {
         // Up/Down are never taken, so lists keep them. Space always plays/pauses.
         if keyCode == Key.left || keyCode == Key.right, window.firstResponder is NSCollectionView {
             return false
+        }
+        // Escape closes now playing, unless the "+" menu is open (it closes that first).
+        if keyCode == Key.escape {
+            guard model.showNowPlaying, model.actionMenu == nil else { return false }
+            model.showNowPlaying = false
+            return true
         }
         let c = model.coordinator
         switch keyCode {

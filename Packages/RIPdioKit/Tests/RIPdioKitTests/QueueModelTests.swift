@@ -197,6 +197,38 @@ private func item(_ name: String, tracks n: Int) -> QueueItem {
         #expect(q.current == nil && q.upNext.isEmpty)
     }
 
+    @Test func jumpToTrackPlaysThatTrackThenContinues() {
+        var q = QueueModel()
+        q.playNow(item("A", tracks: 4)); q.playLater(item("B", tracks: 1))
+        q.jump(toTrack: 2)
+        #expect(q.currentIndex == 2)
+        #expect(q.currentTrackURI == "spotify:track:A3")
+        #expect(q.advance() == "spotify:track:A4")
+        #expect(q.advance() == "spotify:track:B1")
+    }
+
+    @Test func jumpOutOfRangeOrWithNothingCurrentIsIgnored() {
+        var q = QueueModel()
+        q.jump(toTrack: 0)
+        #expect(q.current == nil)
+        q.playNow(item("A", tracks: 2))
+        q.jump(toTrack: 5); q.jump(toTrack: -1)
+        #expect(q.currentIndex == 0)
+    }
+
+    @Test func jumpWithShuffleKeepsTheShuffledOrder() {
+        var rng = SeededRNG(11)
+        var q = QueueModel()
+        q.playNow(item("A", tracks: 6), using: &rng)
+        q.setShuffle(true, using: &rng)
+        let order = q.shuffleOrder
+        let target = order[3]
+        q.jump(toTrack: target)
+        #expect(q.shuffleOrder == order)
+        #expect(q.currentIndex == target)
+        #expect(q.advance(using: &rng) == "spotify:track:A\(order[4] + 1)")
+    }
+
     @Test func moveRemoveMoveToTop() {
         var q = QueueModel()
         let a = item("A", tracks: 1), b = item("B", tracks: 1), c = item("C", tracks: 1), d = item("D", tracks: 1)
