@@ -123,10 +123,11 @@ public actor ListenBrainz {
             let artist: A?; let release: R?
         }
         let body: [String: Any] = ["recording_mbids": mbids, "inc": "artist release"]
-        let r: [String: Entry] = try await send(path: "/1/metadata/recording/", body: body)
+        // An MBID the service doesn't know comes back as null; it must not sink the whole batch.
+        let r: [String: Entry?] = try await send(path: "/1/metadata/recording/", body: body)
         var out: [String: LBAlbumRef] = [:]
         for (id, e) in r {
-            guard let artist = e.artist?.name, let rel = e.release else { continue }
+            guard let artist = e?.artist?.name, let rel = e?.release else { continue }
             out[id] = LBAlbumRef(artist: artist, title: rel.name, releaseGroupMBID: Self.blank(rel.release_group_mbid))
         }
         return out

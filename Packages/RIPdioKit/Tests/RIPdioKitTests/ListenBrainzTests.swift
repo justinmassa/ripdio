@@ -131,6 +131,14 @@ import Testing
                                           releaseGroupMBID: "b4eab0c5-3d27-411f-b2b7-a03a30ced66b"))
     }
 
+    /// An MBID ListenBrainz doesn't know comes back as null; the rest of the batch still counts.
+    @Test func recordingAlbumsToleratesNullEntries() async throws {
+        let body = #"{"known": {"artist": {"name": "Tycho"}, "release": {"name": "Awake", "release_group_mbid": "g1"}}, "unknown": null, "bare": {}}"#
+        let (lb, _) = try rig(body: body)
+        let out = try await lb.recordingAlbums(["known", "unknown", "bare"])
+        #expect(out == ["known": LBAlbumRef(artist: "Tycho", title: "Awake", releaseGroupMBID: "g1")])
+    }
+
     @Test func similarArtistsUsesLabsJSON() async throws {
         let (lb, stub) = try rig(fixture: "similar-artists-labs")
         let out = try await lb.similarArtists(artistMBID: "a74b1b7f-71a5-4011-9441-d0b5e4122711", limit: 2)
