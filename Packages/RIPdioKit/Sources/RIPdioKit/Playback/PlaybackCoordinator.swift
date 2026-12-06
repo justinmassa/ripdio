@@ -47,6 +47,9 @@ public final class PlaybackCoordinator {
     @ObservationIgnored var sentURI: String?
     /// The user picked something else in the Spotify app; leave the queue alone until they act here.
     @ObservationIgnored var suspended = false
+    /// A whole Spotify playlist is playing, Spotify choosing the songs (`playContext`); the
+    /// transport goes to Spotify and RIPdio's own queue waits.
+    public internal(set) var contextURI: String?
     @ObservationIgnored var lastProgress = 0
     @ObservationIgnored var lastDuration = 0
     @ObservationIgnored var remoteProgress = 0
@@ -131,6 +134,8 @@ public final class PlaybackCoordinator {
                 if await c.send({ try await c.engine.sendToActiveDevice(.resume) }) { c.isPlaying = true }
             } else if c.isPlaying {
                 if await c.send({ try await c.engine.pause() }) { c.isPlaying = false }
+            } else if c.contextURI != nil {
+                if await c.send({ try await c.engine.resume() }) { c.isPlaying = true; c.kickPoll() }
             } else if c.sentURI != nil {
                 await c.resumeOrReplay()
             } else {
@@ -154,11 +159,13 @@ public final class PlaybackCoordinator {
     }
 
     public func next() {
+        if contextURI != nil { return skipInContext(.next) }
         userActed()
         runAction { await $0.advanceAndPlay() }
     }
 
     public func previous() {
+        if contextURI != nil { return skipInContext(.previous) }
         userActed()
         runAction { c in
             c.queue.back()
@@ -211,6 +218,34 @@ public final class PlaybackCoordinator {
         graceStart = now()
         kickPoll()
         await playCurrent(startMs: remoteProgress)
+    }
+
+    /// Plays a whole Spotify playlist that RIPdio can't read the songs of. Spotify picks the
+    /// songs; RIPdio mirrors what plays and sends the transport to Spotify until the next play
+    /// from RIPdio's own queue.
+    public func playContext(uri: String, shuffle: Bool) {
+        userActed()
+        runAction { c in
+            guard await c.send({ try await c.engine.playContext(uri, shuffle: shuffle) }) else { return }
+            c.contextURI = uri
+            c.mode = .local
+            c.suspended = true
+            c.sentURI = nil
+            c.awaitingSentURI = false
+            c.isPlaying = true
+            c.progressMs = 0
+            c.graceStart = c.now()
+            c.kickPoll()
+        }
+    }
+
+    private func skipInContext(_ command: ActiveDeviceCommand) {
+        runAction { c in
+            if await c.send({ try await c.engine.sendToActiveDevice(command) }) {
+                c.graceStart = c.now()
+                c.kickPoll()
+            }
+        }
     }
 
     private func runAction(_ body: @escaping @MainActor (PlaybackCoordinator) async -> Void) {
@@ -354,6 +389,7 @@ public final class PlaybackCoordinator {
                 awaitingSentURI = true
                 graceStart = now()
                 kickPoll()
+                contextURI = nil
                 sentURI = uri
                 isPlaying = true
                 progressMs = start

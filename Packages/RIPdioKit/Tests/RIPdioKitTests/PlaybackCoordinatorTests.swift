@@ -33,7 +33,12 @@ actor FakeEngine: PlaybackEngine {
         case .pause: try transport("active pause")
         case .resume: try transport("active resume")
         case .seek(let ms): try transport("active seek:\(ms)")
+        case .next: try transport("active next")
+        case .previous: try transport("active previous")
         }
+    }
+    func playContext(_ uri: String, shuffle: Bool) async throws {
+        try transport("context \(uri) shuffle:\(shuffle)")
     }
 
     func prepare() async throws -> Device { try device(name: "RIPdio Mac") }
@@ -153,6 +158,27 @@ struct Rig {
         await c.tick()
         #expect(!c.isPlaying)
         #expect(c.pollInterval == .seconds(30))
+    }
+
+    /// A playlist RIPdio can't read plays whole in Spotify; skip and play/pause go to Spotify,
+    /// and a play from RIPdio's own queue takes over again.
+    @Test func wholePlaylistPlaybackSendsTransportToSpotify() async throws {
+        let rig = Rig(); let c = rig.make()
+        c.playContext(uri: "spotify:playlist:p1", shuffle: false)
+        await c.actionTask?.value
+        #expect(c.contextURI == "spotify:playlist:p1")
+        #expect(c.isPlaying)
+        c.next(); await c.actionTask?.value
+        c.togglePlay(); await c.actionTask?.value
+        #expect(!c.isPlaying)
+        c.togglePlay(); await c.actionTask?.value
+        #expect(c.isPlaying)
+        let calls = await rig.engine.calls
+        #expect(calls.contains("context spotify:playlist:p1 shuffle:false"))
+        #expect(calls.contains("active next"))
+        #expect(calls.contains("resume"))
+        c.play(album("A", 2), gesture: .plain); await c.actionTask?.value
+        #expect(c.contextURI == nil)
     }
 
     @Test func positionCountsOnBetweenPolls() async throws {

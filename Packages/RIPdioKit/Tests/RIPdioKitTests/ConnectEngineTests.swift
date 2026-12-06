@@ -55,10 +55,25 @@ actor FakePlayerAPI: SpotifyPlayerAPI {
     func resume(deviceID: String?) async throws { try transport("resume", deviceID) }
     func seek(ms: Int, deviceID: String?) async throws { try transport("seek \(ms)", deviceID) }
     func volume(percent: Int, deviceID: String?) async throws { try transport("volume \(percent)", deviceID) }
+    func next() async throws { try transport("next", nil) }
+    func previous() async throws { try transport("previous", nil) }
+    func setShuffle(_ on: Bool) async throws { try transport("shuffle \(on)", nil) }
 }
 
 @Suite struct ConnectEngineTests {
     let mac = device("mac1", "Test MacBook")
+
+    /// A playlist RIPdio can't read is played whole on this Mac; shuffle starts on a random song.
+    @Test func playContextPlaysTheWholePlaylistOnThisMac() async throws {
+        let api = FakePlayerAPI(deviceLists: [[mac]])
+        let e = engine(api)
+        try await e.playContext("spotify:playlist:p1", shuffle: true)
+        let play = try #require(await api.playCalls.first)
+        #expect(play.deviceID == "mac1")
+        #expect(play.contextURI == "spotify:playlist:p1")
+        #expect(play.uris == nil)
+        #expect(await api.calls == ["shuffle true", "next"])
+    }
 
     private func engine(_ api: FakePlayerAPI, _ launcher: FakeLauncher = FakeLauncher(),
                         _ log: EngineSleepLog = EngineSleepLog()) -> ConnectEngine {

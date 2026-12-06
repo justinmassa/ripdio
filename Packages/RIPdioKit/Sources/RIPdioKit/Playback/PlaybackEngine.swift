@@ -17,11 +17,14 @@ public protocol PlaybackEngine: Sendable {
     func preparedDeviceID() async -> String?
     /// Transport for whichever device is active (the remote bar: a phone or speaker in charge).
     func sendToActiveDevice(_ command: ActiveDeviceCommand) async throws
+    func playContext(_ uri: String, shuffle: Bool) async throws
 }
 
 public enum ActiveDeviceCommand: Sendable, Equatable {
     case pause, resume
     case seek(ms: Int)
+    /// Spotify's own skip, for a playlist Spotify plays as a whole (`playContext`).
+    case next, previous
 }
 
 extension PlaybackEngine {
@@ -32,11 +35,17 @@ extension PlaybackEngine {
         case .pause: try await pause()
         case .resume: try await resume()
         case .seek(let ms): try await seek(ms: ms)
+        case .next, .previous: throw PlaybackEngineError.unsupported
         }
     }
+
+    /// Plays a whole Spotify playlist on this Mac, Spotify choosing the songs. For playlists
+    /// whose song list Spotify won't show RIPdio (other people's, since February 2026).
+    public func playContext(_ uri: String, shuffle: Bool) async throws { throw PlaybackEngineError.unsupported }
 }
 
 public enum PlaybackEngineError: Error, Equatable, Sendable {
     case spotifyNotInstalled
     case deviceNotFound(waitedSeconds: Int)
+    case unsupported
 }

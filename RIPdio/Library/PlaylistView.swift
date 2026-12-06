@@ -82,30 +82,42 @@ struct PlaylistView: View {
                 uri: p.uri,
                 stats: state != .loaded ? nil : complete ? "\(Durations.songs(rows.count)) (\(Durations.long(total)))"
                                                          : Durations.songs(p.trackCount),
-                dimmed: state == .forbidden,
+                dimmed: false,
                 art: {
                     if let url = QueueItemArt.url(p.images) { ArtImage(url: url) }
                     else { MosaicArt(covers: MosaicArt.covers(of: items)) }
                 },
                 buttons: {
-                    RdioButton(title: "Play", symbol: "play.fill", enabled: state == .loaded) {
-                        model.play(.playlist(p), gesture: PlayGesture.current())
+                    // A playlist Spotify won't list for RIPdio still plays whole, Spotify
+                    // picking the songs.
+                    RdioButton(title: "Play", symbol: "play.fill", enabled: state == .loaded || state == .forbidden) {
+                        if state == .forbidden { model.coordinator.playContext(uri: p.uri, shuffle: false) }
+                        else { model.play(.playlist(p), gesture: PlayGesture.current()) }
                     }
-                    RdioButton(title: "Shuffle", symbol: "shuffle", enabled: state == .loaded) {
-                        model.play(.playlist(p), gesture: .plain, shuffle: true)
+                    RdioButton(title: "Shuffle", symbol: "shuffle", enabled: state == .loaded || state == .forbidden) {
+                        if state == .forbidden { model.coordinator.playContext(uri: p.uri, shuffle: true) }
+                        else { model.play(.playlist(p), gesture: .plain, shuffle: true) }
                     }
                     if state == .loaded { PlusMenuButton(model: model, target: .playlist(p)) }
                 })
         }
     }
 
+    /// Since February 2026 Spotify shows hobby apps the songs of only the playlists you own or
+    /// collaborate on. This one still plays; a copy you own works everywhere.
     private var forbiddenNote: some View {
-        HStack(spacing: 14) {
-            Text("Spotify doesn\u{2019}t let other apps open this playlist.")
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Spotify doesn\u{2019}t show RIPdio the songs in playlists other people made. Play and Shuffle still work: Spotify picks each song, and you\u{2019}ll see it in the player.")
                 .font(.system(size: 13))
                 .foregroundStyle(Color.rdio(.textSecondary))
+                .fixedSize(horizontal: false, vertical: true)
+            Text("To see and edit the songs here, make your own copy in Spotify: open the playlist, click a song, press \u{2318}A, then right-click and choose Add to playlist \u{203A} New playlist.")
+                .font(.system(size: 13))
+                .foregroundStyle(Color.rdio(.textSecondary))
+                .fixedSize(horizontal: false, vertical: true)
             RdioButton(title: "Open in Spotify") { model.openInSpotify("spotify:playlist:\(id)") }
         }
+        .frame(maxWidth: 560, alignment: .leading)
         .padding(.vertical, 24)
     }
 

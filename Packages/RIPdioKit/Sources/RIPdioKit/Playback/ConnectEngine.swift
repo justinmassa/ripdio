@@ -11,6 +11,9 @@ public protocol SpotifyPlayerAPI: Sendable {
     func resume(deviceID: String?) async throws
     func seek(ms: Int, deviceID: String?) async throws
     func volume(percent: Int, deviceID: String?) async throws
+    func next() async throws
+    func previous() async throws
+    func setShuffle(_ on: Bool) async throws
 }
 
 extension SpotifyAPI: SpotifyPlayerAPI {}
@@ -78,7 +81,19 @@ public actor ConnectEngine: PlaybackEngine {
         case .pause: try await api.pause(deviceID: nil)
         case .resume: try await api.resume(deviceID: nil)
         case .seek(let ms): try await api.seek(ms: ms, deviceID: nil)
+        case .next: try await api.next()
+        case .previous: try await api.previous()
         }
+    }
+
+    /// Plays the playlist on this Mac. With shuffle, turns Spotify's shuffle on and skips once,
+    /// so the first song is a random one rather than the playlist's first.
+    public func playContext(_ uri: String, shuffle: Bool) async throws {
+        try await withDeviceRetry { id in
+            try await api.play(deviceID: id, contextURI: uri, offsetURI: nil, uris: nil, positionMs: nil)
+        }
+        try await api.setShuffle(shuffle)
+        if shuffle { try await api.next() }
     }
     public func state() async throws -> PlaybackState? { try await api.playbackState() }
     public func devices() async throws -> [Device] { try await api.devices() }
