@@ -6,7 +6,7 @@ struct RIPdioApp: App {
     @State private var model = AppModel.make()
 
     var body: some Scene {
-        WindowGroup("RIPdio") {
+        Window("RIPdio", id: "main") {
             MainWindow(model: model)
         }
         .windowStyle(.hiddenTitleBar)

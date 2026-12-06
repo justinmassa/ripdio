@@ -85,7 +85,7 @@ struct ShellToolbar: View {
     private var nameMenu: some View {
         Menu {
             Button("Settings") { model.navigate(.settings) }
-            Button("Sign Out") { model.signOut() }
+            Button("Sign out") { model.signOut() }
                 .disabled(model.userName == nil)
         } label: {
             HStack(spacing: 8) {

@@ -64,12 +64,14 @@ struct ShellCommands: Commands {
     let model: AppModel
 
     var body: some Commands {
+        // Single-window app: no File > New Window.
+        CommandGroup(replacing: .newItem) {}
         CommandMenu("Controls") {
-            Button("Play/Pause") { model.coordinator.togglePlay() }
+            Button("Play/pause") { model.coordinator.togglePlay() }
             Button("Next") { model.coordinator.next() }
             Button("Previous") { model.coordinator.previous() }
             Divider()
-            Button("Now Playing") { model.toggleNowPlaying() }
+            Button("Now playing") { model.toggleNowPlaying() }
                 .keyboardShortcut("u", modifiers: .command)
             Button("Search") { model.focusSearch() }
                 .keyboardShortcut("f", modifiers: .command)

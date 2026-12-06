@@ -221,7 +221,10 @@ final class AppModel {
         blurKey = album.id
         let coverURL = album.images.first.flatMap { URL(string: $0.url) }
         let cache = artCache
-        let source = await blurArt.blurSource(upc: nil,
+        // A track's album has no UPC; the full album does, and the UPC lookup matches best.
+        let upc = (try? await api.album(id: album.id))?.upc
+        guard blurKey == album.id else { return }
+        let source = await blurArt.blurSource(upc: upc,
                                               artist: track.artists.first?.name ?? "",
                                               album: album.name) {
             guard let coverURL, let data = try? await cache.data(for: coverURL),
