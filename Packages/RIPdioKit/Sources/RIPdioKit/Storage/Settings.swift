@@ -21,6 +21,8 @@ public struct Settings: @unchecked Sendable {
 
     private enum Key {
         static let lastfmUsername = "lastfmUsername"
+        static let listenBrainzUsername = "listenBrainzUsername"
+        static let tasteDescription = "tasteDescription"
         static let aiProvider = "aiProvider"
         static let aiModel = "aiModel"
         static let compatibleBaseURL = "compatibleBaseURL"
@@ -34,6 +36,22 @@ public struct Settings: @unchecked Sendable {
     public var lastfmUsername: String? {
         get { defaults.string(forKey: Key.lastfmUsername) }
         set { defaults.set(newValue, forKey: Key.lastfmUsername) }
+    }
+
+    /// The person's ListenBrainz username. Their token is a secret and lives in `KeychainStore`.
+    public var listenBrainzUsername: String? {
+        get { defaults.string(forKey: Key.listenBrainzUsername) }
+        set { defaults.set(newValue, forKey: Key.listenBrainzUsername) }
+    }
+
+    /// A few words about their taste, for rAIdio. Trimmed, and cut to 500 characters.
+    public static let tasteDescriptionLimit = 500
+    public var tasteDescription: String {
+        get { defaults.string(forKey: Key.tasteDescription) ?? "" }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            defaults.set(String(trimmed.prefix(Self.tasteDescriptionLimit)), forKey: Key.tasteDescription)
+        }
     }
 
     public var aiProvider: AIProviderKind {

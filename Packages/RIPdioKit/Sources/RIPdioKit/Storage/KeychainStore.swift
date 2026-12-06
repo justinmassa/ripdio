@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 public enum SecretKey: String, Sendable, CaseIterable {
-    case spotifyClientID, spotifyRefreshToken, lastfmAPIKey
+    case spotifyClientID, spotifyRefreshToken, lastfmAPIKey, listenBrainzToken
     case aiKeyAnthropic, aiKeyOpenAI, aiKeyGemini, aiKeyCompatible
 }
 
@@ -44,6 +44,26 @@ public struct KeychainStore: Sendable {
             var secrets = load(&cache)
             guard secrets.removeValue(forKey: key.rawValue) != nil else { return }
             if (try? write(secrets)) != nil { cache[service] = secrets }
+        }
+    }
+
+    /// Removes an entry by its raw name, for secrets this build no longer has a `SecretKey` for.
+    /// There is still just the one Keychain item: this drops the name from it and rewrites it.
+    public func removeRaw(_ rawKey: String) {
+        Self.cache.withLock { cache in
+            var secrets = load(&cache)
+            guard secrets.removeValue(forKey: rawKey) != nil else { return }
+            if (try? write(secrets)) != nil { cache[service] = secrets }
+        }
+    }
+
+    /// Writes an entry by raw name (tests use it to plant a legacy entry).
+    func setRaw(_ value: String, for rawKey: String) throws {
+        try Self.cache.withLock { cache in
+            var secrets = load(&cache)
+            secrets[rawKey] = value
+            try write(secrets)
+            cache[service] = secrets
         }
     }
 

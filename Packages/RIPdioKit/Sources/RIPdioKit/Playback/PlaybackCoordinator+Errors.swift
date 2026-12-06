@@ -2,7 +2,7 @@ import Foundation
 
 /// Where an error's action button sends the user.
 public enum SettingsDestination: Sendable, Equatable {
-    case spotifySetup, lastfm, ai
+    case spotifySetup, lastfm, listenBrainz, ai
 }
 
 /// A message safe to show in the UI, with an optional fix-it action.

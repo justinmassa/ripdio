@@ -15,7 +15,55 @@ import Testing
     }
 }
 
+@Suite struct ListenBrainzSecretTests {
+    @Test func tokenRoundTrips() throws {
+        let store = KeychainStore(service: "app.ripdio.tests.\(UUID().uuidString)")
+        #expect(store.get(.listenBrainzToken) == nil)
+        try store.set("tok-1", for: .listenBrainzToken)
+        #expect(store.get(.listenBrainzToken) == "tok-1")
+        store.remove(.listenBrainzToken)
+        #expect(store.get(.listenBrainzToken) == nil)
+    }
+
+    @Test func removeRawDeletesLegacyEntry() throws {
+        let store = KeychainStore(service: "app.ripdio.tests.\(UUID().uuidString)")
+        try store.set("keep-me", for: .spotifyClientID)
+        try store.setRaw("old-key", for: "lastfmAPIKey")
+        #expect(store.get(.lastfmAPIKey) == "old-key")
+        store.removeRaw("lastfmAPIKey")
+        #expect(store.get(.lastfmAPIKey) == nil)
+        #expect(store.get(.spotifyClientID) == "keep-me")
+        // Survives a fresh read of the single item (not just the in-memory copy).
+        store.removeRaw("lastfmAPIKey")
+        #expect(store.get(.spotifyClientID) == "keep-me")
+    }
+}
+
 @Suite struct SettingsTests {
+    @Test func tasteCappedAt500() {
+        let name = "ripdio.tests.\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        defer { d.removePersistentDomain(forName: name) }
+        var s = Settings(defaults: d)
+        #expect(s.tasteDescription == "")
+        s.tasteDescription = "  " + String(repeating: "a", count: 600) + "  "
+        #expect(s.tasteDescription.count == 500)
+        #expect(Settings(defaults: d).tasteDescription == String(repeating: "a", count: 500))
+        s.tasteDescription = "  jazz and synths \n"
+        #expect(s.tasteDescription == "jazz and synths")
+    }
+
+    @Test func usernameStoredInDefaults() {
+        let name = "ripdio.tests.\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        defer { d.removePersistentDomain(forName: name) }
+        var s = Settings(defaults: d)
+        #expect(s.listenBrainzUsername == nil)
+        s.listenBrainzUsername = "rob"
+        #expect(d.string(forKey: "listenBrainzUsername") == "rob")
+        #expect(Settings(defaults: d).listenBrainzUsername == "rob")
+    }
+
     @Test func defaultsAndPersistence() {
         let name = "ripdio.tests.\(UUID().uuidString)"
         let d = UserDefaults(suiteName: name)!

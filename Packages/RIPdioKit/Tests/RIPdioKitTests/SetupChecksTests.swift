@@ -27,11 +27,14 @@ private func checks(clientID: String? = "cid",
                     premiumProbe: @escaping @Sendable () async throws -> Void = {},
                     installed: Bool = true,
                     lastFMSession: URLSession = .shared,
+                    listenBrainzSession: URLSession = .shared,
                     ai: @escaping @Sendable (AIProviderKind, String) throws -> any LLMProvider = { _, _ in
                         FakeProvider { .text("OK") }
                     }) -> SetupChecks {
     SetupChecks(spotifyClientID: { clientID }, spotifyProfile: me, spotifyPremiumProbe: premiumProbe,
-                spotifyApp: FakeApp(installed: installed), lastFMSession: lastFMSession, aiProvider: ai)
+                spotifyApp: FakeApp(installed: installed), lastFMSession: lastFMSession, listenBrainzSession: listenBrainzSession,
+                listenBrainzThrottle: PoliteThrottle(sleep: { _ in }),
+                aiProvider: ai)
 }
 
 private func fix(_ r: CheckResult) -> String? {
@@ -215,5 +218,75 @@ private final class Box<T>: @unchecked Sendable { var value: T? }
 
     @Test func message() {
         #expect(CompatibleBaseURL.invalidMessage == "Use https, or a server on this Mac")
+    }
+}
+
+
+@Suite struct SetupChecksListenBrainzTests {
+    /// Routes by path: `/listen-count` and `/validate-token`.
+    private func stubbed(count: Int = 5, countStatus: Int = 200, tokenUser: String? = "bob",
+                         tokenValid: Bool = true) -> Stub {
+        let stub = Stub()
+        stub.handler = { req in
+            let path = req.url!.path
+            if path.hasSuffix("/listen-count") {
+                let body = countStatus == 200 ? #"{"payload":{"count":\#(count)}}"# : #"{"code":404,"error":"no"}"#
+                return (HTTPURLResponse(url: req.url!, statusCode: countStatus, httpVersion: nil, headerFields: nil)!,
+                        Data(body.utf8))
+            }
+            let name = tokenUser.map { #","user_name":"\#($0)""# } ?? ""
+            return (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                    Data(#"{"code":200,"valid":\#(tokenValid)\#(name)}"#.utf8))
+        }
+        return stub
+    }
+
+    @Test func checkBlankUsername() async {
+        let stub = stubbed()
+        let r = await checks(listenBrainzSession: stub.session).listenBrainz(username: "  ", token: nil)
+        #expect(r == .problem(message: "No ListenBrainz username yet", fix: SetupChecks.Fix.listenBrainzUser))
+        #expect(stub.requests.isEmpty)
+    }
+
+    @Test func checkUnknownUser() async {
+        let stub = stubbed(countStatus: 404)
+        let r = await checks(listenBrainzSession: stub.session).listenBrainz(username: "nobody", token: nil)
+        #expect(r == .problem(message: "ListenBrainz doesn't know that username", fix: SetupChecks.Fix.listenBrainzUser))
+    }
+
+    @Test func checkZeroListens() async {
+        let stub = stubbed(count: 0)
+        let r = await checks(listenBrainzSession: stub.session).listenBrainz(username: "bob", token: nil)
+        #expect(r == .problem(message: "ListenBrainz has no listens for you yet", fix: SetupChecks.Fix.listenBrainzNoListens))
+        #expect(SetupChecks.Fix.listenBrainzNoListens.contains("Spotify"))
+        #expect(SetupChecks.Fix.listenBrainzNoListens.contains("import"))
+    }
+
+    @Test func checkTokenForOtherUser() async {
+        let stub = stubbed(tokenUser: "alice")
+        let r = await checks(listenBrainzSession: stub.session).listenBrainz(username: "bob", token: "T")
+        #expect(fix(r) == SetupChecks.Fix.listenBrainzToken)
+    }
+
+    @Test func checkInvalidToken() async {
+        let stub = stubbed(tokenUser: nil, tokenValid: false)
+        let r = await checks(listenBrainzSession: stub.session).listenBrainz(username: "bob", token: "T")
+        #expect(fix(r) == SetupChecks.Fix.listenBrainzToken)
+    }
+
+    @Test func checkOK() async {
+        let stub = stubbed(tokenUser: "Bob")
+        #expect(await checks(listenBrainzSession: stub.session).listenBrainz(username: "bob", token: "T") == .ok)
+        let stub2 = stubbed()
+        #expect(await checks(listenBrainzSession: stub2.session).listenBrainz(username: "bob", token: nil) == .ok)
+        #expect(stub2.requests.count == 1)
+    }
+
+    @Test func checkNetwork() async {
+        let stub = Stub()
+        stub.handler = { _ in throw URLError(.notConnectedToInternet) }
+        let r = await checks(listenBrainzSession: stub.session).listenBrainz(username: "bob", token: "secrettok")
+        #expect(fix(r) == SetupChecks.Fix.connection)
+        if case .problem(let m, let f) = r { #expect(!m.contains("secrettok") && !f.contains("secrettok")) }
     }
 }

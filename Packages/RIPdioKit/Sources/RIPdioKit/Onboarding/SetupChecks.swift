@@ -21,6 +21,9 @@ public actor SetupChecks {
         public static let lastfmKey = "That Last.fm key didn't work. Copy the API key, not the shared secret."
         public static let pasteLastfmKey = "Paste the API key from your Last.fm API account"
         public static let lastfmUser = "Check the spelling of your Last.fm username, or leave it blank"
+        public static let listenBrainzUser = "Check the spelling of your ListenBrainz username, or leave it blank"
+        public static let listenBrainzToken = "That token doesn't match your ListenBrainz username. Copy it again from your ListenBrainz settings, or leave it blank."
+        public static let listenBrainzNoListens = "Connect Spotify inside ListenBrainz so it records what you play, or import your Spotify listening history there. You can use RIPdio without it."
         public static let aiKey = "Paste the API key from your AI provider"
         public static let aiKeyRejected = "Your AI provider didn't accept that key. Copy it again from your provider's site."
         public static let aiModel = "Type a model name your provider offers"
@@ -36,6 +39,8 @@ public actor SetupChecks {
     private let spotifyPremiumProbe: @Sendable () async throws -> Void
     private let spotifyApp: any SpotifyAppLaunching
     private let lastFMSession: URLSession
+    private let listenBrainzSession: URLSession
+    private let listenBrainzThrottle: PoliteThrottle
     private let aiProvider: @Sendable (AIProviderKind, String) throws -> any LLMProvider
 
     /// - Parameters:
@@ -49,12 +54,16 @@ public actor SetupChecks {
                 spotifyPremiumProbe: @escaping @Sendable () async throws -> Void,
                 spotifyApp: any SpotifyAppLaunching,
                 lastFMSession: URLSession = LastFM.defaultSession,
+                listenBrainzSession: URLSession = ListenBrainz.defaultSession,
+                listenBrainzThrottle: PoliteThrottle = .listenBrainz,
                 aiProvider: @escaping @Sendable (AIProviderKind, String) throws -> any LLMProvider) {
         self.spotifyClientID = spotifyClientID
         self.spotifyProfile = spotifyProfile
         self.spotifyPremiumProbe = spotifyPremiumProbe
         self.spotifyApp = spotifyApp
         self.lastFMSession = lastFMSession
+        self.listenBrainzSession = listenBrainzSession
+        self.listenBrainzThrottle = listenBrainzThrottle
         self.aiProvider = aiProvider
     }
 
@@ -115,6 +124,37 @@ public actor SetupChecks {
             return .problem(message: "Last.fm didn't accept that key", fix: Fix.lastfmKey)
         } catch {
             return .problem(message: "Couldn't reach Last.fm", fix: Fix.connection)
+        }
+    }
+
+    // MARK: - ListenBrainz
+
+    /// ListenBrainz is optional, so every message says what to do next in plain words.
+    /// A blank token skips the token check.
+    public func listenBrainz(username: String, token: String?) async -> CheckResult {
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !user.isEmpty else {
+            return .problem(message: "No ListenBrainz username yet", fix: Fix.listenBrainzUser)
+        }
+        let token = token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let client = ListenBrainz(token: token, session: listenBrainzSession, throttle: listenBrainzThrottle)
+        do {
+            if try await client.listenCount(user: user) == 0 {
+                return .problem(message: "ListenBrainz has no listens for you yet", fix: Fix.listenBrainzNoListens)
+            }
+            if !token.isEmpty {
+                let owner = try await client.validateToken(token)
+                guard let owner, owner.caseInsensitiveCompare(user) == .orderedSame else {
+                    return .problem(message: "That token isn't for this ListenBrainz account", fix: Fix.listenBrainzToken)
+                }
+            }
+            return .ok
+        } catch DiscoveryError.listenBrainzUnknownUser {
+            return .problem(message: "ListenBrainz doesn't know that username", fix: Fix.listenBrainzUser)
+        } catch DiscoveryError.listenBrainzNotReady {
+            return .problem(message: "ListenBrainz is still getting your listens ready", fix: Fix.tryAgain)
+        } catch {
+            return .problem(message: "Couldn't reach ListenBrainz", fix: Fix.connection)
         }
     }
 
