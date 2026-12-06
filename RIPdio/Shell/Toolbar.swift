@@ -69,7 +69,11 @@ struct ShellToolbar: View {
                 .font(.system(size: 13))
                 .foregroundStyle(Color(RdioTheme.Color.textPrimary))
                 .focused($searchFocused)
-                .onSubmit { model.submitSearch() }
+                .onSubmit {
+                    model.submitSearch()
+                    searchFocused = false   // hand Space and the arrow keys back to playback
+                }
+                .onExitCommand { searchFocused = false }
                 .accessibilityLabel("Search")
         }
         .padding(.horizontal, 9)
