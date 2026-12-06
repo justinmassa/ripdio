@@ -1,12 +1,12 @@
 import SwiftUI
 import RIPdioKit
 
-/// Settings, as a page in the content area: Spotify, Last.fm, rAIdio, Playback, Appearance and
+/// Settings, as a page in the content area: Spotify, ListenBrainz, your taste, rAIdio, Playback, Appearance and
 /// "How RIPdio works". Every change applies at once; nothing needs a relaunch.
 struct SettingsView: View {
     @Bindable var model: AppModel
     @State private var spotify: CheckResult?
-    @State private var lastfm: CheckResult?
+    @State private var listenBrainz: CheckResult?
     @State private var ai: CheckResult?
     @State private var appearance: AppearanceMode = .light
 
@@ -28,10 +28,13 @@ struct SettingsView: View {
                     }
                     SpotifyUsageNote(quota: model.api.quota)
                 }
-                section("Last.fm") {
-                    SetupNote(text: "Powers Trending, Recommendations, Browse and Stations, and gives rAIdio your taste.")
-                    LastFMControls(model: model, result: $lastfm)
-                    WebLink(title: "Your Last.fm API accounts", url: SetupLinks.lastfmAPIAccounts)
+                section("ListenBrainz") {
+                    SetupNote(text: "Optional. Lets RIPdio suggest music from what you play, and gives rAIdio a feel for your taste.")
+                    ListenBrainzControls(model: model, result: $listenBrainz)
+                    WebLink(title: "Your ListenBrainz profile", url: SetupLinks.listenBrainz)
+                }
+                section("Your taste") {
+                    TasteField(model: model)
                 }
                 section("rAIdio") {
                     AIControls(model: model, result: $ai)
@@ -127,5 +130,46 @@ private struct SpotifyUsageNote: View {
                 SetupNote(text: "Requests to Spotify today: \(quota.requestsToday.formatted()). Spotify limits each developer account per day; listening itself doesn\u{2019}t count.")
             }
         }
+    }
+}
+
+/// A few typed words about the listener's taste, saved on every edit and capped at 500 characters.
+private struct TasteField: View {
+    let model: AppModel
+    @State private var text = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Describe your taste (optional)")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.rdio(.textPrimary))
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $text)
+                    .font(.system(size: 13))
+                    .scrollContentBackground(.hidden)
+                    .padding(4)
+                    .accessibilityLabel("Describe your taste")
+                if text.isEmpty {
+                    Text("Warm 70s soul, Krautrock, nothing too polished")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.rdio(.textSecondary))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 12)
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(width: 440, height: 80)
+            .background(RoundedRectangle(cornerRadius: 3).fill(Color.rdio(.page)))
+            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Color.rdio(.hairline), lineWidth: 1))
+            .onChange(of: text) { _, new in
+                if new.count > Settings.tasteDescriptionLimit {
+                    text = String(new.prefix(Settings.tasteDescriptionLimit))
+                    return
+                }
+                model.saveTaste(new)
+            }
+            SetupNote(text: "Used for recommendations and rAIdio. Sent to your AI provider.")
+        }
+        .onAppear { text = model.isPreview ? "" : Settings().tasteDescription }
     }
 }

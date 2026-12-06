@@ -13,7 +13,7 @@ struct AIStep: View {
                 .foregroundStyle(Color.rdio(.textSecondary))
                 .fixedSize(horizontal: false, vertical: true)
             AIControls(model: model, result: $result)
-            SetupNote(text: "rAIdio sends your AI provider only what you type and, if you connected it, your Last.fm listening history. Nothing from Spotify is ever sent.")
+            SetupNote(text: "rAIdio sends your AI provider only what you type, including the words about your taste you add in Settings, and, if you connected ListenBrainz, a summary of your listening history. Nothing from Spotify is ever sent.")
         }
     }
 }

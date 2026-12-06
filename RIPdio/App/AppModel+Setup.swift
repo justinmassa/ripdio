@@ -35,10 +35,13 @@ enum SetupLinks {
     static let spotifyDashboard = URL(string: "https://developer.spotify.com/dashboard")!
     static let spotifyDevelopers = URL(string: "https://developer.spotify.com")!
     static let spotifyDownload = URL(string: "https://www.spotify.com/download/mac/")!
-    static let lastfmCreateAPI = URL(string: "https://www.last.fm/api/account/create")!
-    static let lastfmAPIAccounts = URL(string: "https://www.last.fm/api/accounts")!
-    static let lastfm = URL(string: "https://www.last.fm")!
-    static let lastfmAPI = URL(string: "https://www.last.fm/api")!
+    static let listenBrainz = URL(string: "https://listenbrainz.org")!
+    static let listenBrainzSignUp = URL(string: "https://musicbrainz.org/register")!
+    static let listenBrainzConnectSpotify = URL(string: "https://listenbrainz.org/settings/music-services/details/")!
+    static let listenBrainzImport = URL(string: "https://listenbrainz.org/settings/import/")!
+    static let listenBrainzToken = URL(string: "https://listenbrainz.org/settings/")!
+    static let spotifyPrivacy = URL(string: "https://www.spotify.com/account/privacy/")!
+    static let musicBrainz = URL(string: "https://musicbrainz.org")!
 
     static func open(_ url: URL) { NSWorkspace.shared.open(url) }
 
@@ -123,15 +126,24 @@ extension AppModel {
         }
     }
 
-    // MARK: - Last.fm and rAIdio
+    // MARK: - ListenBrainz and rAIdio
 
-    func saveLastFM(key: String, username: String) throws {
-        try secrets.set(key, for: .lastfmAPIKey)
+    /// Saves the username and token. An empty token removes the saved one, so call it with the
+    /// saved token to keep it.
+    func saveListenBrainz(username: String, token: String) throws {
+        try secrets.set(token, for: .listenBrainzToken)
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
         if !isPreview {
             var s = Settings()
-            s.lastfmUsername = user.isEmpty ? nil : user
+            s.listenBrainzUsername = user.isEmpty ? nil : user
         }
+    }
+
+    /// Saves the typed taste description (trimmed and capped by `Settings`).
+    func saveTaste(_ text: String) {
+        guard !isPreview else { return }
+        var s = Settings()
+        s.tasteDescription = text
     }
 
     func saveAIKey(_ key: String, for kind: AIProviderKind) throws {

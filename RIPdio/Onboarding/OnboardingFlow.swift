@@ -1,17 +1,17 @@
 import SwiftUI
 import RIPdioKit
 
-/// The setup wizard: welcome, Spotify, Last.fm (skippable), rAIdio (optional), done. Drawn as a
+/// The setup wizard: welcome, Spotify, ListenBrainz (skippable), rAIdio (optional), done. Drawn as a
 /// card over the dimmed window on first launch, and again from Settings ("Run setup again").
 struct OnboardingFlow: View {
     enum Step: Int, CaseIterable {
-        case welcome, spotify, lastfm, ai, done
+        case welcome, spotify, listenBrainz, ai, done
 
         var title: String {
             switch self {
             case .welcome: "Welcome to RIPdio"
             case .spotify: "Connect Spotify"
-            case .lastfm: "Connect Last.fm"
+            case .listenBrainz: "Connect ListenBrainz"
             case .ai: "Set up rAIdio"
             case .done: "You're all set"
             }
@@ -21,7 +21,7 @@ struct OnboardingFlow: View {
     let model: AppModel
     @State private var step: Step = .welcome
     @State private var spotify: CheckResult?
-    @State private var lastfm: CheckResult?
+    @State private var listenBrainz: CheckResult?
     @State private var ai: CheckResult?
     @State private var contentHeight: CGFloat = 300
     static let maxContentHeight: CGFloat = 520
@@ -83,9 +83,9 @@ struct OnboardingFlow: View {
         switch step {
         case .welcome: WelcomeContent()
         case .spotify: SpotifyStep(model: model, result: $spotify)
-        case .lastfm: LastFMStep(model: model, result: $lastfm)
+        case .listenBrainz: ListenBrainzStep(model: model, result: $listenBrainz)
         case .ai: AIStep(model: model, result: $ai)
-        case .done: DoneContent(model: model, spotify: spotify, lastfm: lastfm, ai: ai)
+        case .done: DoneContent(model: model, spotify: spotify, listenBrainz: listenBrainz, ai: ai)
         }
     }
 
@@ -105,9 +105,9 @@ struct OnboardingFlow: View {
             case .spotify:
                 if spotify != .ok { SetupNote(text: "Check passes before you continue.") }
                 BlueButton(title: "Continue", enabled: spotify == .ok) { go(1) }.keyboardShortcut(.defaultAction)
-            case .lastfm:
-                RdioButton(title: "Skip") { lastfm = nil; go(1) }
-                BlueButton(title: "Continue", enabled: lastfm == .ok) { go(1) }.keyboardShortcut(.defaultAction)
+            case .listenBrainz:
+                RdioButton(title: "Skip") { listenBrainz = nil; go(1) }
+                BlueButton(title: "Continue", enabled: listenBrainz == .ok) { go(1) }.keyboardShortcut(.defaultAction)
             case .ai:
                 RdioButton(title: "Skip") { ai = nil; go(1) }
                 BlueButton(title: "Continue", enabled: ai == .ok) { go(1) }.keyboardShortcut(.defaultAction)
@@ -149,8 +149,8 @@ private struct WelcomeContent: View {
             VStack(alignment: .leading, spacing: 8) {
                 bullet("Spotify Premium, and the Spotify app for Mac installed and signed in")
                 bullet("A free Spotify developer app (the next step walks you through it)")
-                bullet("Optional: a free Last.fm API key, for Trending, Recommendations, Browse and Stations")
-                bullet("Optional: a key from an AI provider, for rAIdio")
+                bullet("Optional: a free ListenBrainz account, so RIPdio can suggest music from what you play")
+                bullet("Optional: a key from an AI provider, for rAIdio and AI recommendations")
             }
             Text("Your keys stay in your Mac's Keychain. Nothing is sent to RIPdio's makers.")
                 .font(.system(size: 12))
@@ -172,7 +172,7 @@ private struct WelcomeContent: View {
 private struct DoneContent: View {
     let model: AppModel
     let spotify: CheckResult?
-    let lastfm: CheckResult?
+    let listenBrainz: CheckResult?
     let ai: CheckResult?
 
     var body: some View {
@@ -181,7 +181,7 @@ private struct DoneContent: View {
                 .font(.system(size: 15))
                 .foregroundStyle(Color.rdio(.textPrimary))
             row("Spotify", spotify, skipped: "Not checked")
-            row("Last.fm", lastfm, skipped: "Skipped. Add it any time in Settings.")
+            row("ListenBrainz", listenBrainz, skipped: "Skipped. Add it any time in Settings.")
             row("rAIdio", ai, skipped: "Skipped. Add a key any time in Settings.")
             SetupNote(text: "Change any of this later in Settings, from the menu under your name. \u{201C}How RIPdio works\u{201D} there explains what each service does.")
         }
@@ -192,7 +192,7 @@ private struct DoneContent: View {
             Text(name)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Color.rdio(.textPrimary))
-                .frame(width: 70, alignment: .leading)
+                .frame(width: 90, alignment: .leading)
             if result == nil {
                 Text(skipped).font(.system(size: 13)).foregroundStyle(Color.rdio(.textSecondary))
             } else {
@@ -203,14 +203,14 @@ private struct DoneContent: View {
 }
 
 #if DEBUG
-/// DEBUG `-RIPdioPreviewOnboarding welcome|spotify|lastfm|ai|done` opens the wizard at a step.
+/// DEBUG `-RIPdioPreviewOnboarding welcome|spotify|listenbrainz|ai|done` opens the wizard at a step.
 enum PreviewSetup {
     static var onboardingStep: OnboardingFlow.Step? {
         let args = CommandLine.arguments
         guard let i = args.firstIndex(of: "-RIPdioPreviewOnboarding"), i + 1 < args.count else { return nil }
         return switch args[i + 1] {
         case "spotify": .spotify
-        case "lastfm": .lastfm
+        case "listenbrainz": .listenBrainz
         case "ai": .ai
         case "done": .done
         default: .welcome

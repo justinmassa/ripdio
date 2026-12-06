@@ -29,7 +29,7 @@ struct HowItWorksView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 6)
                 spotify
-                lastfm
+                listenBrainz
                 apple
                 musicBrainz
                 raidio
@@ -57,11 +57,11 @@ struct HowItWorksView: View {
         }
     }
 
-    private var lastfm: some View {
-        section("Last.fm") {
-            para("Trending, Recommendations, Browse, Stations and similar artists come from Last.fm's charts, tags and listening data. If you add your Last.fm username, rAIdio can also use your scrobbles: your top artists, recent and loved tracks. RIPdio asks Last.fm questions with your free API key; it never posts anything to your profile.")
-            para("Music discovery data powered by Last.fm.")
-            links([("last.fm", SetupLinks.lastfm), ("Last.fm API", SetupLinks.lastfmAPI)])
+    private var listenBrainz: some View {
+        section("ListenBrainz") {
+            para("Trending, Recommendations, Browse, Stations and similar artists come from ListenBrainz, a free, open listening history run by the nonprofit MetaBrainz Foundation. If you add your ListenBrainz username, RIPdio can also use your own listening: your top artists and recent tracks. RIPdio only reads from ListenBrainz; it never posts anything to your profile.")
+            para("Listening data from ListenBrainz and MusicBrainz.")
+            links([("listenbrainz.org", SetupLinks.listenBrainz), ("musicbrainz.org", SetupLinks.musicBrainz)])
         }
     }
 
@@ -90,7 +90,7 @@ struct HowItWorksView: View {
         let configured = AppModel.isAIProviderSetUp(settings: settings) { model.secrets.get($0) }
         return section("rAIdio") {
             para(configured ? "You chose \(kind.displayName) as your AI provider." : "You haven't set up an AI provider. rAIdio stays off until you add a key (or your server's address) in Settings.")
-            para("Sent to your AI provider: only what you type, and your Last.fm listening history if you connected it. Never sent: anything from Spotify, including your library, playlists, songs, search results or artwork. rAIdio finds the suggested songs on Spotify itself, on this Mac. Requests use your own AI account, which may charge you.")
+            para("Sent to your AI provider: only what you type, including the words about your taste you add in Settings, and a summary of your ListenBrainz listening if you connected it. Never sent: anything from Spotify, including your library, playlists, songs, search results or artwork. rAIdio finds the suggested songs on Spotify itself, on this Mac. Requests use your own AI account, which may charge you.")
             if let url = SetupLinks.aiProvider(kind) {
                 links([(kind.displayName, url)])
             }
@@ -99,7 +99,7 @@ struct HowItWorksView: View {
 
     private var onYourMac: some View {
         section("What stays on your Mac") {
-            para("Your Spotify Client ID and sign-in, your Last.fm key and your AI key are kept in your Mac's Keychain. Your queue, play history and caches are files on this Mac. RIPdio has no servers and sends nothing to its makers: no analytics, no accounts, no tracking.")
+            para("Your Spotify Client ID and sign-in, your ListenBrainz token and your AI key are kept in your Mac's Keychain. Your queue, play history and caches are files on this Mac. RIPdio has no servers and sends nothing to its makers: no analytics, no accounts, no tracking.")
         }
     }
 

@@ -223,6 +223,15 @@ private final class Box<T>: @unchecked Sendable { var value: T? }
 
 
 @Suite struct SetupChecksListenBrainzTests {
+    @Test func listenBrainzCheckCopyHasNoJargon() {
+        let fixes = [SetupChecks.Fix.listenBrainzUser, SetupChecks.Fix.listenBrainzNoListens]
+        for f in fixes + [SetupChecks.Fix.listenBrainzToken] {
+            #expect(!f.contains("MBID") && !f.contains("CF"))
+            #expect(!f.contains("\u{2014}"))
+        }
+        for f in fixes { #expect(!f.lowercased().contains("token")) }
+    }
+
     /// Routes by path: `/listen-count` and `/validate-token`.
     private func stubbed(count: Int = 5, countStatus: Int = 200, tokenUser: String? = "bob",
                          tokenValid: Bool = true) -> Stub {
