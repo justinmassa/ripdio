@@ -28,6 +28,7 @@ public struct Settings: @unchecked Sendable {
         static let adventurousness = "adventurousness"
         static let appearance = "appearance"
         static let raidioDisclosureAccepted = "raidioDisclosureAccepted"
+        static let modernChrome = "modernChrome"
     }
 
     public var lastfmUsername: String? {
@@ -69,5 +70,11 @@ public struct Settings: @unchecked Sendable {
     public var raidioDisclosureAccepted: Bool {
         get { defaults.bool(forKey: Key.raidioDisclosureAccepted) }
         set { defaults.set(newValue, forKey: Key.raidioDisclosureAccepted) }
+    }
+
+    /// The "Modern look": a glass toolbar in place of the classic 2014 one. Off by default.
+    public var modernChrome: Bool {
+        get { defaults.bool(forKey: Key.modernChrome) }
+        set { defaults.set(newValue, forKey: Key.modernChrome) }
     }
 }

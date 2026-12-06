@@ -58,6 +58,11 @@ struct SettingsView: View {
                         guard !model.isPreview else { return }
                         var s = Settings(); s.appearance = mode
                     }
+                    Toggle(isOn: $model.modernChrome) {
+                        labelled("Modern look", "A glass toolbar in place of the classic 2014 one.")
+                    }
+                    .toggleStyle(.switch)
+                    .fixedSize()
                 }
                 section("About") {
                     Button { model.navigate(.howItWorks) } label: {

@@ -12,6 +12,8 @@ struct ShellToolbar: View {
     /// Where the search field starts: inset, back/forward pair (27+1+27), spacing.
     static let searchFieldLeading: CGFloat = trafficLightInset + 55 + 10
 
+    private var style: ChromeStyle { ChromeStyle(modern: model.modernChrome) }
+
     var body: some View {
         HStack(spacing: 10) {
             backForward
@@ -24,15 +26,7 @@ struct ShellToolbar: View {
         .padding(.trailing, 16)
         .frame(height: RdioTheme.Metric.toolbarHeight)
         .frame(maxWidth: .infinity)
-        .background {
-            ZStack(alignment: .bottom) {
-                WindowDragArea()
-                LinearGradient(colors: [ShellColor.toolbarTop, Color.rdio(.toolbar)],
-                               startPoint: .top, endPoint: .bottom)
-                    .allowsHitTesting(false)
-                ShellColor.toolbarHairline.frame(height: 1).allowsHitTesting(false)
-            }
-        }
+        .rdioToolbarChrome(style)
         .onChange(of: model.searchFocusRequest) { searchFocused = true }
         .onChange(of: model.searchDismissRequest) { searchFocused = false }
         .onChange(of: searchFocused) { _, f in model.searchFieldFocused = f }
@@ -44,9 +38,7 @@ struct ShellToolbar: View {
             ShellColor.controlBorder.frame(width: 1, height: 22)
             navButton(Icons.forward, enabled: model.canGoForward, label: "Forward") { model.goForward() }
         }
-        .background(BorderedFill())
-        .clipShape(RoundedRectangle(cornerRadius: 4))
-        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(ShellColor.controlBorder, lineWidth: 1))
+        .rdioToolbarControl(style, in: RoundedRectangle(cornerRadius: style == .modern ? 11 : 4))
     }
 
     private func navButton(_ symbol: String, enabled: Bool, label: String,
@@ -82,8 +74,7 @@ struct ShellToolbar: View {
         }
         .padding(.horizontal, 9)
         .frame(width: 250, height: 24)
-        .background(Capsule().fill(ShellColor.field))
-        .overlay(Capsule().strokeBorder(ShellColor.controlBorder, lineWidth: 1))
+        .rdioToolbarControl(style, in: Capsule(), fill: ShellColor.field)
     }
 
     private var nameMenu: some View {
@@ -107,6 +98,7 @@ struct ShellToolbar: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
+        .modernGlass(style, horizontalPadding: 12)
     }
 
     private var sparkle: some View {
@@ -118,6 +110,7 @@ struct ShellToolbar: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .modernGlass(style, horizontalPadding: 2)
         .padding(.leading, 6)
         .accessibilityLabel("rAIdio")
         .help("rAIdio")

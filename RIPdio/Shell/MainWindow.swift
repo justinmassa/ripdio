@@ -6,17 +6,28 @@ import RIPdioKit
 struct MainWindow: View {
     let model: AppModel
     @State private var suggestions = SearchSuggestions()
+    private var chrome: ChromeStyle { ChromeStyle(modern: model.modernChrome) }
 
     var body: some View {
         VStack(spacing: 0) {
-            ShellToolbar(model: model)
-                .zIndex(1)
+            if chrome == .classic {
+                ShellToolbar(model: model)
+                    .zIndex(1)
+            }
             HStack(spacing: 0) {
                 Sidebar(model: model)
                 ContentArea(model: model)
             }
             // Now playing covers everything between the toolbar and the player bar (refs #21, #23).
             .overlay { NowPlayingHost(model: model) }
+            // Modern look: the glass toolbar floats over the top of the sidebar and content, which
+            // get a matching top inset so pages start below it and scroll underneath.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if chrome == .modern { Color.clear.frame(height: RdioTheme.Metric.toolbarHeight) }
+            }
+            .overlay(alignment: .top) {
+                if chrome == .modern { ShellToolbar(model: model) }
+            }
             if case .remote(let device) = model.coordinator.mode {
                 RemoteBar(deviceName: device) { model.coordinator.playHereInstead() }
             }

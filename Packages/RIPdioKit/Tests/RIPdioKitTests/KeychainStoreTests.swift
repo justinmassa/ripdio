@@ -52,6 +52,16 @@ import Testing
         #expect(Settings(defaults: d).appearance == .light)
     }
 
+    @Test func modernChromeDefaultsOffAndPersists() {
+        let name = "ripdio.tests.\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        defer { d.removePersistentDomain(forName: name) }
+        var s = Settings(defaults: d)
+        #expect(s.modernChrome == false)
+        s.modernChrome = true
+        #expect(Settings(defaults: d).modernChrome == true)
+    }
+
     @Test func appearanceLaunchOverride() {
         #expect(AppearanceMode.launchOverride(in: ["RIPdio", "-RIPdioAppearance", "dark"]) == .dark)
         #expect(AppearanceMode.launchOverride(in: ["RIPdio", "-RIPdioAppearance", "light"]) == .light)

@@ -101,6 +101,8 @@ final class AppModel {
     var isSpotifyConfigured: Bool
     /// The setup wizard, shown over the window on first launch and from Settings.
     var showOnboarding = false
+    /// The "Modern look" (glass toolbar). Persists in `Settings`; switching is live.
+    var modernChrome: Bool { didSet { if !isPreview { var s = Settings(); s.modernChrome = modernChrome } } }
     var userName: String?
     /// The signed-in Spotify user's ID, for "is this playlist mine".
     var userID: String?
@@ -168,6 +170,11 @@ final class AppModel {
         let settings = Settings()
         self.adventurousness = settings.adventurousness
         self.autoPlay = settings.autoPlay
+        var modern = settings.modernChrome
+        #if DEBUG
+        if CommandLine.arguments.contains("-RIPdioModern") { modern = true }
+        #endif
+        self.modernChrome = modern
         self.engine = engine
         self.coordinator = coordinator
         self.tokens = tokens
