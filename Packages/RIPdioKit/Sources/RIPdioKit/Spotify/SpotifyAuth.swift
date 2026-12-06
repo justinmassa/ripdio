@@ -57,6 +57,12 @@ public actor SpotifyAuth: SpotifyTokenProviding {
     private var cachedToken: String?
     private var cachedExpiry: Date = .distantPast
     private var refreshTask: Task<String, Error>?
+    /// The refresh token Spotify rejected (400 or 401: the app was revoked or the grant expired)
+    /// and the status it gave. Until a sign-in stores a different token, `accessToken()` throws
+    /// at once instead of asking the token endpoint again on every poll.
+    private var rejected: (token: String, status: Int)?
+    /// Bumped by `signOut()`. A token request that started before it never writes the Keychain.
+    private var epoch = 0
 
     public init(clientID: String, keychain: KeychainStore, session: URLSession = .shared) {
         self.clientID = clientID
@@ -102,14 +108,20 @@ public actor SpotifyAuth: SpotifyTokenProviding {
         if let t = cachedToken, Date() < cachedExpiry { return t }
         if let task = refreshTask { return try await task.value }
         guard let refresh = keychain.get(.spotifyRefreshToken) else { throw SpotifyAuthError.notSignedIn }
+        if let rejected, rejected.token == refresh { throw SpotifyAuthError.refreshFailed(status: rejected.status) }
         let task = Task { try await self.tokenRequest([
             ("grant_type", "refresh_token"),
             ("refresh_token", refresh),
             ("client_id", self.clientID),
         ]) }
         refreshTask = task
-        defer { refreshTask = nil }
-        return try await task.value
+        defer { if refreshTask == task { refreshTask = nil } }
+        do {
+            return try await task.value
+        } catch SpotifyAuthError.refreshFailed(let status) where status == 400 || status == 401 {
+            rejected = (refresh, status)
+            throw SpotifyAuthError.refreshFailed(status: status)
+        }
     }
 
     /// Drops the cached access token so the next `accessToken()` refreshes (used after a 401).
@@ -118,7 +130,12 @@ public actor SpotifyAuth: SpotifyTokenProviding {
         cachedExpiry = .distantPast
     }
 
+    /// Forgets the sign-in. A refresh still in flight is cancelled, and if its answer lands anyway
+    /// it is dropped (`epoch`), so a rotated refresh token is never written back after sign-out.
     public func signOut() {
+        epoch += 1
+        refreshTask?.cancel()
+        refreshTask = nil
         keychain.remove(.spotifyRefreshToken)
         cachedToken = nil
         cachedExpiry = .distantPast
@@ -138,11 +155,15 @@ public actor SpotifyAuth: SpotifyTokenProviding {
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.httpBody = Data(Self.formEncode(fields).utf8)
+        let started = epoch
         let (data, resp) = try await session.data(for: req)
+        // Signed out while Spotify answered: the answer belongs to the old sign-in.
+        guard started == epoch else { throw SpotifyAuthError.notSignedIn }
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw SpotifyAuthError.refreshFailed(status: status) }
         let tok = try JSONDecoder().decode(TokenResponse.self, from: data)
         if let r = tok.refresh_token { try keychain.set(r, for: .spotifyRefreshToken) }
+        rejected = nil
         cachedToken = tok.access_token
         cachedExpiry = Date().addingTimeInterval(tok.expires_in - 60)
         return tok.access_token

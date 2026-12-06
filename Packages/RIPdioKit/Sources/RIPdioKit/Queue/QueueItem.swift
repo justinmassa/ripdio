@@ -33,4 +33,19 @@ public struct QueueItem: Codable, Identifiable, Hashable, Sendable {
         self.trackURIs = trackURIs
         self.startIndex = startIndex
     }
+
+    private enum CodingKeys: String, CodingKey { case id, kind, title, subtitle, artURL, trackURIs, startIndex }
+
+    /// Only `kind` must be readable (an unknown kind fails this item, and the queue drops it);
+    /// every other field has a default, so a field added later never breaks an older file.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decode(QueueItemKind.self, forKey: .kind)
+        id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        subtitle = (try? c.decodeIfPresent(String.self, forKey: .subtitle)) ?? ""
+        artURL = (try? c.decodeIfPresent(URL.self, forKey: .artURL)) ?? nil
+        trackURIs = (try? c.decodeIfPresent([String].self, forKey: .trackURIs)) ?? []
+        startIndex = (try? c.decodeIfPresent(Int.self, forKey: .startIndex)) ?? nil
+    }
 }

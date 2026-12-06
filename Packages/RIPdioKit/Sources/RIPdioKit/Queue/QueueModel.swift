@@ -16,8 +16,44 @@ public struct QueueModel: Codable, Equatable, Sendable {
     public private(set) var shuffleOrder: [Int] = []
     /// Track index to resume at when an interrupted item (Cmd-click) comes back.
     private var resumeIndices: [UUID: Int] = [:]
+    /// The file format. Saved with the queue; see `init(from:)`.
+    public private(set) var version: Int = QueueModel.formatVersion
+
+    /// Bump when the saved shape changes. Every field still decodes with a default, so an older
+    /// or newer file loads instead of being replaced.
+    public static let formatVersion = 1
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case current, currentIndex, upNext, history, shuffle, repeatMode, shuffleOrder, resumeIndices, version
+    }
+
+    /// Tolerant: missing fields take their defaults, an item this version can't read (a kind from
+    /// a newer RIPdio) is dropped, and an unknown repeat mode is off. Only JSON that isn't a queue
+    /// at all throws (`QueueStore` then moves the file aside).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        current = (try? c.decodeIfPresent(QueueItem.self, forKey: .current)) ?? nil
+        currentIndex = (try? c.decodeIfPresent(Int.self, forKey: .currentIndex)) ?? 0
+        upNext = (try? c.decodeIfPresent(Lossy<QueueItem>.self, forKey: .upNext))?.items ?? []
+        history = (try? c.decodeIfPresent(Lossy<QueueItem>.self, forKey: .history))?.items ?? []
+        shuffle = (try? c.decodeIfPresent(Bool.self, forKey: .shuffle)) ?? false
+        repeatMode = (try? c.decodeIfPresent(QueueRepeatMode.self, forKey: .repeatMode)) ?? .off
+        shuffleOrder = (try? c.decodeIfPresent([Int].self, forKey: .shuffleOrder)) ?? []
+        resumeIndices = (try? c.decodeIfPresent([UUID: Int].self, forKey: .resumeIndices)) ?? [:]
+        version = Self.formatVersion
+        repairAfterDecode()
+    }
+
+    /// Keeps the indices consistent with what survived decoding.
+    private mutating func repairAfterDecode() {
+        let count = current?.trackURIs.count ?? 0
+        if !(0..<max(count, 1)).contains(currentIndex) || current == nil { currentIndex = 0 }
+        if shuffleOrder.count != count || Set(shuffleOrder) != Set(0..<count) || current == nil { shuffleOrder = [] }
+        let waiting = Set(upNext.map(\.id))
+        resumeIndices = resumeIndices.filter { waiting.contains($0.key) && $0.value >= 0 }
+    }
 
     public var currentTrackURI: String? {
         guard let current, current.trackURIs.indices.contains(currentIndex) else { return nil }
@@ -263,5 +299,25 @@ public struct QueueModel: Codable, Equatable, Sendable {
         if let first { rest.remove(at: first) }
         rest.shuffle(using: &g)
         return (first.map { [$0] } ?? []) + rest
+    }
+}
+
+/// An array that skips elements it can't decode instead of failing as a whole.
+struct Lossy<Element: Decodable>: Decodable {
+    var items: [Element]
+
+    init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        var out: [Element] = []
+        while !c.isAtEnd {
+            // Decoding `Slot` always succeeds, so the container always moves on.
+            if let e = try c.decode(Slot.self).value { out.append(e) }
+        }
+        items = out
+    }
+
+    private struct Slot: Decodable {
+        let value: Element?
+        init(from decoder: Decoder) throws { value = try? Element(from: decoder) }
     }
 }

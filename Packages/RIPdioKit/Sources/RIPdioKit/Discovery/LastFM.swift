@@ -26,7 +26,17 @@ public actor LastFM {
     private let apiKey: String
     private let session: URLSession
 
-    public init(apiKey: String, session: URLSession = .shared) {
+    /// Last.fm puts the API key in the URL, so its requests never use a disk cache (the shared
+    /// session would write those URLs to the app's Cache.db).
+    public static let defaultSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCredentialStorage = nil
+        return URLSession(configuration: config)
+    }()
+
+    public init(apiKey: String, session: URLSession = LastFM.defaultSession) {
         self.apiKey = apiKey
         self.session = session
     }

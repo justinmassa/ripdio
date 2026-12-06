@@ -17,25 +17,54 @@ public struct UserFacingError: Sendable, Equatable {
         self.action = action
     }
 
-    /// The one place Spotify and engine errors become user copy.
+    /// The one place Spotify, sign-in and engine errors become user copy. Unknown causes get the
+    /// player's generic line; screens with their own wording use `init(_:fallback:)`.
     public init(_ error: Error) {
+        self = Self.precise(error) ?? UserFacingError(message: "Something went wrong talking to Spotify.")
+    }
+
+    /// The precise copy when the cause is known (sign-in, User Management, Premium, rate limit,
+    /// network, Spotify not installed or not showing up), else `fallback` ("Couldn't load Home.
+    /// Check your connection."). Used by discovery, the library and the play path.
+    public init(_ error: Error, fallback: String) {
+        self = Self.precise(error) ?? UserFacingError(message: fallback)
+    }
+
+    /// Nil for causes with no precise copy (and for cancellation, which callers ignore).
+    public static func precise(_ error: Error) -> UserFacingError? {
+        if isSignInRequired(error) {
+            return UserFacingError(message: "Sign in to Spotify again.", actionTitle: "Open Spotify setup",
+                                   action: .spotifySetup)
+        }
         switch error {
         case SpotifyError.premiumRequired:
-            self.init(message: "Spotify Premium is required to play music.")
+            return UserFacingError(message: "Spotify Premium is required to play music.")
         case SpotifyError.forbidden:
-            self.init(message: "Add your Spotify account under User Management in your Spotify developer app.",
-                      actionTitle: "Open Spotify setup", action: .spotifySetup)
-        case SpotifyError.unauthorized:
-            self.init(message: "Sign in to Spotify again.", actionTitle: "Open Spotify setup", action: .spotifySetup)
+            return UserFacingError(message: "Add your Spotify account under User Management in your Spotify developer app.",
+                                   actionTitle: "Open Spotify setup", action: .spotifySetup)
         case PlaybackEngineError.spotifyNotInstalled:
-            self.init(message: "Install Spotify for Mac, open it once and sign in.",
-                      actionTitle: "Open Spotify setup", action: .spotifySetup)
-        case PlaybackEngineError.deviceNotFound:
-            self.init(message: "Open Spotify once and sign in, then try again.")
+            return UserFacingError(message: "Install Spotify for Mac, open it once and sign in.",
+                                   actionTitle: "Open Spotify setup", action: .spotifySetup)
+        case PlaybackEngineError.deviceNotFound, SpotifyError.noActiveDevice:
+            return UserFacingError(message: "Open Spotify once and sign in, then try again.")
         case SpotifyError.rateLimited:
-            self.init(message: "Spotify is busy. Trying again in a moment.")
+            return UserFacingError(message: "Spotify is busy. Trying again in a moment.")
+        case DiscoveryError.network:
+            return UserFacingError(message: "Couldn't connect. Check your connection.")
+        case let e as URLError where e.code != .cancelled:
+            return UserFacingError(message: "Couldn't reach Spotify. Check your connection.")
         default:
-            self.init(message: "Something went wrong talking to Spotify.")
+            return nil
+        }
+    }
+
+    /// The sign-in is gone: signed out, or Spotify rejected the refresh token (revoked app,
+    /// 400 `invalid_grant`, or 401). A 5xx or no answer from the token endpoint is not this.
+    public static func isSignInRequired(_ error: Error) -> Bool {
+        switch error {
+        case SpotifyAuthError.notSignedIn, SpotifyError.unauthorized: true
+        case SpotifyAuthError.refreshFailed(let status): status == 400 || status == 401
+        default: false
         }
     }
 

@@ -37,6 +37,9 @@ public final class LibraryStore {
     public private(set) var isLoading = false
     /// Set when a save or unsave fails (after the heart is put back). The UI clears it.
     public var lastError: UserFacingError?
+    /// Set when a library load stops early (whatever loaded stays on screen). Cleared when the
+    /// next refresh starts; the UI may also dismiss it.
+    public var loadError: UserFacingError?
 
     /// Every URI known to be in the library (albums, tracks), for hearts.
     private var saved: Set<String> = []
@@ -63,6 +66,7 @@ public final class LibraryStore {
         lastRefresh = nil
         isLoading = false
         lastError = nil
+        loadError = nil
         generation += 1
     }
 
@@ -82,6 +86,7 @@ public final class LibraryStore {
         let gen = generation
         lastRefresh = .now
         isLoading = true
+        loadError = nil
         defer { if gen == generation { isLoading = false } }
         async let a: Void = loadAlbums(gen)
         async let t: Void = loadTracks(gen)
@@ -94,7 +99,7 @@ public final class LibraryStore {
         let progressive = albums.isEmpty
         var fresh: [Album] = []
         var offset = 0
-        while let page = try? await api.savedAlbums(offset: offset), gen == generation {
+        while let page = await fetchPage(gen, { [api, offset] in try await api.savedAlbums(offset: offset) }) {
             for s in page.items {
                 addedAt[s.album.id] = s.addedAt
                 index(s.album)
@@ -111,7 +116,7 @@ public final class LibraryStore {
         let progressive = tracks.isEmpty
         var fresh: [Track] = []
         var offset = 0
-        while let page = try? await api.savedTracks(offset: offset), gen == generation {
+        while let page = await fetchPage(gen, { [api, offset] in try await api.savedTracks(offset: offset) }) {
             page.items.forEach { saved.insert($0.track.uri) }
             fresh += page.items.map(\.track)
             if progressive || page.next == nil || page.items.isEmpty { tracks = fresh }
@@ -123,7 +128,7 @@ public final class LibraryStore {
     private func loadArtists(_ gen: Int) async {
         var fresh: [Artist] = []
         var after: String?
-        while let page = try? await api.followedArtists(after: after), gen == generation {
+        while let page = await fetchPage(gen, { [api, after] in try await api.followedArtists(after: after) }) {
             fresh += page.items
             artists = fresh
             after = page.cursorAfter
@@ -134,12 +139,32 @@ public final class LibraryStore {
     private func loadPlaylists(_ gen: Int) async {
         var fresh: [Playlist] = []
         var offset = 0
-        while let page = try? await api.myPlaylists(offset: offset), gen == generation {
+        while let page = await fetchPage(gen, { [api, offset] in try await api.myPlaylists(offset: offset) }) {
             fresh += page.items
             playlists = fresh
             offset += page.items.count
             if page.next == nil || page.items.isEmpty { break }
         }
+    }
+
+    /// One page, or nil when the load should stop: signed out meanwhile, cancelled, or failed
+    /// (the failure goes to `loadError` with the precise cause, so a 403 or a 429 halfway through a
+    /// big library never leaves Favorites quietly short).
+    private func fetchPage<P>(_ gen: Int, _ fetch: @Sendable () async throws -> P) async -> P? {
+        do {
+            let p = try await fetch()
+            return gen == generation ? p : nil
+        } catch {
+            guard gen == generation, !Self.isCancellation(error) else { return nil }
+            if loadError == nil {
+                loadError = UserFacingError(error, fallback: "Couldn't load your library. Check your connection.")
+            }
+            return nil
+        }
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled
     }
 
     /// Looks up hearts for URIs not seen in the library yet (an album page's tracks).

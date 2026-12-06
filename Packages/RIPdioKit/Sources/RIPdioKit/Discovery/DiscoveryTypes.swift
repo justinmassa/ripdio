@@ -136,9 +136,20 @@ public struct DiscoveryCache: Sendable {
         write(value, key: key)
     }
 
+    /// The cache key of each discovery section. `DiscoveryModel` stores under these, so
+    /// `accountKeys` always names the files it writes.
+    public enum Key {
+        public static let keepListening = "keep-listening"
+        public static let recommendations = "recommendations"
+        public static let newReleases = "new-releases"
+        public static let tags = "tags"
+        public static func trending(_ scope: TrendingScope) -> String { "trending-\(scope.rawValue)" }
+        public static func tag(_ tag: String) -> String { "tag-\(tag)" }
+    }
+
     /// Sections built from the signed-in account (recently played, top tracks and artists,
     /// followed artists). Trending Everyone, Browse and tag pages hold no account data.
-    public static let accountKeys = ["keep-listening", "trending-you", "recommendations", "new-releases"]
+    public static let accountKeys = [Key.keepListening, Key.trending(.you), Key.recommendations, Key.newReleases]
 
     /// Deletes the account's sections (sign-out), so the next account never sees them.
     public func removeAccountData() {

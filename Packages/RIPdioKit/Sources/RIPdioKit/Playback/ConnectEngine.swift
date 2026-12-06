@@ -7,10 +7,10 @@ public protocol SpotifyPlayerAPI: Sendable {
     func transfer(to deviceID: String, play: Bool) async throws
     func play(deviceID: String?, contextURI: String?, offsetURI: String?,
               uris: [String]?, positionMs: Int?) async throws
-    func pause() async throws
-    func resume() async throws
-    func seek(ms: Int) async throws
-    func volume(percent: Int) async throws
+    func pause(deviceID: String?) async throws
+    func resume(deviceID: String?) async throws
+    func seek(ms: Int, deviceID: String?) async throws
+    func volume(percent: Int, deviceID: String?) async throws
 }
 
 extension SpotifyAPI: SpotifyPlayerAPI {}
@@ -61,10 +61,25 @@ public actor ConnectEngine: PlaybackEngine {
         }
     }
 
-    public func pause() async throws { try await api.pause() }
-    public func resume() async throws { try await api.resume() }
-    public func seek(ms: Int) async throws { try await api.seek(ms: ms) }
-    public func setVolume(_ percent: Int) async throws { try await api.volume(percent: percent) }
+    /// Transport targets this Mac's device, like `play`. After Spotify goes idle or quits the
+    /// stored ID answers 404, so these re-prepare (relaunching Spotify hidden) and retry once.
+    public func pause() async throws { try await withDeviceRetry { id in try await api.pause(deviceID: id) } }
+    public func resume() async throws { try await withDeviceRetry { id in try await api.resume(deviceID: id) } }
+    public func seek(ms: Int) async throws { try await withDeviceRetry { id in try await api.seek(ms: ms, deviceID: id) } }
+    public func setVolume(_ percent: Int) async throws {
+        try await withDeviceRetry { id in try await api.volume(percent: percent, deviceID: id) }
+    }
+
+    public func preparedDeviceID() async -> String? { deviceID }
+
+    /// No device ID: Spotify applies these to the active device (the remote bar's phone or speaker).
+    public func sendToActiveDevice(_ command: ActiveDeviceCommand) async throws {
+        switch command {
+        case .pause: try await api.pause(deviceID: nil)
+        case .resume: try await api.resume(deviceID: nil)
+        case .seek(let ms): try await api.seek(ms: ms, deviceID: nil)
+        }
+    }
     public func state() async throws -> PlaybackState? { try await api.playbackState() }
     public func devices() async throws -> [Device] { try await api.devices() }
 

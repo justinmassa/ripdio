@@ -14,4 +14,13 @@ public struct StationSeed: Codable, Hashable, Sendable {
         self.kind = kind
         self.adventurousness = adventurousness
     }
+
+    private enum CodingKeys: String, CodingKey { case kind, adventurousness }
+
+    /// `kind` is required (an unknown one drops the item); the slider value defaults to the middle.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decode(StationKind.self, forKey: .kind)
+        adventurousness = (try? c.decodeIfPresent(Double.self, forKey: .adventurousness)) ?? 0.5
+    }
 }

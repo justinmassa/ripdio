@@ -48,7 +48,7 @@ public actor SetupChecks {
                 spotifyProfile: @escaping @Sendable () async throws -> SpotifyUser,
                 spotifyPremiumProbe: @escaping @Sendable () async throws -> Void,
                 spotifyApp: any SpotifyAppLaunching,
-                lastFMSession: URLSession = .shared,
+                lastFMSession: URLSession = LastFM.defaultSession,
                 aiProvider: @escaping @Sendable (AIProviderKind, String) throws -> any LLMProvider) {
         self.spotifyClientID = spotifyClientID
         self.spotifyProfile = spotifyProfile

@@ -32,6 +32,13 @@ actor FakePlayerAPI: SpotifyPlayerAPI {
     init(deviceLists: [[Device]]) { self.deviceLists = deviceLists }
 
     func setPlayErrors(_ e: [SpotifyError]) { playErrors = e }
+    /// Errors thrown, in order, by pause, resume, seek and volume.
+    var transportErrors: [SpotifyError] = []
+    func setTransportErrors(_ e: [SpotifyError]) { transportErrors = e }
+    private func transport(_ name: String, _ deviceID: String?) throws {
+        calls.append(deviceID.map { "\(name) @\($0)" } ?? name)
+        if !transportErrors.isEmpty { throw transportErrors.removeFirst() }
+    }
 
     func devices() async throws -> [Device] {
         devicesCalls += 1
@@ -44,10 +51,10 @@ actor FakePlayerAPI: SpotifyPlayerAPI {
         playCalls.append((deviceID, contextURI, offsetURI, uris, positionMs))
         if !playErrors.isEmpty { throw playErrors.removeFirst() }
     }
-    func pause() async throws { calls.append("pause") }
-    func resume() async throws { calls.append("resume") }
-    func seek(ms: Int) async throws { calls.append("seek \(ms)") }
-    func volume(percent: Int) async throws { calls.append("volume \(percent)") }
+    func pause(deviceID: String?) async throws { try transport("pause", deviceID) }
+    func resume(deviceID: String?) async throws { try transport("resume", deviceID) }
+    func seek(ms: Int, deviceID: String?) async throws { try transport("seek \(ms)", deviceID) }
+    func volume(percent: Int, deviceID: String?) async throws { try transport("volume \(percent)", deviceID) }
 }
 
 @Suite struct ConnectEngineTests {
@@ -181,6 +188,63 @@ actor FakePlayerAPI: SpotifyPlayerAPI {
         try await e.pause(); try await e.resume(); try await e.seek(ms: 42); try await e.setVolume(30)
         _ = try await e.state()
         let log = await api.calls
-        #expect(log == ["pause", "resume", "seek 42", "volume 30", "state"])
+        #expect(log == ["pause @mac1", "resume @mac1", "seek 42 @mac1", "volume 30 @mac1", "state"])
+    }
+
+    // MARK: final fix wave
+
+    /// I1: Spotify went idle or quit; resume re-prepares (relaunching it hidden) and retries once.
+    @Test(arguments: [SpotifyError.noActiveDevice, SpotifyError.notFound])
+    func resumeOnStaleDeviceRepreparesAndRetries(error: SpotifyError) async throws {
+        let newMac = device("mac2", "Test MacBook")
+        let api = FakePlayerAPI(deviceLists: [[mac], [], [newMac]])
+        let launcher = FakeLauncher()
+        let e = engine(api, launcher)
+        _ = try await e.prepare()
+        await api.setTransportErrors([error])
+        try await e.resume()
+        #expect(await api.calls == ["resume @mac1", "resume @mac2"])
+        #expect(launcher.launches == 1)
+    }
+
+    @Test func pauseSeekVolumeRetryOnceOnNoActiveDevice() async throws {
+        let api = FakePlayerAPI(deviceLists: [[mac]])
+        let e = engine(api)
+        await api.setTransportErrors([.noActiveDevice])
+        try await e.pause()
+        await api.setTransportErrors([.notFound])
+        try await e.seek(ms: 5)
+        await api.setTransportErrors([.noActiveDevice])
+        try await e.setVolume(40)
+        #expect(await api.calls == ["pause @mac1", "pause @mac1", "seek 5 @mac1", "seek 5 @mac1",
+                                    "volume 40 @mac1", "volume 40 @mac1"])
+    }
+
+    @Test func resumeFailingTwiceThrows() async throws {
+        let api = FakePlayerAPI(deviceLists: [[mac]])
+        let e = engine(api)
+        await api.setTransportErrors([.noActiveDevice, .noActiveDevice])
+        await #expect(throws: SpotifyError.noActiveDevice) { try await e.resume() }
+    }
+
+    /// Remote mode drives whichever device is active (no device ID).
+    @Test func activeDeviceCommandsSendNoDeviceID() async throws {
+        let api = FakePlayerAPI(deviceLists: [[mac]])
+        let e = engine(api)
+        try await e.sendToActiveDevice(.pause)
+        try await e.sendToActiveDevice(.resume)
+        try await e.sendToActiveDevice(.seek(ms: 9))
+        #expect(await api.calls == ["pause", "resume", "seek 9"])
+    }
+
+    /// I4: the engine reports the device it prepared, even when picked by type (name mismatch).
+    @Test func preparedDeviceIDIsReportedForTypeFallback() async throws {
+        let other = device("mbp", "MacBook Pro (2)")
+        let api = FakePlayerAPI(deviceLists: [[other]])
+        let e = engine(api)
+        #expect(await e.preparedDeviceID() == nil)
+        let d = try await e.prepare()
+        #expect(d.id == "mbp")
+        #expect(await e.preparedDeviceID() == "mbp")
     }
 }

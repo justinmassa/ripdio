@@ -70,6 +70,9 @@ public final class PlaybackCoordinator {
     /// The AutoPlay build in progress. It runs outside the action chain; any user action cancels it.
     @ObservationIgnored var autoPlayTask: Task<Void, Never>?
     @ObservationIgnored var autoPlayGeneration = 0
+    /// After a rate-limited poll, no poll until this time (Spotify's Retry-After, capped).
+    @ObservationIgnored var pollBackoffUntil: Date?
+    static let maxPollBackoff: TimeInterval = 60
 
     public init(engine: any PlaybackEngine,
                 queueStore: QueueStore = QueueStore(),
@@ -87,7 +90,12 @@ public final class PlaybackCoordinator {
         self.sleep = sleep
         self.now = now
         self.rng = rng
-        self.queue = (try? queueStore.load()) ?? QueueModel()
+        // An unreadable queue or play log is moved aside, never overwritten, and the strip says so.
+        let loaded = queueStore.loadRecovering()
+        self.queue = loaded.queue
+        if let notice = loaded.notice ?? playLog.checkIntegrity() {
+            lastError = UserFacingError(message: notice)
+        }
     }
 
     // MARK: - User actions
@@ -108,18 +116,36 @@ public final class PlaybackCoordinator {
         runAction { await $0.playCurrent() }
     }
 
+    /// The play button only changes once Spotify agrees. In remote mode it drives the device in
+    /// charge. A resume that finds Spotify idle or quit (even after the engine relaunched it)
+    /// plays the current track again from where it was.
     public func togglePlay() {
         runAction { c in
-            if c.isPlaying {
-                await c.send { try await c.engine.pause() }
-                c.isPlaying = false
+            if case .remote = c.mode, c.isPlaying {
+                if await c.send({ try await c.engine.sendToActiveDevice(.pause) }) { c.isPlaying = false }
+            } else if case .remote = c.mode, c.sentURI != nil || c.nowPlaying != nil {
+                if await c.send({ try await c.engine.sendToActiveDevice(.resume) }) { c.isPlaying = true }
+            } else if c.isPlaying {
+                if await c.send({ try await c.engine.pause() }) { c.isPlaying = false }
             } else if c.sentURI != nil {
-                await c.send { try await c.engine.resume() }
-                c.isPlaying = true
+                await c.resumeOrReplay()
             } else {
                 c.userActed()
                 await c.playCurrent()
             }
+        }
+    }
+
+    private func resumeOrReplay() async {
+        do {
+            try await engine.resume()
+            isPlaying = true
+            if !pollErrorActive { lastError = nil }
+        } catch SpotifyError.noActiveDevice, SpotifyError.notFound {
+            userActed()
+            await playCurrent(startMs: progressMs)
+        } catch {
+            lastError = UserFacingError(error)
         }
     }
 
@@ -153,8 +179,13 @@ public final class PlaybackCoordinator {
 
     public func seek(ms: Int) {
         runAction { c in
-            await c.send { try await c.engine.seek(ms: ms) }
-            c.progressMs = ms
+            let ok: Bool
+            if case .remote = c.mode {
+                ok = await c.send { try await c.engine.sendToActiveDevice(.seek(ms: ms)) }
+            } else {
+                ok = await c.send { try await c.engine.seek(ms: ms) }
+            }
+            if ok { c.progressMs = ms }
         }
     }
 
@@ -181,13 +212,17 @@ public final class PlaybackCoordinator {
         _ = enqueue(body)
     }
 
-    /// Actions and polls share one serial chain so a poll never interleaves with a play.
+    /// Actions and polls share one serial chain so a poll never interleaves with a play. Nothing
+    /// in the chain sleeps through a 429 (`SpotifyAPI.failFastOnRateLimit`): a rate-limited call
+    /// fails at once with "Spotify is busy", and polling waits out Retry-After on its own clock.
     @discardableResult
     func enqueue(_ body: @escaping @MainActor (PlaybackCoordinator) async -> Void) -> Task<Void, Never> {
         let previous = actionTask
         let task = Task { [self] in
             await previous?.value
-            await body(self)
+            await SpotifyAPI.$failFastOnRateLimit.withValue(true) {
+                await body(self)
+            }
         }
         actionTask = task
         return task
@@ -201,8 +236,10 @@ public final class PlaybackCoordinator {
         retryCount = 0
     }
 
-    private func send(_ call: () async throws -> Void) async {
-        do { try await call() } catch { lastError = UserFacingError(error) }
+    /// Runs one Spotify call; on failure shows the error and returns false.
+    @discardableResult
+    private func send(_ call: () async throws -> Void) async -> Bool {
+        do { try await call(); return true } catch { lastError = UserFacingError(error); return false }
     }
 
     // MARK: - Queue editing (each schedules a save)
@@ -214,6 +251,37 @@ public final class PlaybackCoordinator {
     public func moveToTop(id: UUID) { queue.moveToTop(id: id); scheduleSave() }
     public func setShuffle(_ on: Bool) { queue.setShuffle(on, using: &rng); scheduleSave() }
     public func setRepeat(_ mode: QueueRepeatMode) { queue.repeatMode = mode; scheduleSave() }
+
+    /// Sign-out (or a new Client ID): stops polling and forgets the queue, what's playing and the
+    /// play log, in memory and on disk, so the next account never sees them.
+    public func forgetAccount() {
+        stop()
+        cancelAutoPlayBuild()
+        saveTask?.cancel(); saveTask = nil
+        refillTasks.values.forEach { $0.cancel() }
+        refillTasks = [:]
+        playGeneration += 1
+        queue = QueueModel()
+        nowPlaying = nil
+        progressMs = 0
+        isPlaying = false
+        mode = .local
+        lastError = nil
+        sentURI = nil
+        suspended = false
+        stopped = false
+        awaitingSentURI = false
+        transferring = false
+        retryPending = false
+        retryCount = 0
+        pollErrorActive = false
+        pollBackoffUntil = nil
+        lastProgress = 0
+        lastDuration = 0
+        loggedItemID = nil
+        queueStore.remove()
+        playLog.remove()
+    }
 
     /// Saves now, skipping the debounce. Call when the app quits.
     public func flush() {

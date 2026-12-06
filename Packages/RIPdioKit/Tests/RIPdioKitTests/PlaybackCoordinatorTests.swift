@@ -15,17 +15,39 @@ actor FakeEngine: PlaybackEngine {
     func setStates(_ s: [PlaybackState?]) { states = s }
     func setPlayErrors(_ e: [Error]) { playErrors = e }
 
+    var transportErrors: [Error] = []
+    func setTransportErrors(_ e: [Error]) { transportErrors = e }
+    var stateCalls = 0
+    var preparedID: String?
+    func setPreparedID(_ id: String?) { preparedID = id }
+    /// Whether each transport call ran with SpotifyAPI's no-wait rate-limit switch on.
+    var failFastSeen: [Bool] = []
+    private func transport(_ name: String) throws {
+        calls.append(name)
+        failFastSeen.append(SpotifyAPI.failFastOnRateLimit)
+        if !transportErrors.isEmpty { throw transportErrors.removeFirst() }
+    }
+    func preparedDeviceID() async -> String? { preparedID }
+    func sendToActiveDevice(_ command: ActiveDeviceCommand) async throws {
+        switch command {
+        case .pause: try transport("active pause")
+        case .resume: try transport("active resume")
+        case .seek(let ms): try transport("active seek:\(ms)")
+        }
+    }
+
     func prepare() async throws -> Device { try device(name: "RIPdio Mac") }
     func play(trackURIs: [String], startMs: Int) async throws {
         calls.append("play")
         plays.append((trackURIs, startMs))
         if !playErrors.isEmpty { throw playErrors.removeFirst() }
     }
-    func pause() async throws { calls.append("pause") }
-    func resume() async throws { calls.append("resume") }
-    func seek(ms: Int) async throws { calls.append("seek:\(ms)") }
+    func pause() async throws { try transport("pause") }
+    func resume() async throws { try transport("resume") }
+    func seek(ms: Int) async throws { try transport("seek:\(ms)") }
     func setVolume(_ percent: Int) async throws {}
     func state() async throws -> PlaybackState? {
+        stateCalls += 1
         if let stateError { throw stateError }
         if states.count > 1 { return states.removeFirst() }
         return states.first ?? nil
@@ -55,10 +77,10 @@ func device(name: String) throws -> Device {
 }
 
 func state(uri: String?, playing: Bool, progress: Int?, duration: Int = 200_000,
-           device name: String = "RIPdio Mac") throws -> PlaybackState {
+           device name: String = "RIPdio Mac", deviceID: String = "d") throws -> PlaybackState {
     let item = uri.map { #"{"id":"x","name":"T","uri":"\#($0)","duration_ms":\#(duration),"track_number":1,"explicit":false,"artists":[]}"# } ?? "null"
     let p = progress.map(String.init) ?? "null"
-    let json = #"{"device":{"id":"d","name":"\#(name)","type":"Computer","is_active":true,"volume_percent":50},"is_playing":\#(playing),"progress_ms":\#(p),"item":\#(item),"shuffle_state":false,"repeat_state":"off"}"#
+    let json = #"{"device":{"id":"\#(deviceID)","name":"\#(name)","type":"Computer","is_active":true,"volume_percent":50},"is_playing":\#(playing),"progress_ms":\#(p),"item":\#(item),"shuffle_state":false,"repeat_state":"off"}"#
     return try decoder.decode(PlaybackState.self, from: Data(json.utf8))
 }
 
@@ -411,6 +433,7 @@ struct Rig {
         #expect(c.lastError?.message == "Spotify is busy. Trying again in a moment.")
         await rig.engine.setStateError(nil)
         try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true, progress: 1_000)])
+        rig.nowBox.advance(1)   // polling waits out Retry-After (final fix wave, I6)
         await c.tick()
         #expect(c.lastError == nil)
     }

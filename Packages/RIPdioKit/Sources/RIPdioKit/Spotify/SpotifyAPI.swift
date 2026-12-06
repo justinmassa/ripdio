@@ -4,6 +4,10 @@ public actor SpotifyAPI {
     public static let defaultBaseURL = URL(string: "https://api.spotify.com/v1")!
     /// Longest `Retry-After` the client will sleep through before its one automatic retry.
     static let maxAutoRetryWait = 30
+    /// When true for the current task, a 429 throws `rateLimited` at once instead of sleeping
+    /// `Retry-After`. The playback coordinator sets it for its serial chain, so a rate-limited call
+    /// never holds Pause or Next behind a sleep; library loads and discovery keep the one wait.
+    @TaskLocal public static var failFastOnRateLimit = false
     static let libraryBatch = 40
 
     public static let decoder: JSONDecoder = {
@@ -176,19 +180,28 @@ public actor SpotifyAPI {
                                    body: body.isEmpty ? nil : body))
     }
 
-    public func pause() async throws { try await sendVoid(Request(method: "PUT", path: "/me/player/pause")) }
-    public func resume() async throws { try await sendVoid(Request(method: "PUT", path: "/me/player/play")) }
+    /// The player calls take the device to act on; nil acts on whichever device is active.
+    public func pause(deviceID: String? = nil) async throws {
+        try await sendVoid(Request(method: "PUT", path: "/me/player/pause", query: Self.device(deviceID)))
+    }
+    public func resume(deviceID: String? = nil) async throws {
+        try await sendVoid(Request(method: "PUT", path: "/me/player/play", query: Self.device(deviceID)))
+    }
     public func next() async throws { try await sendVoid(Request(method: "POST", path: "/me/player/next")) }
     public func previous() async throws { try await sendVoid(Request(method: "POST", path: "/me/player/previous")) }
 
-    public func seek(ms: Int) async throws {
-        try await sendVoid(Request(method: "PUT", path: "/me/player/seek", query: ["position_ms": "\(ms)"]))
+    public func seek(ms: Int, deviceID: String? = nil) async throws {
+        try await sendVoid(Request(method: "PUT", path: "/me/player/seek",
+                                   query: Self.device(deviceID).merging(["position_ms": "\(ms)"]) { a, _ in a }))
     }
 
-    public func volume(percent: Int) async throws {
+    public func volume(percent: Int, deviceID: String? = nil) async throws {
         try await sendVoid(Request(method: "PUT", path: "/me/player/volume",
-                                   query: ["volume_percent": "\(min(max(percent, 0), 100))"]))
+                                   query: Self.device(deviceID).merging(
+                                       ["volume_percent": "\(min(max(percent, 0), 100))"]) { a, _ in a }))
     }
+
+    private static func device(_ id: String?) -> [String: String] { id.map { ["device_id": $0] } ?? [:] }
 
     public func setShuffle(_ on: Bool) async throws {
         try await sendVoid(Request(method: "PUT", path: "/me/player/shuffle", query: ["state": on ? "true" : "false"]))
@@ -254,7 +267,8 @@ public actor SpotifyAPI {
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
     /// One request with the retry policy: a 401 invalidates the token and retries once; a 429
-    /// sleeps `Retry-After` and retries once. Everything else maps to `SpotifyError`.
+    /// sleeps `Retry-After` and retries once (never under `failFastOnRateLimit`). Everything else
+    /// maps to `SpotifyError`.
     private func perform(_ req: Request) async throws -> (Data, Int) {
         var refreshed = false
         var waited = false
@@ -271,7 +285,7 @@ public actor SpotifyAPI {
                 await tokens.invalidateAccessToken()
             case 429:
                 let retryAfter = Int((resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 1
-                if waited || retryAfter > Self.maxAutoRetryWait {
+                if waited || retryAfter > Self.maxAutoRetryWait || Self.failFastOnRateLimit {
                     throw SpotifyError.rateLimited(retryAfter: retryAfter, quotaExceeded: info.reason == "QUOTA_EXCEEDED")
                 }
                 waited = true
