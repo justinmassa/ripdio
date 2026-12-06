@@ -164,6 +164,16 @@ import Testing
         #expect(last[1]["text"] as? String == "rainy sunday")
     }
 
+    /// Gemini rejects an object schema with no properties, so argument-less tools omit it.
+    @Test func geminiOmitsParametersForToolsWithoutArguments() throws {
+        let r = try D.request(.gemini, messages: [.user("hi")])
+        let decls = try #require(((D.json(r)["tools"] as? [[String: Any]])?.first)?["functionDeclarations"] as? [[String: Any]])
+        let recent = try #require(decls.first { $0["name"] as? String == "my_lastfm_recent_tracks" })
+        #expect(recent["parameters"] == nil)
+        let similar = try #require(decls.first { $0["name"] as? String == "similar_artists" })
+        #expect(similar["parameters"] != nil)
+    }
+
     @Test func geminiDecodesFunctionCalls() throws {
         let json = """
         {"candidates": [{"content": {"role": "model", "parts": [

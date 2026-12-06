@@ -312,4 +312,51 @@ import Testing
         settings.raidioDisclosureAccepted = true
         #expect(Settings(defaults: defaults).raidioDisclosureAccepted == true)
     }
+
+    /// A refused refine leaves no trace: the next refine neither re-sends nor is blocked by it.
+    @Test func aBlockedRefineDoesNotPoisonTheConversation() async throws {
+        let stub = Stub()
+        stub.handler = { req in
+            let picks = #"{"type":"message","role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_\#(UUID().uuidString)","name":"submit_picks","input":{"summary":"Fog","picks":[{"artist":"Lamb","title":"Gorecki"}]}}]}"#
+            return (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(picks.utf8))
+        }
+        let agent = RAIdioAgent(makeProvider: { checker in
+                                    try LLMProviders.make(kind: .anthropic, model: "", compatibleBaseURL: nil,
+                                                          key: { _ in D.fakeKey }, checker: checker, session: stub.session)
+                                }, lastFM: { nil }, lastfmUsername: { nil },
+                                resolver: FakeResolver(), playlists: FakeWriter(), spotifyNames: { [] })
+        _ = try await agent.propose(prompt: "foggy morning", targetCount: 1)
+        await #expect(throws: RAIdioError.blockedSpotifyData) {
+            _ = try await agent.refine("like https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC")
+        }
+        let result = try await agent.refine("slower")
+        #expect(result.tracks.count == 1)
+        #expect(stub.requests.count == 2)
+        let body = String(decoding: StubURLProtocol.body(of: stub.requests[1]), as: UTF8.self)
+        #expect(body.contains("slower"))
+        #expect(!body.contains("open.spotify.com"))
+    }
+
+    @Test func aFailedTurnIsNotKeptInHistory() async throws {
+        let fail = LockedBox(false)
+        let provider = FakeProvider { _, _ in
+            if fail.value { throw RAIdioError.rateLimited }
+            return Self.picksTurn(Self.picks(2))
+        }
+        let agent = Self.agent(provider)
+        _ = try await agent.propose(prompt: "x", targetCount: 1)
+        fail.mutate { $0 = true }
+        await #expect(throws: RAIdioError.rateLimited) { _ = try await agent.refine("first try") }
+        fail.mutate { $0 = false }
+        _ = try await agent.refine("second try")
+        let sent = provider.calls.value.last!.messages
+        #expect(!sent.contains { Self.text($0).contains("first try") })
+    }
+
+    @Test func anEmptyTextTurnAddsNoEmptyAssistantMessage() async throws {
+        let provider = FakeProvider { n, _ in n == 1 ? .text("") : Self.picksTurn(Self.picks(2)) }
+        _ = try await Self.agent(provider).propose(prompt: "x", targetCount: 1)
+        let sent = provider.calls.value[1].messages
+        #expect(!sent.contains { if case .assistant(let t, let c) = $0 { (t ?? "").isEmpty && c.isEmpty } else { false } })
+    }
 }

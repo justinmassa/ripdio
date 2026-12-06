@@ -87,6 +87,8 @@ final class RAIdioPanelModel {
 
     /// Nothing is sent until the disclosure has been accepted once.
     private func gated(_ op: @escaping @Sendable () async throws -> RAIdioResult) {
+        // Return in a field submits even while a request is running; one at a time.
+        guard !isThinking else { return }
         refreshKeyState()
         guard !keyMissing else { return }
         guard disclosureAccepted() else {

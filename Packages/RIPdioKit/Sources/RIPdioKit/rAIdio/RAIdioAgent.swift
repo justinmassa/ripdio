@@ -112,29 +112,37 @@ public actor RAIdioAgent {
         requestGuard.addSpotifyNames(await spotifyNames())
         for text in RAIdioPrompts.staticTexts(tools: tools) { requestGuard.allow(text) }
         requestGuard.allow(userText)
-        history.append(.user(userText))
+        // Built locally and kept only when picks arrive, so a failed or blocked turn leaves no
+        // trace and an overlapping run can't write into another's history.
+        var messages = history + [.user(userText)]
 
         for _ in 0..<Self.maxTurns {
             try Task.checkCancellation()
-            let turn = try await provider.complete(system: RAIdioPrompts.system, messages: history, tools: tools)
+            let turn = try await provider.complete(system: RAIdioPrompts.system, messages: messages, tools: tools)
             switch turn {
             case .text(let text):
                 requestGuard.allow(text)
-                history.append(.assistant(text: text, toolCalls: []))
-                history.append(.user(RAIdioPrompts.nudge))
+                // Anthropic and Gemini reject an empty assistant turn.
+                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    messages.append(.assistant(text: text, toolCalls: []))
+                }
+                messages.append(.user(RAIdioPrompts.nudge))
             case .toolCalls(let calls):
                 calls.forEach { requestGuard.allow($0.arguments.jsonString()) }
-                history.append(.assistant(text: nil, toolCalls: calls))
+                messages.append(.assistant(text: nil, toolCalls: calls))
                 for call in calls {
                     let result = await RAIdioTools.run(call, lastFM: lfm, username: username, limit: Self.toolResultLimit)
                     requestGuard.allow(result)
-                    history.append(.toolResult(callID: call.id, name: call.name, content: result))
+                    messages.append(.toolResult(callID: call.id, name: call.name, content: result))
                 }
             case .picks(let picks, let summary, let call):
                 requestGuard.allow(call.arguments.jsonString())
                 // The model hears the same receipt whatever matched: no catalog information flows back.
-                history.append(.assistant(text: nil, toolCalls: [call]))
-                history.append(.toolResult(callID: call.id, name: call.name, content: RAIdioPrompts.picksReceived))
+                messages.append(.assistant(text: nil, toolCalls: [call]))
+                messages.append(.toolResult(callID: call.id, name: call.name, content: RAIdioPrompts.picksReceived))
+                // The model's turn is complete either way; a Spotify lookup failure below still
+                // leaves a valid conversation to refine.
+                history = messages
                 let tracks = try await resolve(picks)
                 let name = summary.trimmingCharacters(in: .whitespacesAndNewlines)
                 let result = RAIdioResult(tracks: tracks, summary: name.isEmpty ? Self.fallbackName(lastPrompt) : name)

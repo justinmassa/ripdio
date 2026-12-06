@@ -7,8 +7,17 @@ struct RAIdioView: View {
     let model: AppModel
 
     var body: some View {
+        // Without Spotify nothing can be found or played, so no AI request is worth paying for.
+        if !model.isSpotifyConfigured {
+            RoutePlaceholder(model: model)
+        } else {
+            panelBody
+        }
+    }
+
+    private var panelBody: some View {
         @Bindable var panel = model.raidio
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
                     Image(systemName: Icons.sparkle)

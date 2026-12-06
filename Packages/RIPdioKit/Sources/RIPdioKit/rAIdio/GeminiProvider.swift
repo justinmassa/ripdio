@@ -27,8 +27,11 @@ public struct GeminiProvider: HTTPLLMProvider {
             "contents": .array(Self.encode(messages)),
         ]
         if !tools.isEmpty {
-            body["tools"] = [["functionDeclarations": .array(tools.map {
-                ["name": .string($0.name), "description": .string($0.description), "parameters": $0.parameters]
+            body["tools"] = [["functionDeclarations": .array(tools.map { t -> JSONValue in
+                var d: [String: JSONValue] = ["name": .string(t.name), "description": .string(t.description)]
+                // Gemini rejects an object schema with no properties: argument-less tools omit it.
+                if t.parameters["properties"] != .object([:]) { d["parameters"] = t.parameters }
+                return .object(d)
             })]]
         }
         return try Self.jsonRequest(endpoint, body: .object(body), headers: ["x-goog-api-key": apiKey])
