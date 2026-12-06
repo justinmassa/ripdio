@@ -54,3 +54,23 @@ Every call the build made on Justin's behalf, in order, with what it costs if wr
 - Parked — N4 newer-version file overwrite if backup copy fails — Ruling: deferred (disk error edge).
 - Parked — N5 play-log notice masked by queue notice at launch — Ruling: deferred (cosmetic).
 - Parked — N6 in-flight request at sign-out can partly undo reset — Ruling: deferred (narrow race).
+
+## 2026-12-06: ListenBrainz
+
+Owner approved replacing Last.fm (Pro required from 2026-12-01, terms ban AI use) with ListenBrainz and adding AI-driven Recommendations. Defaults taken from the plan's open questions:
+
+1. Home's Recommendations row never calls the AI. It shows the cached batch, or "See recommendations" with a link to the page when none exists.
+2. The AI's one-line reason shows only as a hover tooltip on the album tile, so the 2014 grid is unchanged.
+3. "Describe your taste" text also goes to rAIdio, as the user's own words.
+4. Trending always opens on Everyone, since it no longer needs a key.
+5. AI recommendations leave out only albums you've saved. New albums by artists you follow are allowed.
+6. If the AI request fails, show the error with "Open settings" and "Try again". No quiet fallback to ListenBrainz's recommendations.
+7. The User-Agent repository URL is `https://github.com/ripdio` until the repo is published.
+8. Browse uses a fixed list of 30 MusicBrainz genre names in code (`BrowseGenres.all`). Why MusicBrainz: its genres are curated and CC0, ListenBrainz has no per-tag album charts, and release-group popularity gives a real ranking.
+9. A recommendations batch is reused for 24 hours, then the next visit starts a fresh one. Past suggestions (up to 500) are still excluded.
+
+Other rulings:
+- Stations: top songs for an artist come from ListenBrainz when a token exists. Without one, stations fall back to Spotify's catalog top tracks, so users without ListenBrainz still get working stations.
+- Sign-out deletes `taste-profile.json` and `recommendations-feed.json`, because they are per-account listening data.
+- Documentation states plainly that Spotify is the only required setup, and what works without ListenBrainz (see README).
+

@@ -1,6 +1,6 @@
 # RIPdio QA checklist (task 18)
 
-Two parts. "Checked in the preview" was done on macOS 26 with the DEBUG `-RIPdioPreview` build: a fake catalog, generated solid-color covers and no Spotify account. "Run with a real account" needs the owner's Spotify Premium, Spotify developer app and Last.fm key, and has not been run yet.
+Two parts. "Checked in the preview" was done on macOS 26 with the DEBUG `-RIPdioPreview` build: a fake catalog, generated solid-color covers and no Spotify account. "Run with a real account" needs the owner's Spotify Premium and Spotify developer app (a ListenBrainz account is optional), and has not been run yet.
 
 The reference screenshots are listed in `docs/research/design.md` section 2: the 2014 Mac app (#26), the 2013 playlist page and player bar (#20), and two now playing screens (#21, #23). They were used for comparison only. None of their pixels, icons or logos are in this repo.
 
@@ -64,7 +64,7 @@ Use the Release build or a plain Debug launch (no `-RIPdioPreview`). Spotify for
 ### Fresh-user setup (target: under 10 minutes)
 1. Remove RIPdio's Keychain items (Keychain Access, search "app.ripdio.RIPdio") and quit Spotify. Start a timer.
 2. Launch RIPdio. Expected: the wizard opens on "Welcome to RIPdio".
-3. Follow every step as a new user would: create the Spotify developer app, paste the Client ID, sign in, add the Last.fm key and username, then add an AI key or skip it. Expected: each Check button passes or names the exact fix. "Done" lands on Home, which fills in.
+3. Follow every step as a new user would: create the Spotify developer app, paste the Client ID, sign in, optionally add your ListenBrainz username, then add an AI key or skip it. Expected: each Check button passes or names the exact fix. "Done" lands on Home, which fills in.
 4. Stop the timer. Expected: under 10 minutes. Note any step that needed outside knowledge.
 
 ### Review Focus scenarios
@@ -82,9 +82,8 @@ Use the Release build or a plain Debug launch (no `-RIPdioPreview`). Spotify for
 4. **Revoke the app.** At spotify.com/account/apps, remove access for your RIPdio developer app. Quit and relaunch RIPdio (an access token already in memory keeps working for up to an hour), then press play.
    - Expected: "Sign in to Spotify again." with "Open Spotify setup", and the queue is kept. Polling stops (no requests to accounts.spotify.com every few seconds in Console) until you sign in again.
    - Also test removing yourself from User Management. Expected: "Add your Spotify account under User Management in your Spotify developer app."
-5. **Remove the Last.fm key.** Clear the key in Settings.
-   - Expected: Trending (with You selected by default), Recommendations, Browse and Stations show "Connect Last.fm to turn this on" with "Open settings". There is no error strip and no empty grid. Home's Last.fm rows show the same state.
-   - rAIdio still works with an AI key, without your scrobbles.
+5. **Remove the ListenBrainz username and the AI key.** Clear both in Settings. (Run this on a clean sign-in if you want to see the "neither" state.)
+   - Expected: Trending (Everyone), Browse and Stations still work. Recommendations explains the two options (an AI key plus typed taste, or ListenBrainz history). There is no error strip and no empty grid.
 
 ### More owner checks
 - **"Out this week" live:** open New Releases.
@@ -129,5 +128,5 @@ Use the Release build or a plain Debug launch (no `-RIPdioPreview`). Spotify for
 - **Pause for 15 minutes or more, then press Space** (or sleep the Mac, wake it, press Space). Expected: the music picks up where it was, relaunching Spotify hidden if needed. If Spotify can't be reached, the strip says "Open Spotify once and sign in, then try again." and the play button stays off.
 - **Device ID across a Spotify relaunch.** RIPdio now decides "this Mac" by the device ID it prepared. Quit Spotify for Mac mid-album, press Next, and let RIPdio relaunch it. Expected: playback continues on the Mac and the remote bar never appears. If the remote bar shows "Playing on <this Mac's name>", Spotify gave the relaunched app a new ID that RIPdio didn't pick up; note it.
 - **Background art match rate.** Play 20 or more albums from your own library and count how many get real blurred art (iTunes or the Cover Art Archive) instead of the color mesh. Target: 80% or more.
-- **Last.fm terms decision before publishing.** Decide whether RIPdio's use fits Last.fm's API terms (the commercial and Pro account wording, and the clause about training AI). This is a decision, not a code change, and it blocks making the repo public.
+- **ListenBrainz and MusicBrainz terms check before publishing.** Confirm the descriptive User-Agent and the one-request-per-second rates still match their current guidelines.
 - **Overlay contrast on near-white covers.** The player bar's darkening is measured from the blur's 90th-percentile luminance, so the very brightest patches of a near-white cover can dip below 4.5:1 for white text. Play one or two near-white albums and judge whether the title stays readable.

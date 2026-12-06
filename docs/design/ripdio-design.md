@@ -47,7 +47,7 @@ It adds one new thing Rdio never had: **rAIdio**, a sparkle-icon playlist helper
 
 **Discovery (the 2014 nav was mostly discovery that Spotify removed)**
 - A. Library only: drop the discovery items. Fast, but it's a Spotify library viewer, not Rdio.
-- **B. Full nav, discovery from free outside sources, resolved to Spotify via search. CHOSEN (Justin).** Costs one extra free key (Last.fm) per friend and more build time.
+- **B. Full nav, discovery from free outside sources, resolved to Spotify via search. CHOSEN (Justin).** Uses ListenBrainz (free, open, optional account) and MusicBrainz, so Spotify is the only required setup. Costs more build time. Replaced the earlier listening-data service on 2026-12-06 (see the decisions log and docs/build-rulings.md).
 - C. Library plus keyless New Releases only. Middle ground, rejected in favor of B.
 
 **Playback**
@@ -60,7 +60,7 @@ It adds one new thing Rdio never had: **rAIdio**, a sparkle-icon playlist helper
 
 **How rAIdio learns taste (Policy III.14)**
 - A. Send the Spotify library to the model anyway. Rejected.
-- **B. Taste from the friend's Last.fm listening history (not Spotify data), or from what they type; suggestions flow one way (model names songs, RIPdio finds them on Spotify). CHOSEN (Justin, 1B).**
+- **B. Taste from the friend's ListenBrainz listening history (not Spotify data), or from what they type; suggestions flow one way (model names songs, RIPdio finds them on Spotify). CHOSEN (Justin, 1B).**
 - C. Typed input only. Rejected.
 
 **Look fidelity:** A exact (blur + controls on art) CHOSEN (Justin, 2A). B Spotify-compliant color wash, C user setting: rejected.
@@ -89,22 +89,25 @@ It adds one new thing Rdio never had: **rAIdio**, a sparkle-icon playlist helper
 - A row each from Trending and Recommendations.
 
 ### 5.3 Trending
-- Toggle at top: **You** (your Spotify top artists/albums over 4 weeks, computed as album heavy rotation) / **Everyone** (Last.fm global or country charts of top albums and artists).
+- Toggle at top: **You** (your Spotify top artists/albums over 4 weeks, computed as album heavy rotation) / **Everyone** (ListenBrainz's sitewide top albums this week; public data, no account or key). Everyone is the default side.
 - Album grid, about 191pt tiles, 30pt gutters.
 
 ### 5.4 New Releases
 - This week's new albums from Apple's public new-releases feed (no key), plus new albums from your artists pinned first. Each matched to Spotify by search (artist + album title, using `external_ids` UPC when available). Unmatched items are hidden.
 
 ### 5.5 Recommendations
-- Albums from Last.fm similar artists, seeded from your Spotify top artists (seeding stays inside RIPdio; no AI involved), excluding what you already saved.
+- Needs EITHER an AI key plus a few typed words about your taste, OR a ListenBrainz account with some listening history. With both, the AI picks from your real history (best). With neither, the page explains these two options.
+- With an AI key: one batch request asks the model for album picks (taste = ListenBrainz history plus typed text). RIPdio resolves each pick against Spotify on this Mac and drops what it can't find, and leaves out albums you already saved. A batch is reused for 24 hours, then the next visit starts a fresh one; past suggestions (up to 500) are excluded. Home shows only the cached batch and never calls the AI.
+- Without an AI key but with ListenBrainz history: ListenBrainz's own recommendations, looked up by recording and shown as albums. A "not calculated yet" reply (204) is not an error.
+- If the AI request fails, the page shows the error with "Open settings" and "Try again"; it does not quietly fall back.
 
 ### 5.6 Browse
-- Genre and mood tiles from Last.fm tags; each opens top albums for that tag, resolved to Spotify.
+- A fixed list of 30 MusicBrainz genres as tiles. Each opens albums for that genre, ranked by ListenBrainz release-group popularity, resolved to Spotify. MusicBrainz genres are curated and CC0, and ListenBrainz has no per-tag album charts, so popularity gives the ranking.
 
 ### 5.7 Stations
 - Artist station ("Play station" on any artist page), **You FM** (your favorites mixed with similar artists), and **AutoPlay** when the queue runs out (on by default, Settings toggle).
 - **Adventurousness slider** (Rdio's): mixes your known artists versus similar artists.
-- Stations are built by RIPdio: Last.fm similar artists and tags, then Spotify search for tracks; fed to the queue a few tracks at a time.
+- Stations are built by RIPdio: ListenBrainz similar artists (public data, no account; artist IDs found through MusicBrainz and cached) and top songs, then Spotify search for tracks; fed to the queue a few tracks at a time. Without ListenBrainz history or a token, top songs fall back to Spotify's catalog.
 
 ### 5.8 Favorites and Playlists
 - Favorites = Spotify saved albums, songs and followed artists. Heart toggles save/unsave. Filter field, grid/list toggle, sort (Artist, Album, Date added).
@@ -135,15 +138,15 @@ It adds one new thing Rdio never had: **rAIdio**, a sparkle-icon playlist helper
 
 - Sparkle in the nav opens a panel styled like Rdio (not a generic chat UI): a prompt field ("rainy Sunday cooking, 90s trip-hop, nothing obvious"), and results as a normal Rdio track list you can play immediately, refine by chatting ("more Portishead-adjacent, drop the remixes"), and save with one click as a playlist in the friend's Spotify account.
 - **Models:** Anthropic, OpenAI, Gemini, and any OpenAI-compatible endpoint (base URL + key: OpenRouter, Ollama, LM Studio and so on). Keys stored in macOS Keychain, sent only to that provider. Model picker in Settings.
-- **Taste, without Spotify data (Policy III.14):** the model may receive only (a) what the friend types, and (b) the friend's Last.fm data (top artists, recent scrobbles, loved tracks) if they connected Last.fm. It is never sent Spotify library contents, Spotify search results, playlist contents or any Spotify metadata.
-- **Tools the model can call** (all return non-Spotify data): Last.fm similar artists, similar tracks, tag top tracks/albums, the user's Last.fm profile. The model outputs a list of artist + title; RIPdio resolves each against Spotify search locally and drops anything it can't find. The model never learns whether or how a song matched: RIPdio asks for about 30% more picks than the playlist needs up front and trims locally (builder's call, so no Spotify catalog information flows back to the model).
+- **Taste, without Spotify data (Policy III.14):** the model may receive only (a) what the friend types, and (b) the friend's ListenBrainz data (top artists, albums and songs, recent listens) if they added a username, plus the "describe your taste" text they typed (up to 500 characters). Recommendations follow the same rule. It is never sent Spotify library contents, Spotify search results, playlist contents or any Spotify metadata.
+- **Tools the model can call** (all return non-Spotify data): ListenBrainz similar artists, top songs for an artist and the user's ListenBrainz stats. RIPdio never posts listens to ListenBrainz. The model outputs a list of artist + title; RIPdio resolves each against Spotify search locally and drops anything it can't find. The model never learns whether or how a song matched: RIPdio asks for about 30% more picks than the playlist needs up front and trims locally (builder's call, so no Spotify catalog information flows back to the model).
 - First-use screen says plainly what goes to the AI provider and that it costs the friend their own API usage.
 
 ## 7. Onboarding
 
 A wizard on first launch, each step with copy-paste values and a "check" button:
 1. Spotify: open the developer dashboard, create an app, paste the exact redirect URI RIPdio shows, add yourself under User Management, tick Web API, paste the Client ID. Sign in (PKCE in the browser). Check: needs Premium and the Spotify app installed.
-2. Last.fm (for discovery and rAIdio taste): create a free API account, paste the API key; optionally connect your Last.fm username. Skippable, but Trending/Everyone, Recommendations, Browse and Stations explain they need it.
+2. ListenBrainz (optional): make a free account (MusicBrainz login), connect Spotify inside ListenBrainz so it records your listening from now on, optionally import Spotify's extended streaming history file, then add your username. History builds over days. Skippable: playback, Favorites, playlists, search, New Releases, Trending (Everyone), Browse and Stations all work without it. Recommendations need an AI key plus typed taste, or ListenBrainz history.
 3. rAIdio (optional): pick a provider, paste a key, test.
 4. Done: lands on Home.
 
@@ -157,9 +160,9 @@ A wizard on first launch, each step with copy-paste values and a "check" button:
 
 Justin's (2026-12-05):
 - Final 2014 design; no toggle between eras; no social features.
-- Discovery approach B (outside sources). rAIdio taste from Last.fm or typed input only (1B). Exact Rdio look, accepting the artwork-guideline risk (2A).
+- Discovery approach B (outside sources). rAIdio taste from ListenBrainz or typed input only (1B). Exact Rdio look, accepting the artwork-guideline risk (2A).
 - **One full release**, not staged (1B). No date given.
-- **Accept the risk of sending Spotify-derived data to non-AI services** (top artists to Last.fm for seeding, album titles/UPCs to Apple and Cover Art Archive for blur matching) (2A). The AI-model rule stays strict.
+- **Accept the risk of sending Spotify-derived data to non-AI services** (artist names to MusicBrainz and ListenBrainz for lookups, album titles/UPCs to Apple and Cover Art Archive for blur matching) (2A). The AI-model rule stays strict.
 - **Signed and notarized from day one**: Justin is getting the Apple Developer account anyway (3A).
 
 Builder's calls (Justin can overrule):
@@ -168,6 +171,18 @@ Builder's calls (Justin can overrule):
 - rAIdio over-generates picks instead of reporting misses back to the model.
 - SF Pro instead of Whitney; all Rdio graphics redrawn.
 - Even as one release, build order is: shell + setup + playback/queue first, then library pages, then discovery, then rAIdio, so the riskiest parts are proven first.
+
+Justin's (2026-12-06):
+- **Switch to ListenBrainz.** The earlier service's Pro tier became required from 2026-12-01 and its terms ban AI use. Spotify (Premium, the Spotify app, a free developer app) is the only required setup; ListenBrainz and an AI key are optional.
+- **AI-driven Recommendations**, batch design above.
+- **Spotify call budget** (Spotify caps a development app's daily requests, number unpublished, per developer account):
+  - Recommendations: at most 20 searches per page shown; picks already in the library cost 0.
+  - Trending (Everyone): at most 24 per day (list cached 24 hours).
+  - Genre page: at most 20 per page shown.
+  - Station batch of 10: at most 20.
+  - Home: 0 for Recommendations.
+  - Resolver hits are cached 30 days, misses 7 days. Settings shows today's count and the reset time if the limit is reached.
+- Since February 2026 Spotify no longer returns song lists for playlists made by other people or by Spotify. They play whole; the song list is shown only for playlists you made or collaborate on.
 
 ## 10. Left to the builder
 
@@ -179,4 +194,4 @@ Exact pixel values (start from `design.md` section 3 and 4), icon redraws, cachi
 2. Playing a followed (not owned) playlist by its Spotify ID.
 3. Apple new-releases feed still public and shaped as expected.
 4. iTunes / Cover Art Archive match rate on a friend's real library (target: blur source found for 80%+).
-5. Last.fm API terms allow this use (non-commercial, attribution).
+5. ListenBrainz and MusicBrainz terms allow this use (CC0 data, a descriptive User-Agent, polite request rates). Attribution: "Listening data from ListenBrainz. Music data from MusicBrainz."

@@ -19,8 +19,20 @@ RIPdio is an unofficial fan tribute. It is not affiliated with or endorsed by Rd
 - Spotify Premium. Spotify only lets Premium accounts be controlled by another app.
 - The Spotify app for Mac, installed and signed in once. RIPdio plays through it and keeps it out of the way in the background.
 - A free Spotify developer app. Spotify limits each developer app to a few people, so everyone who uses RIPdio makes their own. Setup walks you through it in a few minutes.
-- Optional: a free Last.fm API key. Trending, Recommendations, Browse and Stations use it. Without one, those screens say so and offer a button into Settings.
-- Optional: an AI key for rAIdio (Anthropic, OpenAI, Google Gemini, or an OpenAI-compatible server). Your AI provider may charge you for what you use.
+- Spotify is the only required setup. Everything below is optional.
+- Optional: a free ListenBrainz account, so RIPdio can use your own listening history.
+- Optional: an AI key (Anthropic, OpenAI, Google Gemini, or an OpenAI-compatible server) for rAIdio and AI Recommendations. Your AI provider may charge you for what you use.
+
+### What works with and without the optional parts
+
+- **Without ListenBrainz or an AI key:** playback, Favorites (your Spotify Liked Songs, saved albums and followed artists), playlists, search, New Releases, Trending (Everyone is ListenBrainz's public charts, no account), Browse by genre, and Stations (similar artists from ListenBrainz's public data, no account).
+- **Recommendations** need either an AI key plus a few words about your taste, or a ListenBrainz account with some listening history. With both, your AI picks from your real history, which is the best result. With neither, the Recommendations page explains these two options.
+
+### Good to know
+
+- Spotify limits how many requests a hobby app can make per day. The number isn't published and it is per developer account. Listening itself doesn't count. Settings shows today's count, and the time it comes back if the limit is reached.
+- Playlists you made or collaborate on work fully. Playlists made by other people, or by Spotify, play whole, but RIPdio can't show their song list. That is Spotify's rule since February 2026. Make your own copy in Spotify to see its songs.
+- Hearts save to Spotify: songs to Liked Songs, albums to your Library. Nothing is stored only in RIPdio except your play queue and recently played.
 
 ## Install
 
@@ -39,19 +51,19 @@ The first time you open RIPdio, a setup guide walks you through everything, with
 
 1. Create your Spotify developer app at Spotify for Developers. Use the redirect URI `http://127.0.0.1:43821/callback`, tick Web API, then add your own name and Spotify email under User Management.
 2. Paste the app's Client ID into RIPdio and sign in to Spotify in your browser.
-3. Add your Last.fm API key and, if you like, your Last.fm username. You can skip this.
-4. Pick an AI provider for rAIdio and paste its key, or skip it.
+3. Optional: ListenBrainz. Make a free account (you sign in with a MusicBrainz login), connect Spotify inside ListenBrainz so it records what you play from now on, and optionally import your Spotify extended streaming history file. History builds up over days. Then add your ListenBrainz username in RIPdio. You can skip this.
+4. Optional: pick an AI provider for rAIdio and Recommendations and paste its key, then write a few words about your taste, or skip it.
 
 You can run setup again any time from Settings.
 
 ## Privacy
 
-RIPdio has no servers and sends nothing to its makers: no analytics, no accounts, no tracking. Your Spotify sign-in, Last.fm key and AI key are kept in your Mac's Keychain. Your queue, play history and caches are files on your Mac.
+RIPdio has no servers and sends nothing to its makers: no analytics, no accounts, no tracking. Your Spotify sign-in, ListenBrainz token and AI key are kept in your Mac's Keychain. Your queue, play history and caches are files on your Mac.
 
 - Spotify gets what any Spotify app gets: your sign-in and what you play.
-- Last.fm gets artist and album names to look up charts, tags and similar artists. RIPdio never posts to your Last.fm profile.
-- Apple, MusicBrainz and the Cover Art Archive get the playing album's barcode, artist and title, only to find the blurred background art. Spotify's own artwork is never blurred or changed.
-- Your AI provider gets only what you type into rAIdio and, if you connected Last.fm, your listening history there. Nothing from Spotify ever goes to an AI provider: not your library, playlists, songs, search results or artwork. RIPdio checks every request for this before it is sent.
+- ListenBrainz and MusicBrainz get artist names and genre searches, plus your username if you add one, to look up charts, similar artists and your listening history. RIPdio never posts listens to ListenBrainz and never sends it anything from Spotify.
+- Apple, MusicBrainz and the Cover Art Archive also get the playing album's barcode, artist and title, only to find the blurred background art. Spotify's own artwork is never blurred or changed.
+- Your AI provider gets only what you type, your taste description and, if you added a ListenBrainz username, your listening history there. Nothing from Spotify ever goes to an AI provider: not your library, playlists, songs, search results or artwork. RIPdio checks every request for this before it is sent.
 
 The full list of every service RIPdio talks to, and why, is in the app under Settings, How RIPdio works.
 
@@ -59,7 +71,7 @@ The full list of every service RIPdio talks to, and why, is in the app under Set
 
 RIPdio is made in admiration of Rdio and the team that designed it, including Wilson Miner, Ryan Sims, Geoff Koops and Mike Towber. No Rdio code, images or fonts are used here; every icon and graphic is redrawn.
 
-Music discovery data powered by Last.fm. Album art and charts courtesy of Apple. Release data from MusicBrainz, cover images from the Cover Art Archive. Playback and your music library come from Spotify.
+Listening data from [ListenBrainz](https://listenbrainz.org). Music data from [MusicBrainz](https://musicbrainz.org), run by the nonprofit [MetaBrainz Foundation](https://metabrainz.org). Album art and charts courtesy of Apple. Cover images from the Cover Art Archive. Playback and your music library come from Spotify.
 
 ## License
 

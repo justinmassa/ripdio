@@ -28,10 +28,11 @@ struct HowItWorksView: View {
                     .foregroundStyle(Color.rdio(.textSecondary))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 6)
+                needs
                 spotify
+                spotifyLimits
                 listenBrainz
                 apple
-                musicBrainz
                 raidio
                 onYourMac
                 credits
@@ -57,11 +58,33 @@ struct HowItWorksView: View {
         }
     }
 
+    private var spotifyLimits: some View {
+        section("Spotify's limits") {
+            para("Spotify limits how many requests a hobby app like RIPdio can make per day. The number isn't published and it is per developer account. Listening itself doesn't count. Settings shows today's count, and the time it comes back if the limit is reached.")
+            para("Playlists you made or collaborate on work fully. Playlists made by other people, or by Spotify, play whole, but RIPdio can't show their song list. That is Spotify's rule since February 2026. Make your own copy in Spotify to see its songs.")
+            para("Hearts save to Spotify: songs go to Liked Songs and albums to your Library. The only things stored just in RIPdio are your play queue and recently played.")
+        }
+    }
+
+    private var needs: some View {
+        section("What you need") {
+            para("Spotify is the only thing you have to set up: Spotify Premium, the Spotify app on this Mac and a free Spotify developer app. ListenBrainz and an AI key are optional.")
+            para("Without ListenBrainz, playback, Favorites (your Spotify Liked Songs, saved albums and followed artists), playlists, search, New Releases, Trending (Everyone), Browse and Stations all work. Everyone on Trending is ListenBrainz's public charts, and Stations use ListenBrainz's public similar-artist data. Neither needs an account.")
+            para("Recommendations need one of two things: an AI key plus a few words about your taste, or a ListenBrainz account with some listening history. With both, your AI picks from your real history, which gives the best results. With neither, the Recommendations page explains these two options.")
+        }
+    }
+
     private var listenBrainz: some View {
-        section("ListenBrainz") {
-            para("Trending, Recommendations, Browse, Stations and similar artists come from ListenBrainz, a free, open listening history run by the nonprofit MetaBrainz Foundation. If you add your ListenBrainz username, RIPdio can also use your own listening: your top artists and recent tracks. RIPdio only reads from ListenBrainz; it never posts anything to your profile.")
-            para("Listening data from ListenBrainz and MusicBrainz.")
-            links([("listenbrainz.org", SetupLinks.listenBrainz), ("musicbrainz.org", SetupLinks.musicBrainz)])
+        section("ListenBrainz and MusicBrainz") {
+            para("ListenBrainz is a free, open listening history run by the nonprofit MetaBrainz Foundation. MusicBrainz is its open music encyclopedia. Their data is free to use (CC0).")
+            para("What RIPdio reads from ListenBrainz: the public charts for Trending, and similar artists and top songs for Stations. If you add your ListenBrainz username, it also reads your own listening history and stats. RIPdio never posts listens to ListenBrainz and never sends it anything from Spotify.")
+            para("What MusicBrainz gets: artist names, to find their IDs, and genre searches for Browse. When iTunes has no match for the blurred background art, RIPdio also sends the playing album's barcode (UPC), as Spotify lists it, and fetches the matching cover from the Cover Art Archive. Those images are used only for the blurred background and belong to their rights holders.")
+            para("To use your own listening: make a free ListenBrainz account (you sign in with a MusicBrainz login), connect Spotify inside ListenBrainz so it records what you play from now on, and optionally import your Spotify extended streaming history file. History builds up over days.")
+            para("Listening data from ListenBrainz. Music data from MusicBrainz.")
+            links([("listenbrainz.org", SetupLinks.listenBrainz),
+                   ("musicbrainz.org", SetupLinks.musicBrainz),
+                   ("metabrainz.org", URL(string: "https://metabrainz.org")!),
+                   ("coverartarchive.org", URL(string: "https://coverartarchive.org")!)])
         }
     }
 
@@ -74,23 +97,13 @@ struct HowItWorksView: View {
         }
     }
 
-    private var musicBrainz: some View {
-        section("MusicBrainz and the Cover Art Archive") {
-            para("When iTunes has no match, RIPdio sends the playing album's barcode (UPC), as Spotify lists it, to MusicBrainz, then fetches the matching cover from the Cover Art Archive.")
-            para("MusicBrainz is an open music encyclopedia whose core data is CC0 public domain. Both are used only for the background art; the images belong to their rights holders.")
-            para("Release data from MusicBrainz. Cover images from the Cover Art Archive.")
-            links([("musicbrainz.org", URL(string: "https://musicbrainz.org")!),
-                   ("coverartarchive.org", URL(string: "https://coverartarchive.org")!)])
-        }
-    }
-
     private var raidio: some View {
         let settings = Settings()
         let kind = settings.aiProvider
         let configured = AppModel.isAIProviderSetUp(settings: settings) { model.secrets.get($0) }
         return section("rAIdio") {
             para(configured ? "You chose \(kind.displayName) as your AI provider." : "You haven't set up an AI provider. rAIdio stays off until you add a key (or your server's address) in Settings.")
-            para("Sent to your AI provider: only what you type, including the words about your taste you add in Settings, and a summary of your ListenBrainz listening if you connected it. Never sent: anything from Spotify, including your library, playlists, songs, search results or artwork. rAIdio finds the suggested songs on Spotify itself, on this Mac. Requests use your own AI account, which may charge you.")
+            para("Sent to your AI provider: only what you type, your taste description, and your ListenBrainz listening history if you added a username. Recommendations uses the same rules. Never sent: anything from Spotify, including your library, playlists, songs, search results or artwork. rAIdio finds the suggested songs on Spotify itself, on this Mac. Requests use your own AI account, which may charge you.")
             if let url = SetupLinks.aiProvider(kind) {
                 links([(kind.displayName, url)])
             }
