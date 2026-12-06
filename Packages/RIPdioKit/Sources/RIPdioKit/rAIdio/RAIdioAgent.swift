@@ -1,0 +1,203 @@
+import Foundation
+
+/// The Last.fm calls rAIdio's tools make. `LastFM` conforms; tests use a fake.
+public protocol RAIdioLastFM: Sendable {
+    func similarArtists(_ name: String, limit: Int) async throws -> [LFArtist]
+    func similarTracks(artist: String, track: String, limit: Int) async throws -> [LFTrack]
+    func tagTopTracks(_ tag: String, limit: Int) async throws -> [LFTrack]
+    func userTopArtists(user: String, period: String, limit: Int) async throws -> [LFArtist]
+    func userRecentTracks(user: String, limit: Int) async throws -> [LFTrack]
+    func userLovedTracks(user: String, limit: Int) async throws -> [LFTrack]
+}
+extension LastFM: RAIdioLastFM {}
+
+public protocol RAIdioTrackResolving: Sendable {
+    func resolveTrack(artist: String, title: String) async -> TrackResolution
+}
+extension SpotifyResolver: RAIdioTrackResolving {}
+
+public protocol RAIdioPlaylistWriting: Sendable {
+    func createPlaylist(name: String, description: String?, isPublic: Bool) async throws -> Playlist
+    @discardableResult
+    func addItems(playlistID: String, uris: [String], position: Int?) async throws -> String
+}
+extension SpotifyAPI: RAIdioPlaylistWriting {}
+
+public struct RAIdioResult: Sendable, Equatable {
+    public let tracks: [Track]
+    /// The model's short name for the playlist (or the user's words when it gave none).
+    public let summary: String
+    public init(tracks: [Track], summary: String) { self.tracks = tracks; self.summary = summary }
+}
+
+/// rAIdio's playlist helper (spec 6). The model sees what the user types and, through tools,
+/// Last.fm data; it answers with artist + title picks. RIPdio asks for 30% more than it needs,
+/// finds them on Spotify locally and trims, so nothing about Spotify's catalog flows back.
+public actor RAIdioAgent {
+    public static let maxTurns = 8
+    static let toolResultLimit = 25
+
+    private let makeProvider: @Sendable (any RequestChecking) throws -> any LLMProvider
+    private let lastFM: @Sendable () -> (any RAIdioLastFM)?
+    private let lastfmUsername: @Sendable () -> String?
+    private let resolver: any RAIdioTrackResolving
+    private let playlists: any RAIdioPlaylistWriting
+    private let spotifyNames: @Sendable () async -> Set<String>
+    /// One guard per session: Spotify names seen and allowed text accumulate.
+    public nonisolated let requestGuard: RAIdioRequestGuard
+
+    private var history: [ChatMessage] = []
+    private var targetCount = 25
+    private var lastPrompt = ""
+    private var current: RAIdioResult?
+
+    public init(makeProvider: @escaping @Sendable (any RequestChecking) throws -> any LLMProvider,
+                lastFM: @escaping @Sendable () -> (any RAIdioLastFM)?,
+                lastfmUsername: @escaping @Sendable () -> String?,
+                resolver: any RAIdioTrackResolving,
+                playlists: any RAIdioPlaylistWriting,
+                spotifyNames: @escaping @Sendable () async -> Set<String>,
+                requestGuard: RAIdioRequestGuard = RAIdioRequestGuard()) {
+        self.makeProvider = makeProvider
+        self.lastFM = lastFM
+        self.lastfmUsername = lastfmUsername
+        self.resolver = resolver
+        self.playlists = playlists
+        self.spotifyNames = spotifyNames
+        self.requestGuard = requestGuard
+    }
+
+    static func pickCount(for target: Int) -> Int { Int((Double(target) * 1.3).rounded(.up)) }
+
+    /// Starts a new playlist from the user's description.
+    public func propose(prompt: String, targetCount: Int = 25) async throws -> RAIdioResult {
+        let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.targetCount = max(1, targetCount)
+        lastPrompt = prompt
+        history = []
+        let n = Self.pickCount(for: self.targetCount)
+        return try await run(RAIdioPrompts.request(prompt, count: n))
+    }
+
+    /// Asks for a new version of the whole list ("more like this, less like that").
+    public func refine(_ instruction: String) async throws -> RAIdioResult {
+        let instruction = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !history.isEmpty else { return try await propose(prompt: instruction, targetCount: targetCount) }
+        return try await run(RAIdioPrompts.refine(instruction, count: Self.pickCount(for: targetCount)))
+    }
+
+    /// Saves the current list as a private playlist in the user's Spotify account.
+    public func save(name: String) async throws -> Playlist {
+        guard let current, !current.tracks.isEmpty else { throw RAIdioError.nothingToSave }
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let playlist = try await playlists.createPlaylist(name: name.isEmpty ? current.summary : name,
+                                                          description: "Made with rAIdio in RIPdio", isPublic: false)
+        let uris = current.tracks.map(\.uri)
+        for start in stride(from: 0, to: uris.count, by: 100) {
+            try await playlists.addItems(playlistID: playlist.id, uris: Array(uris[start..<min(start + 100, uris.count)]),
+                                         position: nil)
+        }
+        return playlist
+    }
+
+    // MARK: The loop
+
+    private func run(_ userText: String) async throws -> RAIdioResult {
+        let provider = try makeProvider(requestGuard)
+        let lfm = lastFM()
+        let user = lastfmUsername()?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let username = (user?.isEmpty ?? true) ? nil : user
+        let tools = RAIdioTools.specs(lastFM: lfm != nil, username: username != nil)
+
+        requestGuard.addSpotifyNames(await spotifyNames())
+        for text in RAIdioPrompts.staticTexts(tools: tools) { requestGuard.allow(text) }
+        requestGuard.allow(userText)
+        history.append(.user(userText))
+
+        for _ in 0..<Self.maxTurns {
+            try Task.checkCancellation()
+            let turn = try await provider.complete(system: RAIdioPrompts.system, messages: history, tools: tools)
+            switch turn {
+            case .text(let text):
+                requestGuard.allow(text)
+                history.append(.assistant(text: text, toolCalls: []))
+                history.append(.user(RAIdioPrompts.nudge))
+            case .toolCalls(let calls):
+                calls.forEach { requestGuard.allow($0.arguments.jsonString()) }
+                history.append(.assistant(text: nil, toolCalls: calls))
+                for call in calls {
+                    let result = await RAIdioTools.run(call, lastFM: lfm, username: username, limit: Self.toolResultLimit)
+                    requestGuard.allow(result)
+                    history.append(.toolResult(callID: call.id, name: call.name, content: result))
+                }
+            case .picks(let picks, let summary, let call):
+                requestGuard.allow(call.arguments.jsonString())
+                // The model hears the same receipt whatever matched: no catalog information flows back.
+                history.append(.assistant(text: nil, toolCalls: [call]))
+                history.append(.toolResult(callID: call.id, name: call.name, content: RAIdioPrompts.picksReceived))
+                let tracks = try await resolve(picks)
+                let name = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+                let result = RAIdioResult(tracks: tracks, summary: name.isEmpty ? Self.fallbackName(lastPrompt) : name)
+                current = result
+                return result
+            }
+        }
+        throw RAIdioError.tooManySteps
+    }
+
+    /// Finds each pick on Spotify (at most four searches at once through the shared limiter),
+    /// keeps the model's order, drops duplicates and unplayable songs, and trims.
+    private func resolve(_ picks: [Pick]) async throws -> [Track] {
+        guard !picks.isEmpty else { throw RAIdioError.noMatches }
+        let resolver = resolver
+        let outcomes = try await FanOut.map(picks, limit: 4) { p in
+            await resolver.resolveTrack(artist: p.artist, title: p.title)
+        }
+        let failed = outcomes.filter { $0 == .failed }.count
+        if failed * 2 > outcomes.count { throw RAIdioError.spotifyBusy }
+        var seen = Set<String>(), tracks: [Track] = []
+        for case .found(let t) in outcomes where t.isPlayable != false && seen.insert(t.uri).inserted {
+            tracks.append(t)
+        }
+        requestGuard.addSpotifyNames(tracks.flatMap { [$0.name] + $0.artists.map(\.name) + [$0.album?.name].compactMap { $0 } })
+        guard !tracks.isEmpty else { throw RAIdioError.noMatches }
+        return Array(tracks.prefix(targetCount))
+    }
+
+    static func fallbackName(_ prompt: String) -> String {
+        let p = prompt.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard p.count > 60 else { return p.isEmpty ? "rAIdio playlist" : p }
+        return String(p.prefix(60)).trimmingCharacters(in: .whitespaces)
+    }
+}
+
+/// The fixed text RIPdio sends. Nothing here is user data.
+public enum RAIdioPrompts {
+    public static let system = """
+    You are rAIdio, a music curator inside a desktop music player. You build playlists from what \
+    the listener describes. Only name real, released recordings, each as the artist and the song \
+    title as they are usually credited. Avoid remixes, live versions and covers unless asked. Do \
+    not repeat a song. Use the tools to ground your picks in real listening data when it helps: \
+    similar artists, similar tracks, top tracks for a tag, and the listener's own Last.fm history \
+    when those tools are offered. Never invent songs. When you are ready, call submit_picks once \
+    with the songs in playing order and a short playlist name of two to five words as the summary.
+    """
+
+    public static let picksReceived = "Received."
+    public static let nudge = "Please call submit_picks with your songs now."
+
+    static func request(_ prompt: String, count: Int) -> String {
+        "\(prompt)\n\nPick \(count) songs for this playlist, then call submit_picks with all \(count)."
+    }
+
+    static func refine(_ instruction: String, count: Int) -> String {
+        "\(instruction)\n\nMake a new version of the whole playlist with this change. Pick \(count) songs, then call submit_picks with all \(count)."
+    }
+
+    /// Fixed text that may appear in any request.
+    public static func staticTexts(tools: [ToolSpec]) -> [String] {
+        [system, picksReceived, nudge, "Pick songs for this playlist, then call submit_picks with all.",
+         "Make a new version of the whole playlist with this change.", RAIdioTools.errorResult]
+            + tools.flatMap { [$0.name, $0.description, $0.parameters.jsonString()] }
+    }
+}

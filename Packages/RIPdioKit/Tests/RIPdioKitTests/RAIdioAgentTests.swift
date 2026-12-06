@@ -1,0 +1,315 @@
+import Foundation
+import Testing
+@testable import RIPdioKit
+
+@Suite struct RAIdioAgentTests {
+    typealias D = RAIdioTestData
+
+    // MARK: Fakes
+
+    final class FakeProvider: LLMProvider, @unchecked Sendable {
+        let calls = LockedBox<[(messages: [ChatMessage], tools: [ToolSpec])]>([])
+        private let script: @Sendable (Int, [ChatMessage]) throws -> LLMTurn
+        init(_ script: @escaping @Sendable (Int, [ChatMessage]) throws -> LLMTurn) { self.script = script }
+        func complete(system: String, messages: [ChatMessage], tools: [ToolSpec]) async throws -> LLMTurn {
+            var n = 0
+            calls.mutate { $0.append((messages, tools)); n = $0.count }
+            return try script(n, messages)
+        }
+    }
+
+    final class FakeResolver: RAIdioTrackResolving, @unchecked Sendable {
+        let lookups = LockedBox<[Pick]>([])
+        let inFlight = LockedBox<(now: Int, peak: Int)>((0, 0))
+        let outcome: @Sendable (Pick) -> TrackResolution
+        let delay: Duration
+        init(delay: Duration = .zero, _ outcome: @escaping @Sendable (Pick) -> TrackResolution = { .found(D.track($0.artist, $0.title)) }) {
+            self.outcome = outcome; self.delay = delay
+        }
+        func resolveTrack(artist: String, title: String) async -> TrackResolution {
+            let p = Pick(artist: artist, title: title)
+            lookups.mutate { $0.append(p) }
+            inFlight.mutate { $0.now += 1; $0.peak = max($0.peak, $0.now) }
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            inFlight.mutate { $0.now -= 1 }
+            return outcome(p)
+        }
+    }
+
+    struct FakeLastFM: RAIdioLastFM {
+        var fail = false
+        func similarArtists(_ name: String, limit: Int) async throws -> [LFArtist] {
+            if fail { throw DiscoveryError.network }
+            return [LFArtist(name: "Massive Attack", mbid: nil), LFArtist(name: "Tricky", mbid: nil)]
+        }
+        func similarTracks(artist: String, track: String, limit: Int) async throws -> [LFTrack] { [LFTrack(artist: "Lamb", name: "Gorecki")] }
+        func tagTopTracks(_ tag: String, limit: Int) async throws -> [LFTrack] { [LFTrack(artist: "Morcheeba", name: "Trigger Hippie")] }
+        func userTopArtists(user: String, period: String, limit: Int) async throws -> [LFArtist] { [LFArtist(name: "Bonobo", mbid: nil)] }
+        func userRecentTracks(user: String, limit: Int) async throws -> [LFTrack] { [] }
+        func userLovedTracks(user: String, limit: Int) async throws -> [LFTrack] { [] }
+    }
+
+    final class FakeWriter: RAIdioPlaylistWriting, @unchecked Sendable {
+        let created = LockedBox<[(name: String, isPublic: Bool)]>([])
+        let added = LockedBox<[[String]]>([])
+        func createPlaylist(name: String, description: String?, isPublic: Bool) async throws -> Playlist {
+            created.mutate { $0.append((name, isPublic)) }
+            let json = #"{"id": "new1", "name": "\#(name)", "uri": "spotify:playlist:new1", "owner": {"id": "me"}}"#
+            return try SpotifyAPI.decoder.decode(Playlist.self, from: Data(json.utf8))
+        }
+        func addItems(playlistID: String, uris: [String], position: Int?) async throws -> String {
+            added.mutate { $0.append(uris) }
+            return "snap"
+        }
+    }
+
+    static func picks(_ n: Int) -> [Pick] { (1...n).map { Pick(artist: "Artist \($0)", title: "Song \($0)") } }
+    static func picksTurn(_ picks: [Pick], summary: String = "Rainy kitchen") -> LLMTurn {
+        .picks(picks, summary: summary, call: ToolCall(id: "call_picks", name: "submit_picks", arguments: [:]))
+    }
+
+    static func agent(_ provider: any LLMProvider, resolver: FakeResolver = FakeResolver(),
+                      lastFM: (any RAIdioLastFM)? = FakeLastFM(), username: String? = "listener",
+                      writer: FakeWriter = FakeWriter(), names: Set<String> = []) -> RAIdioAgent {
+        RAIdioAgent(makeProvider: { _ in provider },
+                    lastFM: { lastFM }, lastfmUsername: { username },
+                    resolver: resolver, playlists: writer, spotifyNames: { names })
+    }
+
+    static func text(_ m: ChatMessage) -> String {
+        switch m {
+        case .user(let s): s
+        case .assistant(let t, let calls): (t ?? "") + calls.map { "\($0.arguments)" }.joined()
+        case .toolResult(_, _, let c): c
+        }
+    }
+
+    // MARK: Over-generate, resolve locally, trim
+
+    @Test func asksForThirtyPercentMoreAndTrimsLocally() async throws {
+        let provider = FakeProvider { _, _ in Self.picksTurn(Self.picks(33)) }
+        let resolver = FakeResolver { p in ["Song 2", "Song 4", "Song 6", "Song 8", "Song 10"].contains(p.title) ? .miss : .found(D.track(p.artist, p.title)) }
+        let result = try await Self.agent(provider, resolver: resolver).propose(prompt: "rainy sunday", targetCount: 25)
+        guard case .user(let first) = provider.calls.value[0].messages[0] else { Issue.record("expected user text"); return }
+        #expect(first.hasPrefix("rainy sunday"))
+        #expect(first.contains("33"))
+        #expect(resolver.lookups.value.count == 33)
+        #expect(result.tracks.count == 25)
+        #expect(result.tracks.first?.name == "Song 1")
+        #expect(result.tracks.map(\.name).contains("Song 3"))
+        #expect(!result.tracks.map(\.name).contains("Song 2"))
+        #expect(result.summary == "Rainy kitchen")
+    }
+
+    @Test(arguments: [(10, 13), (25, 33), (1, 2), (20, 26)])
+    func pickCountIsTheCeilingOfThirtyPercentMore(_ target: Int, _ asked: Int) {
+        #expect(RAIdioAgent.pickCount(for: target) == asked)
+    }
+
+    @Test func aShortListIsNeverToppedUpOrReported() async throws {
+        let provider = FakeProvider { _, _ in Self.picksTurn(Self.picks(33)) }
+        let resolver = FakeResolver { p in Int(p.title.split(separator: " ")[1])! > 13 ? .miss : .found(D.track(p.artist, p.title)) }
+        let agent = Self.agent(provider, resolver: resolver)
+        let result = try await agent.propose(prompt: "rainy sunday", targetCount: 25)
+        #expect(result.tracks.count == 13)
+        #expect(provider.calls.value.count == 1)
+
+        // Refine: the model hears only the neutral receipt, never which songs were missing.
+        _ = try await agent.refine("less obvious")
+        let messages = provider.calls.value[1].messages
+        let receipts = messages.compactMap { m -> String? in if case .toolResult(_, "submit_picks", let c) = m { c } else { nil } }
+        #expect(receipts == [RAIdioPrompts.picksReceived])
+        let notFromModel = messages.filter { if case .assistant = $0 { false } else { true } }
+        #expect(!notFromModel.contains { Self.text($0).contains("Song 20") })
+        #expect(!notFromModel.contains { Self.text($0).contains("13") })
+    }
+
+    @Test func duplicatesAndUnplayableSongsAreDropped() async throws {
+        let provider = FakeProvider { _, _ in
+            Self.picksTurn([Pick(artist: "A", title: "One"), Pick(artist: "A", title: "One (Remastered)"),
+                            Pick(artist: "B", title: "Two"), Pick(artist: "C", title: "Three")])
+        }
+        let resolver = FakeResolver { p in
+            switch p.title {
+            case "One", "One (Remastered)": .found(D.track("A", "One", id: "same"))
+            case "Two": .found(D.track("B", "Two", playable: false))
+            default: .found(D.track(p.artist, p.title))
+            }
+        }
+        let result = try await Self.agent(provider, resolver: resolver).propose(prompt: "x", targetCount: 3)
+        #expect(result.tracks.map(\.name) == ["One", "Three"])
+    }
+
+    @Test func resolvesAtMostFourAtOnce() async throws {
+        let provider = FakeProvider { _, _ in Self.picksTurn(Self.picks(13)) }
+        let resolver = FakeResolver(delay: .milliseconds(20))
+        _ = try await Self.agent(provider, resolver: resolver).propose(prompt: "x", targetCount: 10)
+        #expect(resolver.inFlight.value.peak <= 4)
+        #expect(resolver.inFlight.value.peak > 1)
+    }
+
+    @Test func moreThanHalfFailingIsSpotifyBusy() async throws {
+        let provider = FakeProvider { _, _ in Self.picksTurn(Self.picks(10)) }
+        let busy = FakeResolver { p in Int(p.title.split(separator: " ")[1])! <= 6 ? .failed : .found(D.track(p.artist, p.title)) }
+        await #expect(throws: RAIdioError.spotifyBusy) {
+            _ = try await Self.agent(provider, resolver: busy).propose(prompt: "x", targetCount: 8)
+        }
+        // Exactly half failing still shows what was found.
+        let half = FakeResolver { p in Int(p.title.split(separator: " ")[1])! <= 5 ? .failed : .found(D.track(p.artist, p.title)) }
+        let result = try await Self.agent(provider, resolver: half).propose(prompt: "x", targetCount: 8)
+        #expect(result.tracks.count == 5)
+    }
+
+    @Test func nothingFoundIsNoMatches() async throws {
+        let provider = FakeProvider { _, _ in Self.picksTurn(Self.picks(4)) }
+        await #expect(throws: RAIdioError.noMatches) {
+            _ = try await Self.agent(provider, resolver: FakeResolver { _ in .miss }).propose(prompt: "x", targetCount: 3)
+        }
+    }
+
+    // MARK: Tools
+
+    @Test func myLastFMToolsNeedAUsername() async throws {
+        func names(username: String?, lastFM: (any RAIdioLastFM)?) async throws -> Set<String> {
+            let provider = FakeProvider { _, _ in Self.picksTurn(Self.picks(2)) }
+            _ = try await Self.agent(provider, lastFM: lastFM, username: username).propose(prompt: "x", targetCount: 1)
+            return Set(provider.calls.value[0].tools.map(\.name))
+        }
+        let all: Set = ["similar_artists", "similar_tracks", "tag_top_tracks", "my_lastfm_top_artists",
+                        "my_lastfm_recent_tracks", "my_lastfm_loved_tracks", "submit_picks"]
+        #expect(try await names(username: "listener", lastFM: FakeLastFM()) == all)
+        #expect(try await names(username: nil, lastFM: FakeLastFM()) == ["similar_artists", "similar_tracks", "tag_top_tracks", "submit_picks"])
+        #expect(try await names(username: "  ", lastFM: FakeLastFM()) == ["similar_artists", "similar_tracks", "tag_top_tracks", "submit_picks"])
+        // No Last.fm key at all: only the picks tool.
+        #expect(try await names(username: "listener", lastFM: nil) == ["submit_picks"])
+    }
+
+    @Test func toolCallsAreAnsweredFromLastFM() async throws {
+        let provider = FakeProvider { n, _ in
+            n == 1 ? .toolCalls([ToolCall(id: "c1", name: "similar_artists", arguments: ["name": "Portishead"])])
+                   : Self.picksTurn(Self.picks(2))
+        }
+        _ = try await Self.agent(provider).propose(prompt: "x", targetCount: 1)
+        let second = provider.calls.value[1].messages
+        guard case .toolResult(let id, let name, let content) = second.last! else { Issue.record("expected a tool result"); return }
+        #expect(id == "c1")
+        #expect(name == "similar_artists")
+        #expect(content.contains("Massive Attack"))
+    }
+
+    @Test func aFailingToolAnswersWithAnErrorAndTheLoopGoesOn() async throws {
+        let provider = FakeProvider { n, _ in
+            n == 1 ? .toolCalls([ToolCall(id: "c1", name: "similar_artists", arguments: ["name": "X"]),
+                                 ToolCall(id: "c2", name: "no_such_tool", arguments: [:])])
+                   : Self.picksTurn(Self.picks(2))
+        }
+        let result = try await Self.agent(provider, lastFM: FakeLastFM(fail: true)).propose(prompt: "x", targetCount: 1)
+        #expect(result.tracks.count == 1)
+        let results = provider.calls.value[1].messages.suffix(2)
+        #expect(results.count == 2)
+        #expect(results.allSatisfy { if case .toolResult = $0 { true } else { false } })
+    }
+
+    @Test func toolLoopStopsAfterEightTurns() async throws {
+        let provider = FakeProvider { _, _ in .toolCalls([ToolCall(id: UUID().uuidString, name: "similar_artists", arguments: ["name": "A"])]) }
+        await #expect(throws: RAIdioError.tooManySteps) {
+            _ = try await Self.agent(provider).propose(prompt: "x", targetCount: 5)
+        }
+        #expect(provider.calls.value.count == 8)
+    }
+
+    @Test func aTextReplyIsNudgedAndCountsAsATurn() async throws {
+        let provider = FakeProvider { n, _ in n == 1 ? .text("Here are some ideas...") : Self.picksTurn(Self.picks(2)) }
+        _ = try await Self.agent(provider).propose(prompt: "x", targetCount: 1)
+        #expect(provider.calls.value.count == 2)
+        guard case .user(let nudge) = provider.calls.value[1].messages.last! else { Issue.record("expected a nudge"); return }
+        #expect(nudge == RAIdioPrompts.nudge)
+    }
+
+    // MARK: Keys and the guard
+
+    @Test func noKeyThrowsNoKey() async throws {
+        let agent = RAIdioAgent(makeProvider: { _ in throw RAIdioError.noKey }, lastFM: { nil }, lastfmUsername: { nil },
+                                resolver: FakeResolver(), playlists: FakeWriter(), spotifyNames: { [] })
+        await #expect(throws: RAIdioError.noKey) { _ = try await agent.propose(prompt: "x") }
+    }
+
+    @Test func aSpotifyLinkInThePromptIsNeverSent() async throws {
+        let stub = Stub()
+        stub.handler = { req in (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data()) }
+        let agent = RAIdioAgent(makeProvider: { checker in
+                                    try LLMProviders.make(kind: .anthropic, model: "", compatibleBaseURL: nil,
+                                                          key: { _ in D.fakeKey }, checker: checker, session: stub.session)
+                                }, lastFM: { nil }, lastfmUsername: { nil },
+                                resolver: FakeResolver(), playlists: FakeWriter(), spotifyNames: { [] })
+        await #expect(throws: RAIdioError.blockedSpotifyData) {
+            _ = try await agent.propose(prompt: "like https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M")
+        }
+        #expect(stub.requests.isEmpty)
+    }
+
+    /// End to end through the real Anthropic provider and guard: songs Spotify found carry
+    /// Spotify's spelling, and refining still works because those names came from the model.
+    @Test func refineThroughTheRealGuard() async throws {
+        let stub = Stub()
+        let turn = LockedBox(0)
+        stub.handler = { req in
+            turn.mutate { $0 += 1 }
+            let picks = #"{"type":"message","role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_\#(turn.value)","name":"submit_picks","input":{"summary":"Fog","picks":[{"artist":"Portishead","title":"Wandering star"},{"artist":"Lamb","title":"Gorecki"}]}}]}"#
+            return (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(picks.utf8))
+        }
+        // Spotify answers with its own capitalisation; the library holds unrelated names too.
+        let resolver = FakeResolver { p in .found(D.track(p.artist, p.title == "Wandering star" ? "Wandering Star" : p.title)) }
+        let agent = RAIdioAgent(makeProvider: { checker in
+                                    try LLMProviders.make(kind: .anthropic, model: "", compatibleBaseURL: nil,
+                                                          key: { _ in D.fakeKey }, checker: checker, session: stub.session)
+                                }, lastFM: { nil }, lastfmUsername: { nil },
+                                resolver: resolver, playlists: FakeWriter(),
+                                spotifyNames: { ["Secret Library Song", "Tool", "Air"] })
+        let first = try await agent.propose(prompt: "foggy morning", targetCount: 2)
+        #expect(first.tracks.map(\.name) == ["Wandering Star", "Gorecki"])
+        let second = try await agent.refine("more Portishead-adjacent")
+        #expect(second.tracks.count == 2)
+        #expect(stub.requests.count == 2)
+        let body = String(decoding: StubURLProtocol.body(of: stub.requests[1]), as: UTF8.self)
+        #expect(body.contains("more Portishead-adjacent"))
+        #expect(!body.contains("Secret Library Song"))
+        #expect(!body.contains("spotify:"))
+    }
+
+    // MARK: Summary and save
+
+    @Test func anEmptySummaryFallsBackToThePrompt() async throws {
+        let provider = FakeProvider { _, _ in Self.picksTurn(Self.picks(2), summary: "  ") }
+        let result = try await Self.agent(provider).propose(prompt: "  Rainy Sunday cooking  ", targetCount: 1)
+        #expect(result.summary == "Rainy Sunday cooking")
+    }
+
+    @Test func saveCreatesAPrivatePlaylistWithTheTracks() async throws {
+        let provider = FakeProvider { _, _ in Self.picksTurn(Self.picks(4)) }
+        let writer = FakeWriter()
+        let agent = Self.agent(provider, writer: writer)
+        let result = try await agent.propose(prompt: "x", targetCount: 3)
+        let playlist = try await agent.save(name: "Rainy kitchen")
+        #expect(playlist.id == "new1")
+        #expect(writer.created.value.count == 1)
+        #expect(writer.created.value[0].name == "Rainy kitchen")
+        #expect(writer.created.value[0].isPublic == false)
+        #expect(writer.added.value == [result.tracks.map(\.uri)])
+    }
+
+    @Test func saveWithNothingProposedThrows() async throws {
+        let agent = Self.agent(FakeProvider { _, _ in .text("") })
+        await #expect(throws: RAIdioError.nothingToSave) { _ = try await agent.save(name: "x") }
+    }
+
+    @Test func disclosureAcceptancePersistsInSettings() throws {
+        let name = "RAIdioAgentTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        var settings = Settings(defaults: defaults)
+        #expect(settings.raidioDisclosureAccepted == false)
+        settings.raidioDisclosureAccepted = true
+        #expect(Settings(defaults: defaults).raidioDisclosureAccepted == true)
+    }
+}

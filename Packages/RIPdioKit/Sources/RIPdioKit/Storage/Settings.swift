@@ -27,6 +27,7 @@ public struct Settings: @unchecked Sendable {
         static let autoPlay = "autoPlay"
         static let adventurousness = "adventurousness"
         static let appearance = "appearance"
+        static let raidioDisclosureAccepted = "raidioDisclosureAccepted"
     }
 
     public var lastfmUsername: String? {
@@ -62,5 +63,11 @@ public struct Settings: @unchecked Sendable {
     public var appearance: AppearanceMode {
         get { defaults.string(forKey: Key.appearance).flatMap(AppearanceMode.init(rawValue:)) ?? .light }
         set { defaults.set(newValue.rawValue, forKey: Key.appearance) }
+    }
+
+    /// True once the user has read rAIdio's first-use note about what goes to their AI provider.
+    public var raidioDisclosureAccepted: Bool {
+        get { defaults.bool(forKey: Key.raidioDisclosureAccepted) }
+        set { defaults.set(newValue, forKey: Key.raidioDisclosureAccepted) }
     }
 }

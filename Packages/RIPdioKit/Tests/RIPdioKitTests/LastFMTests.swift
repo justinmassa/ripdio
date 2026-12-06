@@ -144,4 +144,16 @@ import Testing
         let lfm = LastFM(apiKey: "k", session: stub.session)
         await #expect(throws: DiscoveryError.network) { _ = try await lfm.chartTopArtists(limit: 1) }
     }
+
+    @Test func tagTopTracksUsesTheTagMethod() async throws {
+        let (lfm, stub) = rig { _ in
+            #"{"tracks":{"track":[{"name":"Glory Box","artist":{"name":"Portishead","mbid":""}},{"name":"Teardrop","artist":{"name":"Massive Attack"}}]}}"#
+        }
+        let out = try await lfm.tagTopTracks("trip-hop", limit: 2)
+        #expect(out == [LFTrack(artist: "Portishead", name: "Glory Box"), LFTrack(artist: "Massive Attack", name: "Teardrop")])
+        let q = Self.q(try #require(stub.requests.first))
+        #expect(q["method"] == "tag.gettoptracks")
+        #expect(q["tag"] == "trip-hop")
+        #expect(q["limit"] == "2")
+    }
 }

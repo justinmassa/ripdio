@@ -67,6 +67,8 @@ final class AppModel {
     let discovery: DiscoveryModel
     /// Builds artist stations, You FM and AutoPlay (the queue's refills and the Stations screen).
     let stationBuilder: StationBuilder
+    /// The rAIdio panel: its agent, the current list and the first-use disclosure.
+    let raidio: RAIdioPanelModel
     var route: Route = .home
     private(set) var backStack: [Route] = []
     private(set) var forwardStack: [Route] = []
@@ -120,7 +122,8 @@ final class AppModel {
     private init(api: SpotifyAPI, catalog: (any CatalogAPI)? = nil, engine: any PlaybackEngine,
                  coordinator: PlaybackCoordinator, auth: SpotifyAuth?, configured: Bool, preview: Bool,
                  artLoader: ArtDataLoader? = nil, discovery: (LibraryStore) -> DiscoveryModel,
-                 stations: (LibraryStore) -> StationBuilder) {
+                 stations: (LibraryStore) -> StationBuilder,
+                 raidio: (LibraryStore) -> RAIdioPanelModel) {
         self.api = api
         let catalog = catalog ?? api
         self.catalog = catalog
@@ -129,6 +132,7 @@ final class AppModel {
         self.discovery = discovery(library)
         let builder = stations(library)
         self.stationBuilder = builder
+        self.raidio = raidio(library)
         let settings = Settings()
         self.adventurousness = settings.adventurousness
         self.autoPlay = settings.autoPlay
@@ -170,7 +174,8 @@ final class AppModel {
                         },
                         stations: { library in
                             liveStations(api: api, library: library, limiter: limiter, resolver: resolver)
-                        })
+                        },
+                        raidio: { library in liveRAIdio(api: api, library: library, resolver: resolver) })
     }
 
     // MARK: - Lifecycle
@@ -345,7 +350,8 @@ extension AppModel {
                              coordinator: coordinator, auth: nil, configured: true, preview: true,
                              artLoader: PreviewCatalog.artLoader,
                              discovery: { _ in PreviewDiscovery.model(directory: dir) },
-                             stations: { _ in PreviewStations.builder() })
+                             stations: { _ in PreviewStations.builder() },
+                             raidio: { _ in PreviewRAIdio.panel() })
         model.userName = "Preview User"
         model.userID = PreviewCatalog.userID
         model.blurSource = .mesh(previewColors)

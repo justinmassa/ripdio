@@ -44,6 +44,10 @@ public actor LastFM {
         try await albums("tag.gettopalbums", ["tag": tag, "limit": "\(limit)"], list: "albums")
     }
 
+    public func tagTopTracks(_ tag: String, limit: Int) async throws -> [LFTrack] {
+        try await tracks("tag.gettoptracks", ["tag": tag, "limit": "\(limit)"], list: "tracks")
+    }
+
     public func chartTopArtists(limit: Int) async throws -> [LFArtist] {
         try await artists("chart.gettopartists", ["limit": "\(limit)"], list: "artists")
     }
