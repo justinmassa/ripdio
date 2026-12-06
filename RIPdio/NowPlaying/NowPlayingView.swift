@@ -67,6 +67,12 @@ private struct ArtColumn: View {
 
     private var title: String { coordinator.nowPlaying?.name ?? coordinator.queue.current?.title ?? "" }
 
+    /// Linked names while Spotify's track is known; the queue's plain subtitle until then.
+    private var artistText: Text {
+        if let track = coordinator.nowPlaying, !track.artists.isEmpty { return Text(ArtistLinks.text(track.artists)) }
+        return Text(artist)
+    }
+
     private var artist: String {
         if let track = coordinator.nowPlaying { return track.artists.map(\.name).joined(separator: ", ") }
         return coordinator.queue.current?.subtitle ?? ""
@@ -81,9 +87,11 @@ private struct ArtColumn: View {
                 .font(.system(size: 17))
                 .foregroundStyle(.white)
                 .padding(.top, 22)
-            Text(artist)
+            artistText
                 .font(.system(size: 13))
                 .foregroundStyle(.white.opacity(0.6))
+                .artistLinkColor(.white.opacity(0.6))
+                .artistLinkHandler(model) { model.showNowPlaying = false }
                 .padding(.top, 4)
             HStack(spacing: 26) {
                 shuffleButton

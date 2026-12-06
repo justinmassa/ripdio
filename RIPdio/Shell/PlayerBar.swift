@@ -72,6 +72,8 @@ struct PlayerBar: View {
                 Text(titleLine(track))
                     .font(.system(size: 14))
                     .foregroundStyle(.white)
+                    .artistLinkColor(.white)
+                    .artistLinkHandler(model) { model.showNowPlaying = false }
                     .lineLimit(1)
                     .truncationMode(.tail)
                 HStack(spacing: 12) {
@@ -100,9 +102,10 @@ struct PlayerBar: View {
         }
     }
 
-    private func titleLine(_ track: Track) -> String {
-        let artist = track.artists.map(\.name).joined(separator: ", ")
-        return artist.isEmpty ? track.name : "\(track.name) \u{2014} \(artist)"
+    /// "Song — Artist", each artist name opening that artist's page.
+    private func titleLine(_ track: Track) -> AttributedString {
+        guard !track.artists.isEmpty else { return AttributedString(track.name) }
+        return AttributedString("\(track.name) \u{2014} ") + ArtistLinks.text(track.artists)
     }
 
     private var shuffleButton: some View {

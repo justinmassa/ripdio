@@ -45,6 +45,8 @@ struct TrackRow: View {
                 Text(subtitle)
                     .font(.system(size: 12))
                     .foregroundStyle(Color.rdio(.textSecondary))
+                    .artistLinkColor(Color.rdio(.textSecondary))
+                    .artistLinkHandler(model)
             }
             .lineLimit(1)
             Spacer(minLength: 16)
@@ -81,11 +83,11 @@ struct TrackRow: View {
         }
     }
 
-    /// "Artist – Album" with Rdio's en dash; just the artist on an album's own page.
-    private var subtitle: String {
-        let artist = track.artists.map(\.name).joined(separator: ", ")
-        guard showAlbum, let album = track.album else { return artist }
-        return "\(artist)  \u{2013}  \(album.name)"
+    /// "Artist – Album" with Rdio's en dash; just the artist on an album's own page. Each artist
+    /// name opens that artist's page.
+    private var subtitle: AttributedString {
+        guard showAlbum, let album = track.album else { return ArtistLinks.text(track.artists) }
+        return ArtistLinks.text(track.artists, suffix: "  \u{2013}  \(album.name)")
     }
 }
 
