@@ -99,7 +99,7 @@ private struct FavoritesToolbar: View {
             }
             .padding(.horizontal, 9)
             .frame(width: 190, height: 26)
-            .background(Capsule().fill(Color.white))
+            .background(Capsule().fill(ShellColor.field))
             .overlay(Capsule().strokeBorder(ShellColor.controlBorder, lineWidth: 1))
             if tab == .albumsAndSongs {
                 Segmented(options: [("", "square.grid.2x2.fill"), ("", "list.bullet")], selected: grid ? 0 : 1) {
@@ -137,11 +137,11 @@ struct Segmented: View {
                         if let s = o.symbol { Image(systemName: s).font(.system(size: 11)) }
                         else { Text(o.title).font(.system(size: 13)) }
                     }
-                    .foregroundStyle(i == selected ? Color(RdioTheme.Color.accent) : Color(RdioTheme.Color.textPrimary))
+                    .foregroundStyle(i == selected ? Color.rdio(.accent) : Color.rdio(.textPrimary))
                     .padding(.horizontal, o.symbol == nil ? 12 : 10)
                     .frame(height: 28)
                     .background {
-                        if i == selected { Color(KitColor(hex: "#e3e8eb")) } else { BorderedFill() }
+                        if i == selected { ShellColor.pressed } else { BorderedFill() }
                     }
                     .contentShape(Rectangle())
                 }
@@ -171,19 +171,19 @@ private struct AlbumListRow: View {
             }
             .frame(width: 50, height: 50)
             VStack(alignment: .leading, spacing: 2) {
-                Text(album.name).font(.system(size: 15)).foregroundStyle(Color(RdioTheme.Color.textPrimary))
+                Text(album.name).font(.system(size: 15)).foregroundStyle(Color.rdio(.textPrimary))
                 Text(album.artists.map(\.name).joined(separator: ", "))
-                    .font(.system(size: 12)).foregroundStyle(Color(RdioTheme.Color.textSecondary))
+                    .font(.system(size: 12)).foregroundStyle(Color.rdio(.textSecondary))
             }
             .lineLimit(1)
             Spacer()
             Text(Durations.songs(album.totalTracks))
-                .font(.system(size: 13)).foregroundStyle(Color(RdioTheme.Color.textSecondary))
+                .font(.system(size: 13)).foregroundStyle(Color.rdio(.textSecondary))
             HeartButton(saved: model.library.isSaved(album.uri)) { model.toggleFavorite(.album(album)) }
             PlusMenuButton(model: model, target: .album(album))
         }
         .frame(height: RdioTheme.Metric.trackRowHeight)
-        .overlay(alignment: .bottom) { Color(RdioTheme.Color.hairline).frame(height: 1) }
+        .overlay(alignment: .bottom) { Color.rdio(.hairline).frame(height: 1) }
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture { model.open(.album(album)) }

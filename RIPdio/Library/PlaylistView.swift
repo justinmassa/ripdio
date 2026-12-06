@@ -103,7 +103,7 @@ struct PlaylistView: View {
         HStack(spacing: 14) {
             Text("Spotify doesn\u{2019}t let other apps open this playlist.")
                 .font(.system(size: 13))
-                .foregroundStyle(Color(RdioTheme.Color.textSecondary))
+                .foregroundStyle(Color.rdio(.textSecondary))
             RdioButton(title: "Open in Spotify") { model.openInSpotify("spotify:playlist:\(id)") }
         }
         .padding(.vertical, 24)

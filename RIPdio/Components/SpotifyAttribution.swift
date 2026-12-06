@@ -4,12 +4,17 @@ import RIPdioKit
 
 /// Spotify's full logo plus an "Open in Spotify" link, on album, artist and playlist headers and
 /// in now playing. Spotify's rules: full logo (icon and wordmark), at least 70pt wide, clear space
-/// of half the icon height, never recolored: black on RIPdio's white pages, white over dark art.
+/// of half the icon height, never recolored: black on light pages, the white monochrome logo on
+/// dark-mode pages and over dark art.
 struct SpotifyAttribution: View {
-    enum Background { case light, dark }
+    /// `.page` follows the page's appearance; `.dark` is for surfaces dark in both modes.
+    enum Background { case page, dark }
 
     let uri: String
-    var background: Background = .light
+    var background: Background = .page
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var onLight: Bool { background == .page && colorScheme == .light }
 
     /// The SVG is 823x225; 80pt wide keeps the icon about 20pt tall, above the 70pt minimum width.
     static let logoWidth: CGFloat = 80
@@ -17,7 +22,7 @@ struct SpotifyAttribution: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(background == .light ? "SpotifyLogoBlack" : "SpotifyLogoWhite")
+            Image(onLight ? "SpotifyLogoBlack" : "SpotifyLogoWhite")
                 .resizable()
                 .aspectRatio(contentMode: .fit)
                 .frame(width: Self.logoWidth, height: Self.logoHeight)
@@ -26,7 +31,7 @@ struct SpotifyAttribution: View {
             if let url = SpotifyLink.url(for: uri) {
                 Link("Open in Spotify", destination: url)
                     .font(.system(size: 12))
-                    .foregroundStyle(background == .light ? Color(RdioTheme.Color.accent) : .white)
+                    .foregroundStyle(background == .page ? Color.rdio(.accent) : .white)
             }
         }
         .fixedSize()

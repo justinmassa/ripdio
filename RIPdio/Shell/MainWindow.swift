@@ -26,7 +26,7 @@ struct MainWindow: View {
         .overlay { ActionMenuHost(model: model) }
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 940, minHeight: 600)
-        .background(Color(RdioTheme.Color.page))
+        .background(Color.rdio(.page))
         .background(WindowConfigurator())
         .environment(\.artDataLoader, model.artLoader)
         .task { model.start() }
@@ -72,7 +72,7 @@ private struct ContentArea: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(RdioTheme.Color.page))
+        .background(Color.rdio(.page))
     }
 }
 
@@ -100,7 +100,7 @@ struct RoutePlaceholder: View {
         VStack(alignment: .leading, spacing: 18) {
             Text(model.route.title)
                 .font(.system(size: 22, weight: .light))
-                .foregroundStyle(Color(RdioTheme.Color.textPrimary))
+                .foregroundStyle(Color.rdio(.textPrimary))
             if !model.isSpotifyConfigured {
                 SetUpSpotifyNote { model.navigate(.settings) }
             }
@@ -121,11 +121,11 @@ private struct SetUpSpotifyNote: View {
         HStack(spacing: 12) {
             Text("RIPdio plays music through your Spotify account.")
                 .font(.system(size: 13))
-                .foregroundStyle(Color(RdioTheme.Color.textSecondary))
+                .foregroundStyle(Color.rdio(.textSecondary))
             Button(action: open) {
                 Text("Set up Spotify")
                     .font(.system(size: 12))
-                    .foregroundStyle(Color(RdioTheme.Color.textPrimary))
+                    .foregroundStyle(Color.rdio(.textPrimary))
                     .padding(.horizontal, 10)
                     .frame(height: 26)
                     .background(BorderedFill().clipShape(RoundedRectangle(cornerRadius: 4)))
@@ -145,7 +145,7 @@ private struct ErrorStrip: View {
         HStack(spacing: 12) {
             Text(error.message)
                 .font(.system(size: 12))
-                .foregroundStyle(Color(RdioTheme.Color.textPrimary))
+                .foregroundStyle(Color.rdio(.textPrimary))
             if let title = error.actionTitle {
                 Button(title, action: action)
                     .buttonStyle(.link)
@@ -165,8 +165,8 @@ private struct ErrorStrip: View {
         }
         .padding(.horizontal, 40)
         .frame(height: 32)
-        .background(Color(KitColor(hex: "#f2f4f5")))
-        .overlay(alignment: .bottom) { Color(RdioTheme.Color.hairline).frame(height: 1) }
+        .background(ShellColor.strip)
+        .overlay(alignment: .bottom) { Color.rdio(.hairline).frame(height: 1) }
     }
 }
 
@@ -184,10 +184,11 @@ struct WindowConfigurator: NSViewRepresentable {
             observers.forEach(NotificationCenter.default.removeObserver)
             observers = []
             guard let window else { return }
+            AppearanceController.shared.start()
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.styleMask.insert(.fullSizeContentView)
-            window.backgroundColor = .white
+            window.backgroundColor = .rdio(.page)
             window.title = "RIPdio"
             let names: [Notification.Name] = [NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification,
                                               NSWindow.didExitFullScreenNotification, NSWindow.didBecomeKeyNotification,

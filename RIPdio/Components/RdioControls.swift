@@ -32,7 +32,7 @@ struct RdioButtonLabel: View {
                 Image(systemName: Icons.caret).font(.system(size: 7, weight: .bold))
             }
         }
-        .foregroundStyle(Color(RdioTheme.Color.textPrimary))
+        .foregroundStyle(Color.rdio(.textPrimary))
         .padding(.horizontal, 10)
         .frame(height: 28)
         .background(BorderedFill().clipShape(RoundedRectangle(cornerRadius: 3)))
@@ -47,7 +47,7 @@ struct SectionLabel: View {
     var body: some View {
         Text(text.uppercased())
             .font(.system(size: RdioTheme.Metric.sectionHeaderSize))
-            .foregroundStyle(Color(RdioTheme.Color.textSecondary))
+            .foregroundStyle(Color.rdio(.textSecondary))
     }
 }
 
@@ -69,7 +69,8 @@ struct HeartButton: View {
     }
 }
 
-/// White play circle with a blue triangle (hover on tiles and rows).
+/// White play circle with a blue triangle (hover on tiles and rows). Fixed colors: it reads as a
+/// white button in both light and dark mode.
 struct PlayCircle: View {
     var size: CGFloat = 36
     var outlined = false
@@ -77,7 +78,7 @@ struct PlayCircle: View {
     var body: some View {
         ZStack {
             Circle().fill(Color.white)
-            if outlined { Circle().strokeBorder(Color(RdioTheme.Color.hairline), lineWidth: 1) }
+            if outlined { Circle().strokeBorder(Color.rdio(.hairline), lineWidth: 1) }
             Image(systemName: Icons.play)
                 .font(.system(size: size * 0.36))
                 .foregroundStyle(Color(RdioTheme.Color.accent))

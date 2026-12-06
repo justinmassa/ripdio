@@ -1,5 +1,16 @@
 import Foundation
 
+/// Light (classic Rdio, the default), dark, or follow macOS.
+public enum AppearanceMode: String, CaseIterable, Sendable {
+    case system, light, dark
+
+    /// The DEBUG `-RIPdioAppearance dark|light|system` launch argument, for screenshots.
+    public static func launchOverride(in arguments: [String]) -> AppearanceMode? {
+        guard let i = arguments.firstIndex(of: "-RIPdioAppearance"), i + 1 < arguments.count else { return nil }
+        return AppearanceMode(rawValue: arguments[i + 1])
+    }
+}
+
 /// Non-secret preferences, UserDefaults-backed. Secrets belong in `KeychainStore`.
 public struct Settings: @unchecked Sendable {
     private let defaults: UserDefaults
@@ -15,6 +26,7 @@ public struct Settings: @unchecked Sendable {
         static let compatibleBaseURL = "compatibleBaseURL"
         static let autoPlay = "autoPlay"
         static let adventurousness = "adventurousness"
+        static let appearance = "appearance"
     }
 
     public var lastfmUsername: String? {
@@ -45,5 +57,10 @@ public struct Settings: @unchecked Sendable {
     public var adventurousness: Double {
         get { defaults.object(forKey: Key.adventurousness) as? Double ?? 0.5 }
         set { defaults.set(newValue, forKey: Key.adventurousness) }
+    }
+
+    public var appearance: AppearanceMode {
+        get { defaults.string(forKey: Key.appearance).flatMap(AppearanceMode.init(rawValue:)) ?? .light }
+        set { defaults.set(newValue.rawValue, forKey: Key.appearance) }
     }
 }

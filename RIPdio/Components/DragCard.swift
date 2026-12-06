@@ -14,20 +14,20 @@ struct DragCard: View {
             ArtImage(url: artURL).frame(width: 50, height: 50)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.system(size: 14))
-                    .foregroundStyle(Color(RdioTheme.Color.textPrimary))
+                    .foregroundStyle(Color.rdio(.textPrimary))
                 Text(subtitle).font(.system(size: 12))
-                    .foregroundStyle(Color(RdioTheme.Color.textSecondary))
+                    .foregroundStyle(Color.rdio(.textSecondary))
             }
             .lineLimit(1)
             Spacer(minLength: 24)
             if let count {
                 Text(count).font(.system(size: 12))
-                    .foregroundStyle(Color(RdioTheme.Color.textSecondary))
+                    .foregroundStyle(Color.rdio(.textSecondary))
             }
         }
         .padding(8)
         .frame(width: 320)
-        .background(Color.white.opacity(0.82))
-        .overlay(Rectangle().strokeBorder(Color(RdioTheme.Color.hairline), lineWidth: 1))
+        .background(ShellColor.popover.opacity(0.82))
+        .overlay(Rectangle().strokeBorder(Color.rdio(.hairline), lineWidth: 1))
     }
 }

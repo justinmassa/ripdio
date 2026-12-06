@@ -11,7 +11,7 @@ struct ArtImage: View {
 
     var body: some View {
         ZStack {
-            Color(RdioTheme.Color.hairline)
+            Color.rdio(.hairline)
             if let image = image ?? url.flatMap(ArtMemoryCache.shared.image) {
                 Image(nsImage: image)
                     .resizable()

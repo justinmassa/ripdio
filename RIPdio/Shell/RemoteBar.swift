@@ -10,10 +10,10 @@ struct RemoteBar: View {
         HStack(spacing: 10) {
             Image(systemName: Icons.remote)
                 .font(.system(size: 14))
-                .foregroundStyle(Color(RdioTheme.Color.textSecondary))
+                .foregroundStyle(Color.rdio(.textSecondary))
             Text("Playing on \(deviceName)")
                 .font(.system(size: 13))
-                .foregroundStyle(Color(RdioTheme.Color.textPrimary))
+                .foregroundStyle(Color.rdio(.textPrimary))
                 .lineLimit(1)
             Spacer(minLength: 12)
             Button(action: playHere) {
@@ -25,7 +25,7 @@ struct RemoteBar: View {
                     .padding(.horizontal, 12)
                     .frame(height: 26)
                     .background(
-                        LinearGradient(colors: [ShellColor.blueButtonTop, Color(RdioTheme.Color.accent)],
+                        LinearGradient(colors: [ShellColor.blueButtonTop, Color.rdio(.accent)],
                                        startPoint: .top, endPoint: .bottom),
                         in: RoundedRectangle(cornerRadius: 4))
                     .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(ShellColor.blueButtonBorder, lineWidth: 1))
@@ -36,7 +36,7 @@ struct RemoteBar: View {
         .padding(.horizontal, 30)
         .frame(height: 42)
         .frame(maxWidth: .infinity)
-        .background(Color(RdioTheme.Color.toolbar))
+        .background(Color.rdio(.toolbar))
         .overlay(alignment: .top) { ShellColor.toolbarHairline.frame(height: 1) }
     }
 }

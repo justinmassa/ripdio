@@ -25,11 +25,11 @@ struct CatalogHeader<Art: View, Buttons: View>: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
                         .font(.system(size: 28, weight: .light))
-                        .foregroundStyle(Color(RdioTheme.Color.textPrimary))
+                        .foregroundStyle(Color.rdio(.textPrimary))
                         .lineLimit(2)
                     Text(byline)
                         .font(.system(size: 20, weight: .light))
-                        .foregroundStyle(Color(RdioTheme.Color.textSecondary))
+                        .foregroundStyle(Color.rdio(.textSecondary))
                         .lineLimit(1)
                         .onTapGesture { onByline?() }
                         .onHover { inside in
@@ -39,7 +39,7 @@ struct CatalogHeader<Art: View, Buttons: View>: View {
                     if let detail {
                         Text(detail)
                             .font(.system(size: 12))
-                            .foregroundStyle(Color(RdioTheme.Color.textSecondary))
+                            .foregroundStyle(Color.rdio(.textSecondary))
                             .padding(.top, 2)
                     }
                 }
@@ -55,13 +55,13 @@ struct CatalogHeader<Art: View, Buttons: View>: View {
                 if let stats {
                     Text(stats)
                         .font(.system(size: 13))
-                        .foregroundStyle(Color(RdioTheme.Color.textSecondary))
+                        .foregroundStyle(Color.rdio(.textSecondary))
                 }
             }
             .padding(.bottom, 14)
         }
         .padding(.top, 24)
-        .overlay(alignment: .bottom) { Color(RdioTheme.Color.hairline).frame(height: 1) }
+        .overlay(alignment: .bottom) { Color.rdio(.hairline).frame(height: 1) }
     }
 }
 
@@ -99,7 +99,7 @@ struct PageNote: View {
     var body: some View {
         Text(text)
             .font(.system(size: 13))
-            .foregroundStyle(Color(RdioTheme.Color.textSecondary))
+            .foregroundStyle(Color.rdio(.textSecondary))
             .padding(.vertical, 24)
     }
 }

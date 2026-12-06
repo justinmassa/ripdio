@@ -31,7 +31,7 @@ struct ArtistView: View {
                 ForEach(sections, id: \.title) { section in
                     Text(section.title)
                         .font(.system(size: 20, weight: .light))
-                        .foregroundStyle(Color(RdioTheme.Color.textPrimary))
+                        .foregroundStyle(Color.rdio(.textPrimary))
                         .padding(.top, 28)
                         .padding(.bottom, 16)
                     TileGrid {

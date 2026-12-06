@@ -45,7 +45,7 @@ struct PageTitle: View {
     var body: some View {
         Text(text)
             .font(.system(size: 22, weight: .light))
-            .foregroundStyle(Color(RdioTheme.Color.textPrimary))
+            .foregroundStyle(Color.rdio(.textPrimary))
             .padding(.top, 22)
             .padding(.bottom, 18)
     }

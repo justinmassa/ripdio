@@ -27,7 +27,7 @@ struct ShellToolbar: View {
         .background {
             ZStack(alignment: .bottom) {
                 WindowDragArea()
-                LinearGradient(colors: [Color(KitColor(hex: "#eceef1")), Color(RdioTheme.Color.toolbar)],
+                LinearGradient(colors: [ShellColor.toolbarTop, Color.rdio(.toolbar)],
                                startPoint: .top, endPoint: .bottom)
                     .allowsHitTesting(false)
                 ShellColor.toolbarHairline.frame(height: 1).allowsHitTesting(false)
@@ -71,7 +71,7 @@ struct ShellToolbar: View {
             TextField("", text: $model.searchText)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
-                .foregroundStyle(Color(RdioTheme.Color.textPrimary))
+                .foregroundStyle(Color.rdio(.textPrimary))
                 .focused($searchFocused)
                 .onSubmit {
                     model.submitSearch()
@@ -82,7 +82,7 @@ struct ShellToolbar: View {
         }
         .padding(.horizontal, 9)
         .frame(width: 250, height: 24)
-        .background(Capsule().fill(Color.white))
+        .background(Capsule().fill(ShellColor.field))
         .overlay(Capsule().strokeBorder(ShellColor.controlBorder, lineWidth: 1))
     }
 
@@ -95,11 +95,11 @@ struct ShellToolbar: View {
             HStack(spacing: 8) {
                 Text(model.userName ?? "Not signed in")
                     .font(.system(size: 13))
-                    .foregroundStyle(Color(RdioTheme.Color.textSecondary))
+                    .foregroundStyle(Color.rdio(.textSecondary))
                 ShellColor.controlBorder.frame(width: 1, height: 16)
                 Image(systemName: Icons.caret)
                     .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(Color(RdioTheme.Color.textSecondary))
+                    .foregroundStyle(Color.rdio(.textSecondary))
             }
             .contentShape(Rectangle())
         }
@@ -113,7 +113,7 @@ struct ShellToolbar: View {
         Button { model.navigate(.raidio) } label: {
             Image(systemName: Icons.sparkle)
                 .font(.system(size: 14))
-                .foregroundStyle(model.route == .raidio ? Color(RdioTheme.Color.accent) : ShellColor.controlIcon)
+                .foregroundStyle(model.route == .raidio ? Color.rdio(.accent) : ShellColor.controlIcon)
                 .frame(width: 26, height: 24)
                 .contentShape(Rectangle())
         }
@@ -124,10 +124,10 @@ struct ShellToolbar: View {
     }
 }
 
-/// Rdio's bordered-button fill: white fading to #f5f7fa.
+/// Rdio's bordered-button fill: white fading to #f5f7fa (a slate pair in dark mode).
 struct BorderedFill: View {
     var body: some View {
-        LinearGradient(colors: [.white, Color(KitColor(hex: "#f5f7fa"))], startPoint: .top, endPoint: .bottom)
+        LinearGradient(colors: [ShellColor.borderedTop, ShellColor.borderedBottom], startPoint: .top, endPoint: .bottom)
     }
 }
 

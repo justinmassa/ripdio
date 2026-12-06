@@ -29,7 +29,7 @@ struct TrackRow: View {
                 } else {
                     Text("\(number)")
                         .font(.system(size: 13).monospacedDigit())
-                        .foregroundStyle(Color(RdioTheme.Color.textSecondary))
+                        .foregroundStyle(Color.rdio(.textSecondary))
                 }
             }
             .frame(width: 44)
@@ -41,10 +41,10 @@ struct TrackRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.name)
                     .font(.system(size: 15))
-                    .foregroundStyle(isPlaying ? Color(RdioTheme.Color.accent) : Color(RdioTheme.Color.textPrimary))
+                    .foregroundStyle(isPlaying ? Color.rdio(.accent) : Color.rdio(.textPrimary))
                 Text(subtitle)
                     .font(.system(size: 12))
-                    .foregroundStyle(Color(RdioTheme.Color.textSecondary))
+                    .foregroundStyle(Color.rdio(.textSecondary))
             }
             .lineLimit(1)
             Spacer(minLength: 16)
@@ -56,7 +56,7 @@ struct TrackRow: View {
             }
             Text(Durations.short(track.durationMs))
                 .font(.system(size: 13).monospacedDigit())
-                .foregroundStyle(Color(RdioTheme.Color.textSecondary))
+                .foregroundStyle(Color.rdio(.textSecondary))
                 .frame(width: 44, alignment: .trailing)
             HeartButton(saved: model.library.isSaved(track.uri)) { model.toggleFavorite(.track(track)) }
                 .padding(.leading, 14)
@@ -65,7 +65,7 @@ struct TrackRow: View {
                 .padding(.trailing, 4)
         }
         .frame(height: RdioTheme.Metric.trackRowHeight)
-        .overlay(alignment: .bottom) { Color(RdioTheme.Color.hairline).frame(height: 1) }
+        .overlay(alignment: .bottom) { Color.rdio(.hairline).frame(height: 1) }
         .contentShape(Rectangle())
         .opacity(dimmed ? 0.45 : 1)
         .onHover { hover = $0 }
@@ -89,12 +89,12 @@ struct TrackRow: View {
     }
 }
 
-/// Track rows in a List: no insets, no separators (the row draws its own hairline), white.
+/// Track rows in a List: no insets, no separators (the row draws its own hairline), page color.
 extension View {
     func rdioListRow() -> some View {
         listRowInsets(EdgeInsets())
             .listRowSeparator(.hidden)
-            .listRowBackground(Color.white)
+            .listRowBackground(Color.rdio(.page))
     }
 
     func rdioList() -> some View {

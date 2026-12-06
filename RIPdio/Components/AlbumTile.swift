@@ -55,13 +55,13 @@ struct AlbumTile<Art: View>: View {
             }
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color(RdioTheme.Color.textPrimary))
+                .foregroundStyle(Color.rdio(.textPrimary))
                 .lineLimit(1)
                 .padding(.top, 8)
                 .onTapGesture { model.open(target) }
             Text(subtitle)
                 .font(.system(size: 12))
-                .foregroundStyle(Color(RdioTheme.Color.textSecondary))
+                .foregroundStyle(Color.rdio(.textSecondary))
                 .lineLimit(1)
                 .padding(.top, 2)
         }

@@ -19,7 +19,7 @@ struct PlusMenuButton: View {
                 Image(systemName: "plus").font(.system(size: 10, weight: .bold))
                 Image(systemName: Icons.caret).font(.system(size: 6, weight: .bold))
             }
-            .foregroundStyle(overArt ? Color(RdioTheme.Color.textPrimary) : ShellColor.controlIcon)
+            .foregroundStyle(overArt ? Color(RdioTheme.Color.textPrimary) : ShellColor.controlIcon)   // white pill over art: fixed
             .frame(width: 34, height: 20)
             .background {
                 if overArt {
@@ -178,10 +178,10 @@ private struct MenuRow: View {
                 Spacer(minLength: 8)
                 if submenu { Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)) }
             }
-            .foregroundStyle(lit ? Color.white : Color(RdioTheme.Color.textPrimary).opacity(enabled ? 1 : 0.4))
+            .foregroundStyle(lit ? Color.white : Color.rdio(.textPrimary).opacity(enabled ? 1 : 0.4))
             .padding(.horizontal, 14)
             .frame(height: Self.height)
-            .background(lit ? Color(RdioTheme.Color.accent) : .clear)
+            .background(lit ? Color.rdio(.accent) : .clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -192,8 +192,8 @@ private struct MenuRow: View {
 
 private extension View {
     func menuCard() -> some View {
-        background(Color.white)
-            .overlay(Rectangle().strokeBorder(ShellColor.toolbarHairline, lineWidth: 1))
+        background(ShellColor.popover)
+            .overlay(Rectangle().strokeBorder(ShellColor.controlBorder, lineWidth: 1))
             .compositingGroup()
             .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
     }

@@ -18,7 +18,7 @@ struct Sidebar: View {
                     ForEach(Self.primary, id: \.self) { row($0) }
                     Text("COLLECTION")
                         .font(.system(size: RdioTheme.Metric.sectionHeaderSize))
-                        .foregroundStyle(Color(RdioTheme.Color.textSecondary))
+                        .foregroundStyle(Color.rdio(.textSecondary))
                         .padding(.top, 22)
                         .padding(.bottom, 6)
                     row(.favorites)
@@ -37,7 +37,7 @@ struct Sidebar: View {
         }
         .frame(width: RdioTheme.Metric.sidebarWidth)
         .frame(maxHeight: .infinity)
-        .background(Color(RdioTheme.Color.page))
+        .background(Color.rdio(.sidebar))
     }
 
     private func row(_ route: Route) -> some View {
@@ -78,15 +78,15 @@ private struct SidebarRow: View {
                     Image(systemName: symbol)
                         .font(.system(size: 11))
                         .frame(width: 15)
-                        .foregroundStyle(selected ? Color(RdioTheme.Color.accent)
-                                                  : Color(RdioTheme.Color.textSecondary))
+                        .foregroundStyle(selected ? Color.rdio(.accent)
+                                                  : Color.rdio(.textSecondary))
                 }
                 Text(title)
                     .font(.system(size: size))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .foregroundStyle(selected ? Color(RdioTheme.Color.accent)
-                                              : Color(RdioTheme.Color.textPrimary))
+                    .foregroundStyle(selected ? Color.rdio(.accent)
+                                              : Color.rdio(.textPrimary))
                 Spacer(minLength: 0)
             }
             .frame(height: size >= 14 ? 25 : 22)
@@ -108,7 +108,7 @@ private struct PlaylistDropRow: View {
             model.navigate(.playlist(id: playlist.id))
         }
         .padding(.leading, 12)
-        .background(targeted ? Color(RdioTheme.Color.hairline) : .clear)
+        .background(targeted ? Color.rdio(.hairline) : .clear)
         .dropDestination(for: String.self) { items, _ in
             let uris = items.filter { $0.hasPrefix("spotify:") }
             guard playlist.editable, !uris.isEmpty else { return false }

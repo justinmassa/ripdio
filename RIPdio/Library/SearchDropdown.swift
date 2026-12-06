@@ -46,7 +46,7 @@ struct SearchDropdown: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 12)
                 .frame(height: 32)
-                .background(Color(RdioTheme.Color.accent))
+                .background(Color.rdio(.accent))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -68,8 +68,8 @@ struct SearchDropdown: View {
             }
         }
         .frame(width: Self.width)
-        .background(Color.white)
-        .overlay(Rectangle().strokeBorder(ShellColor.toolbarHairline, lineWidth: 1))
+        .background(ShellColor.popover)
+        .overlay(Rectangle().strokeBorder(ShellColor.controlBorder, lineWidth: 1))
         .compositingGroup()
         .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
     }
@@ -97,21 +97,21 @@ private struct SuggestionRow: View {
                 ArtImage(url: art).frame(width: 40, height: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color(RdioTheme.Color.textPrimary))
+                        .foregroundStyle(Color.rdio(.textPrimary))
                     Text(subtitle).font(.system(size: 12))
-                        .foregroundStyle(Color(RdioTheme.Color.textSecondary))
+                        .foregroundStyle(Color.rdio(.textSecondary))
                 }
                 .lineLimit(1)
                 Spacer(minLength: 8)
                 if let trailing {
                     Text(trailing).font(.system(size: 12).monospacedDigit())
-                        .foregroundStyle(Color(RdioTheme.Color.textSecondary))
+                        .foregroundStyle(Color.rdio(.textSecondary))
                 }
             }
             .padding(.horizontal, 10)
             .frame(height: 52)
-            .background(hover ? Color(KitColor(hex: "#f2f4f5")) : Color.white)
-            .overlay(alignment: .top) { Color(RdioTheme.Color.hairline).frame(height: 1) }
+            .background(hover ? ShellColor.popoverHover : ShellColor.popover)
+            .overlay(alignment: .top) { Color.rdio(.hairline).frame(height: 1) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
