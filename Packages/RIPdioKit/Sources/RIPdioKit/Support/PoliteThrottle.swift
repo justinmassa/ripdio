@@ -1,14 +1,19 @@
 import Foundation
 
+public typealias MusicBrainzThrottle = PoliteThrottle
+
 public enum MusicBrainz {
     /// MusicBrainz asks every client to identify itself; requests without this are throttled harder.
-    public static let userAgent = "RIPdio/\(RIPdioKit.version) ( https://github.com/ripdio )"
+    public static let userAgent = RIPdioKit.userAgent
 }
 
-/// Keeps MusicBrainz requests at least one second apart across everything in the app that calls it
-/// (blur art lookups, new releases). Production shares `.shared`; tests make their own.
-public actor MusicBrainzThrottle {
-    public static let shared = MusicBrainzThrottle()
+/// Keeps requests to one service at least `interval` apart across everything in the app that calls
+/// it. Production shares `.musicBrainz` and `.listenBrainz`; tests make their own.
+public actor PoliteThrottle {
+    public static let musicBrainz = PoliteThrottle()
+    public static let listenBrainz = PoliteThrottle()
+    /// The MusicBrainz throttle (blur art and new-release lookups).
+    public static var shared: PoliteThrottle { musicBrainz }
 
     private let interval: Duration
     private let sleep: @Sendable (Double) async -> Void

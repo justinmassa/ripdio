@@ -1,5 +1,24 @@
 import Foundation
 
+public enum DiscoveryError: Error, Equatable, Sendable {
+    case lastfmMissing
+    case lastfmKeyInvalid
+    case network
+    /// No ListenBrainz username (or token, for the calls that need one) is set up.
+    case listenBrainzMissing
+    /// ListenBrainz has no user with that name.
+    case listenBrainzUnknownUser
+    /// ListenBrainz hasn't finished computing this for the account yet (HTTP 204).
+    case listenBrainzNotReady
+    /// The AI assistant failed; the reason is carried along.
+    case ai(RAIdioError)
+    /// The AI assistant's terms haven't been accepted.
+    case aiNotAccepted
+    /// Some items couldn't be checked on Spotify (rate limit, network); these are the ones that
+    /// could. Show them, but don't cache them.
+    case partial([Album])
+}
+
 /// Trending's toggle: your own heavy rotation, or Last.fm's charts.
 public enum TrendingScope: String, Codable, CaseIterable, Sendable {
     case you, everyone

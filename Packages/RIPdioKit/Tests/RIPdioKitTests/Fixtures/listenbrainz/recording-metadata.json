@@ -1,0 +1,193 @@
+{
+ "5b44c236-cbb0-4e54-a8b1-c344b76e1b8f": {
+  "artist": {
+   "artist_credit_id": 81468,
+   "artists": [
+    {
+     "area": "United States",
+     "artist_mbid": "cbef45a9-7acb-4325-94c9-70081ac8d1b8",
+     "begin_year": 1977,
+     "gender": "Male",
+     "join_phrase": "",
+     "name": "Tycho",
+     "type": "Person"
+    }
+   ],
+   "name": "Tycho"
+  },
+  "recording": {
+   "first_release_date": "2013-10-14",
+   "length": 283636,
+   "name": "Awake"
+  },
+  "release": {
+   "album_artist_name": "Tycho",
+   "caa_id": 8490230955,
+   "caa_release_mbid": "0b2a9196-d842-4a2b-89ea-d77838789384",
+   "mbid": "d313ee0c-7d70-46f2-8ee7-226a48892f1a",
+   "name": "Awake",
+   "release_group_mbid": "b4eab0c5-3d27-411f-b2b7-a03a30ced66b",
+   "year": 2014
+  }
+ },
+ "72d364a2-3cfc-432d-8430-1b45efb99bca": {
+  "artist": {
+   "artist_credit_id": 3135511,
+   "artists": [
+    {
+     "area": "United Kingdom",
+     "artist_mbid": "9a709693-b4f8-4da9-8cc1-038c911a61be",
+     "begin_year": 1976,
+     "gender": "Male",
+     "join_phrase": " feat. ",
+     "name": "Bonobo",
+     "type": "Person"
+    },
+    {
+     "area": "United States",
+     "artist_mbid": "7a313730-0a45-46ae-9ac1-ee8ff700dd7c",
+     "begin_year": 1980,
+     "gender": "Male",
+     "join_phrase": "",
+     "name": "Miguel Atwood‐Ferguson",
+     "type": "Person"
+    }
+   ],
+   "name": "Bonobo feat. Miguel Atwood‐Ferguson"
+  },
+  "recording": {
+   "first_release_date": "2022-01-14",
+   "length": 108000,
+   "name": "Polyghost",
+   "url_rels": [
+    {
+     "type": "free streaming",
+     "url": "https://www.deezer.com/track/1514341882"
+    },
+    {
+     "type": "free streaming",
+     "url": "https://open.spotify.com/track/0JL9dXZ2tjMabWjVjeutKH"
+    },
+    {
+     "type": "free streaming",
+     "url": "https://bonobomusic.bandcamp.com/track/polyghost-feat-miguel-atwood-ferguson"
+    },
+    {
+     "type": "purchase for download",
+     "url": "https://bonobomusic.bandcamp.com/track/polyghost-feat-miguel-atwood-ferguson"
+    },
+    {
+     "type": "purchase for download",
+     "url": "https://music.apple.com/gb/song/1584968879"
+    },
+    {
+     "type": "streaming",
+     "url": "https://music.apple.com/gb/song/1584968879"
+    },
+    {
+     "type": "streaming",
+     "url": "https://open.qobuz.com/track/143116587"
+    },
+    {
+     "type": "purchase for download",
+     "url": "https://open.qobuz.com/track/143116587"
+    },
+    {
+     "type": "streaming",
+     "url": "https://tidal.com/track/200374009"
+    }
+   ]
+  },
+  "release": {
+   "album_artist_name": "Bonobo",
+   "caa_id": 32863383325,
+   "caa_release_mbid": "722da18d-325e-4751-a1cc-ca84621d468b",
+   "mbid": "722da18d-325e-4751-a1cc-ca84621d468b",
+   "name": "Fragments",
+   "release_group_mbid": "c0b8d15f-baed-499c-80d3-037325756e9c",
+   "year": 2022
+  }
+ },
+ "c38a92e1-8c57-45cf-a34c-6db24cdf3407": {
+  "artist": {
+   "artist_credit_id": 2845987,
+   "artists": [
+    {
+     "area": "Iceland",
+     "artist_mbid": "6655955b-1c1e-4bcb-84e4-81bcd9efab30",
+     "begin_year": 1986,
+     "gender": "Male",
+     "join_phrase": " feat. ",
+     "name": "Ólafur Arnalds",
+     "type": "Person"
+    },
+    {
+     "area": "United Kingdom",
+     "artist_mbid": "9a709693-b4f8-4da9-8cc1-038c911a61be",
+     "begin_year": 1976,
+     "gender": "Male",
+     "join_phrase": "",
+     "name": "Bonobo",
+     "type": "Person"
+    }
+   ],
+   "name": "Ólafur Arnalds feat. Bonobo"
+  },
+  "recording": {
+   "first_release_date": "2020-10-15",
+   "length": 226866,
+   "name": "Loom",
+   "url_rels": [
+    {
+     "type": "free streaming",
+     "url": "https://open.spotify.com/track/5U0XsJR7bapKoaJdneay2l"
+    },
+    {
+     "type": "streaming",
+     "url": "https://tidal.com/track/329648277"
+    },
+    {
+     "type": "purchase for download",
+     "url": "https://open.qobuz.com/track/390534639"
+    },
+    {
+     "type": "streaming",
+     "url": "https://music.apple.com/us/song/1714916994"
+    },
+    {
+     "type": "streaming",
+     "url": "https://tidal.com/track/496418850"
+    },
+    {
+     "type": "streaming",
+     "url": "https://open.qobuz.com/track/237985960"
+    },
+    {
+     "type": "purchase for download",
+     "url": "https://open.qobuz.com/track/237985960"
+    },
+    {
+     "type": "purchase for download",
+     "url": "https://music.apple.com/us/song/1714916994"
+    },
+    {
+     "type": "free streaming",
+     "url": "https://www.deezer.com/track/3827230361"
+    },
+    {
+     "type": "streaming",
+     "url": "https://open.qobuz.com/track/390534639"
+    }
+   ]
+  },
+  "release": {
+   "album_artist_name": "Ólafur Arnalds",
+   "caa_id": 27775829590,
+   "caa_release_mbid": "3fa5dfa6-f112-47f3-a880-f614a6f189f7",
+   "mbid": "b938ab38-0d0c-44c8-b683-089abf58ce09",
+   "name": "some kind of peace",
+   "release_group_mbid": "ad1b40f2-f1a0-450a-9f3e-0f092e397b05",
+   "year": 2020
+  }
+ }
+}

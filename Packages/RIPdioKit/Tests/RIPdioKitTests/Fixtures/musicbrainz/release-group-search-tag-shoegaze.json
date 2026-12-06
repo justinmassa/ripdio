@@ -1,0 +1,72 @@
+{
+ "created": "2026-12-06T14:53:46.104Z",
+ "count": 6936,
+ "offset": 0,
+ "release-groups": [
+  {
+   "id": "9af6e1c8-3dda-3c7b-8854-74c0f903978e",
+   "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+   "score": 100,
+   "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+   "artist-credit-id": "8d72918b-2c50-3513-953a-42d0ffe5ad03",
+   "count": 1,
+   "title": "Afrodisiac",
+   "first-release-date": "1994",
+   "primary-type": "Album",
+   "artist-credit": [
+    {
+     "name": "The Veldt",
+     "artist": {
+      "id": "3bb7727d-8ec5-4ca8-aa17-84af34dd2993",
+      "name": "The Veldt",
+      "sort-name": "Veldt, The",
+      "disambiguation": "alternative guitar group (US)"
+     }
+    }
+   ]
+  },
+  {
+   "id": "508d66c3-2135-47ef-a759-907f8106427c",
+   "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+   "score": 100,
+   "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+   "artist-credit-id": "a7ba8eac-36d5-34c4-9c65-a58d0fa1b266",
+   "count": 2,
+   "title": "Sugar",
+   "first-release-date": "2011-06-07",
+   "primary-type": "Album",
+   "artist-credit": [
+    {
+     "name": "The Sunshine Factory",
+     "artist": {
+      "id": "f02a5fa3-5e4d-45de-a0e4-6d680f4c3984",
+      "name": "The Sunshine Factory",
+      "sort-name": "Sunshine Factory, The",
+      "disambiguation": "Shoegaze band from Mobile, AL"
+     }
+    }
+   ]
+  },
+  {
+   "id": "967ce639-65bb-42c8-830b-be81235efead",
+   "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+   "score": 100,
+   "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+   "artist-credit-id": "13810655-28cb-362b-b969-833ef5494624",
+   "count": 2,
+   "title": "Garden of Deceit",
+   "first-release-date": "2008-10-15",
+   "primary-type": "Album",
+   "artist-credit": [
+    {
+     "name": "Palodine",
+     "artist": {
+      "id": "a1701422-ad84-481c-9411-5be00f8ebb72",
+      "name": "Palodine",
+      "sort-name": "Palodine"
+     }
+    }
+   ]
+  }
+ ]
+}

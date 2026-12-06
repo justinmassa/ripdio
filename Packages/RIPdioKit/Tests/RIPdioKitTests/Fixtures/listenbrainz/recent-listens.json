@@ -1,0 +1,68 @@
+{
+ "payload": {
+  "count": 3,
+  "latest_listen_ts": 1771414109,
+  "listens": [
+   {
+    "inserted_at": 1771414107,
+    "listened_at": 1771414109,
+    "recording_msid": "fd0cad33-ea33-453b-8155-1292379277db",
+    "track_metadata": {
+     "additional_info": {
+      "artist_mbids": [
+       "1c70a3fc-fa3c-4be1-8b55-c3192db8a884"
+      ],
+      "recording_mbid": "30d08f4c-d825-4ae1-b79c-44242cddd7c0",
+      "release_group_mbid": "1d98b0bc-5832-49d2-a93e-463032631a2f",
+      "release_mbid": "f1418001-7f1e-46af-bfdb-95faeded8841"
+     },
+     "artist_name": "Röyksopp",
+     "release_name": "Profound Mysteries II",
+     "track_name": "Some Resolve"
+    },
+    "user_name": "rob"
+   },
+   {
+    "inserted_at": 1771413900,
+    "listened_at": 1771413706,
+    "recording_msid": "e0f102e3-e1ea-4b24-8fa7-f7df48f80afc",
+    "track_metadata": {
+     "additional_info": {
+      "artist_mbids": [
+       "1c70a3fc-fa3c-4be1-8b55-c3192db8a884",
+       "f3f9e76a-0685-4a9a-97d1-6fa2b50f9fba"
+      ],
+      "recording_mbid": "46f0b53f-6731-457c-93e7-57cff0e5b0c2",
+      "release_group_mbid": "1d98b0bc-5832-49d2-a93e-463032631a2f",
+      "release_mbid": "f1418001-7f1e-46af-bfdb-95faeded8841"
+     },
+     "artist_name": "Röyksopp feat. Susanne Sundfør",
+     "release_name": "Profound Mysteries II",
+     "track_name": "Tell Him"
+    },
+    "user_name": "rob"
+   },
+   {
+    "inserted_at": 1771413837,
+    "listened_at": 1771413380,
+    "recording_msid": "067530cc-6dff-4981-8753-ebd1cb76d185",
+    "track_metadata": {
+     "additional_info": {
+      "artist_mbids": [
+       "1c70a3fc-fa3c-4be1-8b55-c3192db8a884"
+      ],
+      "recording_mbid": "a8eb2940-b706-4e35-afd2-f15feec4eb20",
+      "release_group_mbid": "1d98b0bc-5832-49d2-a93e-463032631a2f",
+      "release_mbid": "f1418001-7f1e-46af-bfdb-95faeded8841"
+     },
+     "artist_name": "Röyksopp",
+     "release_name": "Profound Mysteries II",
+     "track_name": "Remembering the Departed"
+    },
+    "user_name": "rob"
+   }
+  ],
+  "oldest_listen_ts": 1160599019,
+  "user_id": "rob"
+ }
+}

@@ -1,0 +1,6 @@
+{
+ "code": 200,
+ "message": "Token valid.",
+ "user_name": "example_user",
+ "valid": true
+}

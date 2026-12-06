@@ -1,14 +1,5 @@
 import Foundation
 
-public enum DiscoveryError: Error, Equatable, Sendable {
-    case lastfmMissing
-    case lastfmKeyInvalid
-    case network
-    /// Some items couldn't be checked on Spotify (rate limit, network); these are the ones that
-    /// could. Show them, but don't cache them.
-    case partial([Album])
-}
-
 public struct LFArtist: Sendable, Hashable { public let name: String; public let mbid: String? }
 public struct LFTrack: Sendable, Hashable { public let artist: String; public let name: String }
 public struct LFAlbum: Sendable, Hashable { public let artist: String; public let name: String }
