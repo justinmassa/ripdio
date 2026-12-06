@@ -31,6 +31,17 @@ import Testing
         #expect(q["limit"] == "5")
     }
 
+    @Test func plusAndAmpersandAreEncodedInQuery() async throws {
+        let (lfm, stub) = rig { _ in #"{"similarartists":{"artist":[]}}"# }
+        _ = try await lfm.similarArtists("Florence + the Machine", limit: 1)
+        _ = try await lfm.similarArtists("Of Monsters & Men", limit: 1)
+        let q0 = try #require(stub.requests[0].url?.query)
+        let q1 = try #require(stub.requests[1].url?.query)
+        #expect(q0.contains("artist=Florence%20%2B%20the%20Machine"))
+        #expect(q1.contains("artist=Of%20Monsters%20%26%20Men"))
+        #expect(Self.q(stub.requests[0])["artist"] == "Florence + the Machine")
+    }
+
     @Test func similarTracks() async throws {
         let (lfm, stub) = rig { _ in
             #"{"similartracks":{"track":[{"name":"Creep","artist":{"name":"Radiohead"}}]}}"#

@@ -14,6 +14,12 @@ public struct LFAlbum: Sendable, Hashable { public let artist: String; public le
 public actor LastFM {
     public static let baseURL = URL(string: "https://ws.audioscrobbler.com/2.0/")!
 
+    private static let queryAllowed: CharacterSet = {
+        var set = CharacterSet.alphanumerics
+        set.insert(charactersIn: "-._~")
+        return set
+    }()
+
     private let apiKey: String
     private let session: URLSession
 
@@ -125,7 +131,10 @@ public actor LastFM {
         var c = URLComponents(url: Self.baseURL, resolvingAgainstBaseURL: false)!
         var q = params
         q["method"] = method; q["api_key"] = apiKey; q["format"] = "json"
-        c.queryItems = q.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        // Strict set: URLComponents leaves `+` and `&` literal, and Last.fm reads `+` as a space.
+        c.percentEncodedQueryItems = q.sorted { $0.key < $1.key }.map {
+            URLQueryItem(name: $0.key, value: $0.value.addingPercentEncoding(withAllowedCharacters: Self.queryAllowed))
+        }
         let data: Data
         do {
             (data, _) = try await session.data(from: c.url!)
