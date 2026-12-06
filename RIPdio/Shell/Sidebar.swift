@@ -60,7 +60,9 @@ struct Sidebar: View {
     }
 
     private func isSelected(_ route: Route) -> Bool {
-        !model.showNowPlaying && model.route == route
+        guard !model.showNowPlaying else { return false }
+        if case .tag = model.route { return route == .browse }
+        return model.route == route
     }
 }
 

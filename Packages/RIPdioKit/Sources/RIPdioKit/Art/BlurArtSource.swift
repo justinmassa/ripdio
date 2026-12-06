@@ -12,20 +12,19 @@ public enum BlurSource: Sendable, Equatable {
 public actor BlurArtSource {
     private let session: URLSession
     private let cache: ArtCache
-    private let sleep: @Sendable (Double) async -> Void
-    private let musicBrainzInterval: Double = 1.0
-    private var lastMusicBrainz: ContinuousClock.Instant?
+    private let throttle: MusicBrainzThrottle
     private var memo: [String: BlurSource] = [:]
 
-    /// - Parameter sleep: waits the given seconds; injected so tests don't pause.
-    public init(session: URLSession = .shared,
-                cache: ArtCache,
-                sleep: @escaping @Sendable (Double) async -> Void = { s in
-                    try? await Task.sleep(for: .seconds(s))
-                }) {
+    /// - Parameter throttle: shared with every other MusicBrainz caller in the app.
+    public init(session: URLSession = .shared, cache: ArtCache, throttle: MusicBrainzThrottle = .shared) {
         self.session = session
         self.cache = cache
-        self.sleep = sleep
+        self.throttle = throttle
+    }
+
+    /// A private throttle whose waits go through `sleep`; for tests.
+    public init(session: URLSession, cache: ArtCache, sleep: @escaping @Sendable (Double) async -> Void) {
+        self.init(session: session, cache: cache, throttle: MusicBrainzThrottle(sleep: sleep))
     }
 
     /// Cached bytes for a `.image` URL, via the disk cache.
@@ -112,9 +111,9 @@ public actor BlurArtSource {
     private func coverArtArchive(upc: String) async -> URL? {
         guard let url = Self.url("https://musicbrainz.org/ws/2/release/",
                                  ["query": "barcode:\(upc)", "fmt": "json"]) else { return nil }
-        await throttleMusicBrainz()
+        await throttle.wait()
         var req = URLRequest(url: url)
-        req.setValue("RIPdio/\(RIPdioKit.version) ( https://github.com/ripdio )", forHTTPHeaderField: "User-Agent")
+        req.setValue(MusicBrainz.userAgent, forHTTPHeaderField: "User-Agent")
         guard let data = await fetch(req),
               let mbid = (try? JSONDecoder().decode(MBResponse.self, from: data))?.releases.first?.id,
               let art = URL(string: "https://coverartarchive.org/release/\(mbid)/front-500") else { return nil }
@@ -123,19 +122,6 @@ public actor BlurArtSource {
         head.httpMethod = "HEAD"
         guard await fetch(head) != nil else { return nil }
         return art
-    }
-
-    /// Keeps MusicBrainz requests at least one second apart. The slot is reserved before
-    /// suspending, so concurrent callers (actor reentrancy) each get their own later slot.
-    private func throttleMusicBrainz() async {
-        let clock = ContinuousClock()
-        let now = clock.now
-        let interval = Duration.seconds(musicBrainzInterval)
-        let next = max(now, lastMusicBrainz.map { $0 + interval } ?? now)
-        lastMusicBrainz = next
-        guard next > now else { return }
-        let d = now.duration(to: next)
-        await sleep(Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18)
     }
 
     // MARK: Helpers

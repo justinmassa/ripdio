@@ -6,7 +6,8 @@ import RIPdioKit
 /// A fake Spotify library for `-RIPdioPreview` screenshots. Every title says "Preview" and every
 /// cover is a generated solid color, never real artwork.
 ///
-/// Launch arguments: `-RIPdioPreviewRoute favorites|playlists|playlist|followed|album|artist|search`
+/// Launch arguments: `-RIPdioPreviewRoute favorites|playlists|playlist|followed|album|artist|search|home|
+/// trending|newReleases|recommendations|browse|tag`
 /// opens that screen; `-RIPdioPreviewSearch <text>` types into the search field;
 /// `-RIPdioPreviewNowPlaying` opens now playing; `-RIPdioPreviewEmptyQueue` queues nothing.
 actor PreviewCatalog: CatalogAPI {
@@ -50,6 +51,11 @@ actor PreviewCatalog: CatalogAPI {
         case "album": .album(id: "preview-album")
         case "artist": .artist(id: "preview-artist")
         case "search": .search("Preview")
+        case "home": .home
+        case "newReleases": .newReleases
+        case "recommendations": .recommendations
+        case "browse": .browse
+        case "tag": .tag("Preview genre 1")
         default: .trending
         }
     }
@@ -124,6 +130,9 @@ actor PreviewCatalog: CatalogAPI {
 
     static let albums: [Album] = (0..<14).map { decode(albumJSON($0)) }
 
+    /// Any numbered preview album, for discovery rows beyond the 14 saved ones.
+    static func album(_ n: Int) -> Album { decode(albumJSON(n)) }
+
     private static func playlistJSON(_ n: Int) -> String {
         let owner = n == 4 ? #"{"id": "someone-else", "display_name": "Preview friend"}"#
                            : #"{"id": "\#(userID)", "display_name": "Preview User"}"#
@@ -175,12 +184,17 @@ actor PreviewCatalog: CatalogAPI {
     // MARK: CatalogAPI
 
     func album(id: String) async throws -> Album {
-        guard let a = Self.albums.first(where: { $0.id == id }) else { throw SpotifyError.notFound }
-        return a
+        if let a = Self.albums.first(where: { $0.id == id }) { return a }
+        guard id.hasPrefix("preview-album-"), let n = Int(id.dropFirst("preview-album-".count)) else {
+            throw SpotifyError.notFound
+        }
+        return Self.album(n)
     }
 
     func albumTracks(id: String, offset: Int) async throws -> Page<Track> {
-        guard let n = Self.albums.firstIndex(where: { $0.id == id }) else { throw SpotifyError.notFound }
+        let n = try Self.albums.firstIndex(where: { $0.id == id })
+            ?? Int(id.dropFirst("preview-album-".count)).flatMap { id.hasPrefix("preview-album-") ? $0 : nil }
+            ?? { throw SpotifyError.notFound }()
         let count = n == 0 ? 3 : 4 + n % 5
         let items: [Track] = (1...count).map { Self.decode(Self.trackJSON(album: n, number: $0)) }
         return Page(items: offset == 0 ? items : [], next: nil, total: items.count)

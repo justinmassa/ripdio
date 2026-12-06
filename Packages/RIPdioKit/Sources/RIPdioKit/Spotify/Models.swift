@@ -8,6 +8,10 @@ public struct SpotifyImage: Codable, Sendable, Hashable {
     public let url: String
     public let width: Int?
     public let height: Int?
+
+    public init(url: String, width: Int? = nil, height: Int? = nil) {
+        self.url = url; self.width = width; self.height = height
+    }
 }
 
 public struct ArtistRef: Codable, Sendable, Hashable {
@@ -64,6 +68,12 @@ public struct Album: Codable, Sendable, Hashable {
         case id, name, uri, artists, images, releaseDate, totalTracks, upc, albumType, externalIds
     }
     private struct ExternalIDs: Decodable { let upc: String? }
+
+    public init(id: String, name: String, uri: String, artists: [ArtistRef], images: [SpotifyImage],
+                releaseDate: String = "", totalTracks: Int = 0, upc: String? = nil, albumType: String = "album") {
+        self.id = id; self.name = name; self.uri = uri; self.artists = artists; self.images = images
+        self.releaseDate = releaseDate; self.totalTracks = totalTracks; self.upc = upc; self.albumType = albumType
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)

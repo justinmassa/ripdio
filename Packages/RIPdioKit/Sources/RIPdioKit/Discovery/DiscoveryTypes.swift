@@ -1,0 +1,130 @@
+import Foundation
+
+/// Trending's toggle: your own heavy rotation, or Last.fm's charts.
+public enum TrendingScope: String, Codable, CaseIterable, Sendable {
+    case you, everyone
+}
+
+/// The Spotify reads discovery needs. `SpotifyAPI` conforms; tests and the preview use fakes.
+public protocol DiscoverySpotifyAPI: Sendable {
+    func topTracks(range: TimeRange) async throws -> [Track]
+    func topArtists(range: TimeRange) async throws -> [Artist]
+    func recentlyPlayed(limit: Int) async throws -> [PlayHistory]
+    func artistAlbums(id: String, groups: [AlbumGroup], offset: Int) async throws -> Page<Album>
+}
+extension SpotifyAPI: DiscoverySpotifyAPI {}
+
+/// An artist's Last.fm listener count, for ranking new releases.
+public protocol ListenerCounting: Sendable {
+    func artistListeners(_ name: String) async throws -> Int?
+}
+
+/// The Last.fm reads discovery needs.
+public protocol LastFMDiscovering: ListenerCounting {
+    func chartTopArtists(limit: Int) async throws -> [LFArtist]
+    func similarArtists(_ name: String, limit: Int) async throws -> [LFArtist]
+    func artistTopAlbums(_ name: String, limit: Int) async throws -> [LFAlbum]
+    func topTags(limit: Int) async throws -> [String]
+    func topAlbums(tag: String, limit: Int) async throws -> [LFAlbum]
+}
+extension LastFM: LastFMDiscovering {}
+
+/// Finds Spotify albums for outside names; results keep input order, nil when not found.
+public protocol AlbumResolving: Sendable {
+    func albums(_ list: [ExternalAlbum]) async -> [Album?]
+}
+extension SpotifyResolver: AlbumResolving {}
+
+/// What the user already has, read from `LibraryStore` once it has loaded.
+public struct LibrarySnapshot: Sendable {
+    public var savedAlbums: [Album]
+    public var followedArtists: [Artist]
+    public var playlists: [Playlist]
+
+    public init(savedAlbums: [Album] = [], followedArtists: [Artist] = [], playlists: [Playlist] = []) {
+        self.savedAlbums = savedAlbums; self.followedArtists = followedArtists; self.playlists = playlists
+    }
+}
+
+/// New Releases, in the order the page shows them.
+public struct NewReleaseSections: Codable, Sendable, Equatable {
+    public var fromYourArtists: [Album]
+    public var outThisWeek: [Album]
+    public var popular: [Album]
+
+    public init(fromYourArtists: [Album] = [], outThisWeek: [Album] = [], popular: [Album] = []) {
+        self.fromYourArtists = fromYourArtists; self.outThisWeek = outThisWeek; self.popular = popular
+    }
+
+    public var isEmpty: Bool { fromYourArtists.isEmpty && outThisWeek.isEmpty && popular.isEmpty }
+
+    /// All three, each album once (its first section wins).
+    public var all: [Album] {
+        var seen = Set<String>()
+        return (fromYourArtists + outThisWeek + popular).filter { seen.insert($0.id).inserted }
+    }
+}
+
+/// Per-section discovery results on disk (`~/Library/Caches/RIPdio/discovery/<key>.json`), so a
+/// screen paints its last results at once and refreshes when they are older than its TTL.
+/// Empty results are never stored: an empty list usually means a failure or a library still loading.
+public struct DiscoveryCache: Sendable {
+    public let directory: URL
+    private let now: @Sendable () -> Date
+
+    public init(directory: URL = SpotifyResolver.defaultCacheDirectory.appendingPathComponent("discovery"),
+                now: @escaping @Sendable () -> Date = { Date() }) {
+        self.directory = directory
+        self.now = now
+    }
+
+    private struct Box<T: Codable>: Codable { let storedAt: Date; let value: T }
+
+    /// The stored value and its age in seconds.
+    public func load<T: Codable>(_ type: T.Type, key: String) -> (value: T, age: TimeInterval)? {
+        guard let data = try? Data(contentsOf: url(key)),
+              let box = try? JSONDecoder().decode(Box<T>.self, from: data) else { return nil }
+        return (box.value, now().timeIntervalSince(box.storedAt))
+    }
+
+    public func store<T: Codable & Collection>(_ value: T, key: String) {
+        guard !value.isEmpty else { return }
+        write(value, key: key)
+    }
+
+    public func store(_ value: NewReleaseSections, key: String) {
+        guard !value.isEmpty else { return }
+        write(value, key: key)
+    }
+
+    private func write<T: Codable>(_ value: T, key: String) {
+        guard let data = try? JSONEncoder().encode(Box(storedAt: now(), value: value)) else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: url(key), options: .atomic)
+    }
+
+    private func url(_ key: String) -> URL {
+        let safe = key.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" }
+        return directory.appendingPathComponent(String(safe) + ".json")
+    }
+}
+
+/// "YYYY-MM-DD" in UTC; year- or month-only dates (Spotify's and MusicBrainz's coarse precisions) are nil.
+enum DayDate {
+    static func parse(_ s: String) -> Date? {
+        let p = s.split(separator: "-")
+        guard p.count == 3, let y = Int(p[0]), let m = Int(p[1]), let d = Int(p[2]) else { return nil }
+        return calendar.date(from: DateComponents(year: y, month: m, day: d))
+    }
+
+    static func format(_ date: Date) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    private static let calendar: Calendar = {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        return cal
+    }()
+}

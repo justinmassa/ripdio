@@ -13,6 +13,12 @@ struct RouteView: View {
         case .album(let id): AlbumView(model: model, id: id).id(id)
         case .artist(let id): ArtistView(model: model, id: id).id(id)
         case .search(let q) where !q.isEmpty: SearchResultsView(model: model, query: q)
+        case .home: HomeView(model: model)
+        case .trending: TrendingView(model: model)
+        case .newReleases: NewReleasesView(model: model)
+        case .recommendations: RecommendationsView(model: model)
+        case .browse: BrowseView(model: model)
+        case .tag(let t): TagView(model: model, tag: t).id(t)
         default: RoutePlaceholder(model: model)
         }
     }

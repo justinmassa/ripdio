@@ -9,6 +9,8 @@ enum Route: Hashable {
     case home, trending, newReleases, recommendations, browse, stations
     case favorites, playlist(id: String), playlists
     case album(id: String), artist(id: String), search(String)
+    /// One Browse genre or mood.
+    case tag(String)
     case raidio, settings
 
     var title: String {
@@ -25,6 +27,7 @@ enum Route: Hashable {
         case .album: "Album"
         case .artist: "Artist"
         case .search(let q): q.isEmpty ? "Search" : "Search for \u{201C}\(q)\u{201D}"
+        case .tag(let t): t
         case .raidio: "rAIdio"
         case .settings: "Settings"
         }
@@ -60,6 +63,8 @@ final class AppModel {
     let catalog: any CatalogAPI
     let library: LibraryStore
     let coordinator: PlaybackCoordinator
+    /// Home, Trending, New Releases, Recommendations and Browse.
+    let discovery: DiscoveryModel
     var route: Route = .home
     private(set) var backStack: [Route] = []
     private(set) var forwardStack: [Route] = []
@@ -100,14 +105,18 @@ final class AppModel {
     @ObservationIgnored private var keyboard: KeyboardShortcuts?
     @ObservationIgnored private var blurKey: String?
     @ObservationIgnored private var previewSetup: (@MainActor (AppModel) -> Void)?
+    /// The first library load; discovery waits on it so saved albums and followed artists are known.
+    @ObservationIgnored private var libraryLoad: Task<Void, Never>?
 
     private init(api: SpotifyAPI, catalog: (any CatalogAPI)? = nil, engine: any PlaybackEngine,
                  coordinator: PlaybackCoordinator, auth: SpotifyAuth?, configured: Bool, preview: Bool,
-                 artLoader: ArtDataLoader? = nil) {
+                 artLoader: ArtDataLoader? = nil, discovery: (LibraryStore) -> DiscoveryModel) {
         self.api = api
         let catalog = catalog ?? api
         self.catalog = catalog
-        self.library = LibraryStore(api: catalog)
+        let library = LibraryStore(api: catalog)
+        self.library = library
+        self.discovery = discovery(library)
         self.engine = engine
         self.coordinator = coordinator
         self.auth = auth
@@ -136,7 +145,9 @@ final class AppModel {
         let engine = ConnectEngine(api: api, localDeviceName: deviceName)
         let coordinator = PlaybackCoordinator(engine: engine, localDeviceName: deviceName)
         return AppModel(api: api, engine: engine, coordinator: coordinator,
-                        auth: auth, configured: auth != nil, preview: false)
+                        auth: auth, configured: auth != nil, preview: false) { library in
+            liveDiscovery(api: api, library: library)
+        }
     }
 
     // MARK: - Lifecycle
@@ -170,7 +181,20 @@ final class AppModel {
             userName = me.displayName ?? me.id
             userID = me.id
         }
-        await refreshLibrary()
+        await libraryTask().value
+    }
+
+    /// Returns once the first library load has finished (starting it if nothing has yet).
+    func awaitLibrary() async {
+        guard isSpotifyConfigured || isPreview else { return }
+        await libraryTask().value
+    }
+
+    private func libraryTask() -> Task<Void, Never> {
+        if let libraryLoad { return libraryLoad }
+        let t = Task { await refreshLibrary() }
+        libraryLoad = t
+        return t
     }
 
     /// Reloads Favorites and Playlists, then the sidebar's playlist list.
@@ -296,13 +320,13 @@ extension AppModel {
         let tokens = UnconfiguredTokens()
         let model = AppModel(api: SpotifyAPI(tokens: tokens), catalog: PreviewCatalog(), engine: engine,
                              coordinator: coordinator, auth: nil, configured: true, preview: true,
-                             artLoader: PreviewCatalog.artLoader)
+                             artLoader: PreviewCatalog.artLoader) { _ in PreviewDiscovery.model(directory: dir) }
         model.userName = "Preview User"
         model.userID = PreviewCatalog.userID
         model.blurSource = .mesh(previewColors)
         model.route = PreviewCatalog.launchRoute()
         model.previewSetup = { m in
-            Task { await m.refreshLibrary() }
+            _ = m.libraryTask()
             if let q = PreviewCatalog.launchSearch() {
                 m.searchText = q
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { m.focusSearch() }

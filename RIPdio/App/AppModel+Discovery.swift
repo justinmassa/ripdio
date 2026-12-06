@@ -1,0 +1,32 @@
+import Foundation
+import RIPdioKit
+
+extension AppModel {
+    /// Discovery over the real services. The Last.fm key is read from the Keychain on each use,
+    /// so adding one in Settings turns the Last.fm sections on without a relaunch.
+    static func liveDiscovery(api: SpotifyAPI, library: LibraryStore) -> DiscoveryModel {
+        let keychain = KeychainStore(service: keychainService)
+        let lastFM: @Sendable () -> LastFM? = {
+            guard let key = keychain.get(.lastfmAPIKey), !key.isEmpty else { return nil }
+            return LastFM(apiKey: key)
+        }
+        let resolver = SpotifyResolver(search: api)
+        let musicBrainz = MusicBrainzNewReleases(listeners: { lastFM() }, resolver: resolver)
+        let apple = AppleNewReleases()
+        let country = (Locale.current.region?.identifier ?? "US").lowercased()
+        let service = DiscoveryService(
+            spotify: api,
+            lastFM: { lastFM() },
+            resolver: resolver,
+            library: {
+                await MainActor.run {
+                    LibrarySnapshot(savedAlbums: library.albums, followedArtists: library.artists,
+                                    playlists: library.playlists)
+                }
+            },
+            playLog: PlayLog(),
+            outThisWeek: { try await musicBrainz.outThisWeek() },
+            popularNew: { try await apple.albums(country: country) })
+        return DiscoveryModel(source: service, cache: DiscoveryCache(), lastFMKeyExists: { lastFM() != nil })
+    }
+}

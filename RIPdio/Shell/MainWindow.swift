@@ -67,6 +67,9 @@ private struct ContentArea: View {
                 ErrorStrip(error: error, action: {}, dismiss: { model.actionError = nil })
             } else if let error = model.library.lastError {
                 ErrorStrip(error: error, action: {}, dismiss: { model.library.lastError = nil })
+            } else if model.route.isDiscovery, let error = model.discovery.error {
+                ErrorStrip(error: error, action: { model.discovery.retry() },
+                           dismiss: { model.discovery.error = nil })
             } else if let error = model.coordinator.lastError {
                 ErrorStrip(error: error) { model.navigate(.settings) }
             }

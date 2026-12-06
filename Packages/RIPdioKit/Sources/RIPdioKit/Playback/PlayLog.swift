@@ -28,15 +28,26 @@ public struct PlayLog: Sendable {
         }
     }
 
+    /// One started item and when it started.
+    public struct Played: Sendable, Equatable {
+        public let item: QueueItem
+        public let playedAt: Date
+    }
+
     /// Most recent first. Items with the same content (kind, title, tracks) count once; ids differ per queueing.
     public func recent(limit: Int) -> [QueueItem] {
+        recentPlayed(limit: limit).map(\.item)
+    }
+
+    /// `recent(limit:)` with the time each item was last started.
+    public func recentPlayed(limit: Int) -> [Played] {
         struct Key: Hashable { var kind: QueueItemKind; var title: String; var tracks: [String] }
         var seen = Set<Key>()
-        var out: [QueueItem] = []
+        var out: [Played] = []
         for entry in load().reversed() {
             guard out.count < limit else { break }
             let key = Key(kind: entry.item.kind, title: entry.item.title, tracks: entry.item.trackURIs)
-            if seen.insert(key).inserted { out.append(entry.item) }
+            if seen.insert(key).inserted { out.append(Played(item: entry.item, playedAt: entry.playedAt)) }
         }
         return out
     }

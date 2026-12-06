@@ -77,6 +77,18 @@ public actor LastFM {
         try await tracks("artist.gettoptracks", ["artist": name, "limit": "\(limit)"], list: "toptracks")
     }
 
+    /// Last.fm's listener count for an artist (`artist.getInfo`), or nil when it has none.
+    public func artistListeners(_ name: String) async throws -> Int? {
+        let root = try await call("artist.getinfo", ["artist": name, "autocorrect": "1"])
+        let stats = (root["artist"] as? [String: Any])?["stats"] as? [String: Any]
+        // Last.fm sends counts as strings; accept numbers too.
+        switch stats?["listeners"] {
+        case let s as String: return Int(s)
+        case let n as NSNumber: return n.intValue
+        default: return nil
+        }
+    }
+
     // MARK: Shapes
 
     private struct ArtistName: Decodable {
