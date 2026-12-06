@@ -381,6 +381,17 @@ struct Rig {
         #expect(await rig.engine.plays.last?.uris == ["spotify:track:A4"])
     }
 
+    @Test func jumpIsIgnoredWhenAnotherItemBecameCurrentFirst() async throws {
+        let rig = Rig(); let c = rig.make()
+        c.play(album("A", 2), gesture: .plain); c.play(album("B", 3), gesture: .later)
+        await c.actionTask?.value
+        c.next(); c.next(); c.jump(toTrack: 1)   // the click was meant for A's second song
+        await c.actionTask?.value
+        #expect(c.queue.current?.title == "B")
+        #expect(c.queue.currentIndex == 0)
+        #expect(await rig.engine.plays.last?.uris == ["spotify:track:B1"])
+    }
+
     @Test func togglePlayPausesAndResumes() async throws {
         let rig = Rig(); let c = rig.make()
         c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
