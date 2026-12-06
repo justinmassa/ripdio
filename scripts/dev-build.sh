@@ -20,11 +20,12 @@ HASH=$(security find-identity -p codesigning "$KC" | grep -F "\"$NAME\"" | awk '
 
 xcodegen generate >/dev/null
 xcodebuild -project RIPdio.xcodeproj -scheme RIPdio -configuration Debug -derivedDataPath build/dd \
-  CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" build 2>&1 | grep -E "error:|BUILD SUCCEEDED"
+  CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" ENABLE_DEBUG_DYLIB=NO build 2>&1 | grep -E "error:|BUILD SUCCEEDED"
 APP=build/dd/Build/Products/Debug/RIPdio.app
 
-# Re-sign inside out: nested code first, then the app. Hardened runtime as in release.
-sign() { codesign --force --options runtime --timestamp=none --keychain "$KC" --sign "$HASH" "$1"; }
+# Re-sign inside out: nested code first, then the app. No hardened runtime here: its library
+# validation requires an Apple Team ID, which a local certificate lacks. Release builds keep it.
+sign() { codesign --force --timestamp=none --keychain "$KC" --sign "$HASH" "$1"; }
 while IFS= read -r item; do sign "$item"; done < <(
   find "$APP/Contents" -depth \( -name "*.xpc" -o -name "*.app" -o -name "*.framework" -o -name "*.dylib" \) -print)
 find "$APP/Contents/Frameworks" -type f -perm +111 -path "*/Versions/B/*" ! -name "*.plist" 2>/dev/null \
@@ -34,6 +35,11 @@ codesign --verify --deep --strict "$APP"
 
 osascript -e 'quit app "RIPdio"' 2>/dev/null || true
 sleep 1
+# Copying over an old install leaves stale files that break its signature: move the old copy
+# to the Trash first (recoverable), then copy the new one in.
+if [[ -d ~/Applications/RIPdio.app ]]; then
+  osascript -e "tell application \"Finder\" to delete POSIX file \"$HOME/Applications/RIPdio.app\"" >/dev/null
+fi
 ditto "$APP" ~/Applications/RIPdio.app
 codesign --verify --deep --strict ~/Applications/RIPdio.app
 codesign -dr- ~/Applications/RIPdio.app 2>&1 | grep designated

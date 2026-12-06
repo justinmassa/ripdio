@@ -18,7 +18,9 @@ public struct KeychainError: Error, Equatable, Sendable {
 /// call turned that into a stream of password prompts. One item read once means at most one.
 public struct KeychainStore: Sendable {
     public let service: String
-    static let account = "secrets"
+    /// "secrets" was written by unsigned test builds, whose Keychain permission no later build can
+    /// use without a password prompt; signed builds start fresh under this name and never read it.
+    static let account = "secrets-v2"
 
     public init(service: String) {
         self.service = service
@@ -52,7 +54,7 @@ public struct KeychainStore: Sendable {
 
     private func load(_ cache: inout [String: [String: String]]) -> [String: String] {
         if let hit = cache[service] { return hit }
-        let secrets = readItem() ?? migrateLegacyItems()
+        let secrets = readItem() ?? [:]
         cache[service] = secrets
         return secrets
     }
@@ -82,41 +84,6 @@ public struct KeychainStore: Sendable {
         add[kSecValueData as String] = data
         let addStatus = SecItemAdd(add as CFDictionary, nil)
         guard addStatus == errSecSuccess else { throw KeychainError(status: addStatus) }
-    }
-
-    /// Builds before December 2026 kept one item per secret. Moves any into the single item once,
-    /// then deletes them. With none found this is one cheap query and no prompt.
-    private func migrateLegacyItems() -> [String: String] {
-        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                kSecAttrService as String: service,
-                                kSecReturnAttributes as String: true,
-                                kSecMatchLimit as String: kSecMatchLimitAll]
-        var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
-              let rows = out as? [[String: Any]] else { return [:] }
-        let names = Set(SecretKey.allCases.map(\.rawValue))
-        let legacy = rows.compactMap { $0[kSecAttrAccount as String] as? String }.filter(names.contains)
-        guard !legacy.isEmpty else { return [:] }
-        var secrets: [String: String] = [:]
-        for account in legacy {
-            q = [kSecClass as String: kSecClassGenericPassword,
-                 kSecAttrService as String: service,
-                 kSecAttrAccount as String: account,
-                 kSecReturnData as String: true,
-                 kSecMatchLimit as String: kSecMatchLimitOne]
-            var data: CFTypeRef?
-            if SecItemCopyMatching(q as CFDictionary, &data) == errSecSuccess,
-               let d = data as? Data, let value = String(data: d, encoding: .utf8) {
-                secrets[account] = value
-            }
-        }
-        guard (try? write(secrets)) != nil else { return secrets }
-        for account in legacy {
-            SecItemDelete([kSecClass as String: kSecClassGenericPassword,
-                           kSecAttrService as String: service,
-                           kSecAttrAccount as String: account] as CFDictionary)
-        }
-        return secrets
     }
 }
 
