@@ -64,8 +64,16 @@ struct ShellCommands: Commands {
     let model: AppModel
 
     var body: some Commands {
-        // Single-window app: no File > New Window.
-        CommandGroup(replacing: .newItem) {}
+        // Single window: a File menu with Close (Cmd-W) only, never New Window. On current macOS a
+        // lone `Window` scene gets no File menu at all, so the group is filled explicitly.
+        CommandGroup(replacing: .newItem) {
+            Button("Close") {
+                (NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible && $0.canBecomeMain })?
+                    .performClose(nil)
+            }
+            .keyboardShortcut("w", modifiers: .command)
+        }
+        CommandGroup(replacing: .saveItem) {}
         CommandMenu("Controls") {
             Button("Play/pause") { model.coordinator.togglePlay() }
             Button("Next") { model.coordinator.next() }
