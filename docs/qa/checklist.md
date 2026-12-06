@@ -1,0 +1,110 @@
+# RIPdio QA checklist (task 18)
+
+Two parts. "Checked in the preview" was done on macOS 26 with the DEBUG `-RIPdioPreview` build: a fake catalog, generated solid-color covers and no Spotify account. "Run with a real account" needs the owner's Spotify Premium, Spotify developer app and Last.fm key, and has not been run yet.
+
+The reference screenshots are listed in `docs/research/design.md` section 2: the 2014 Mac app (#26), the 2013 playlist page and player bar (#20), and two now playing screens (#21, #23). They were used for comparison only. None of their pixels, icons or logos are in this repo.
+
+## Fidelity pass (checked in the preview)
+
+Every screen was captured in light and dark, in the classic look and in the modern look. The screens: Home, Trending, New Releases, Recommendations, Browse, Stations, Favorites, playlist, album, artist, rAIdio, Settings, How RIPdio works, the setup wizard, now playing and the remote bar. Colors were read from the PNGs. JPEG references are only accurate to a few values.
+
+| Area | Reference | RIPdio before | Result |
+|---|---|---|---|
+| Player bar and now playing darkening | #26 bar averages about rgb(117, 106, 94) on dark art, so the 2014 app darkened much less than 2013 (#20 shows the same album at about rgb(64, 60, 52)). #23's now playing background stays light grey. | 55% black over the blurred art. The preview's mesh averages almost the same color as #26's bar, yet the bar came out at about rgb(63, 45, 32). | **Fixed.** Lowered to 42% (`BlurStyle.overlayOpacity`); the bar now averages about rgb(81, 58, 41). It can't go lower: 42% is the floor where white text still reaches 3:1 over pure white art. Going further to match #26 exactly would make the title unreadable on light covers. Screenshots: `task18-playerbar-*`, `task18-nowplaying-*`. |
+| PLAY HERE INSTEAD and the setup buttons | Rdio's blue button gradient runs from `#1ea1e3` to `#008fd5`. | Same values. White on `#1ea1e3` is 2.9:1. | **Fixed.** The top stop is `#1496da` (3.3:1), a Kit token tested at 3:1 or better. The gradient still reads lighter at the top. Screenshots: `task18-remote-button-*`. |
+| Toolbar height and fill | About 41pt; `#e6e7eb` on #26, `#e8eced` on #20. | 41pt, `#e8e9ed` token (reads `#ebecef` in the capture). | Matches within JPEG tolerance. No change. |
+| Traffic lights | Same row as the back/forward pair, vertically centered. | Centered in the 41pt row. | Matches in classic light and dark, and in modern light and dark (`task18-traffic-lights.png`). Full screen enter and exit could not be driven from a script here, so it is on the owner list below. |
+| Sidebar order and spacing | #26: Trending, New Releases, Recommendations, People, Browse; COLLECTION: Favorites, Downloads, Playlists. Rows 25pt apart, text 30pt from the left edge, selected item in blue. | Home first, then the same order (minus People and Downloads, which Spotify can't support). Stations was added; rAIdio sits at the bottom. 25pt rows, 30pt inset, blue selection. | Matches the spec's intended order. No change. |
+| Section headers | Uppercase, 10px, grey `#89949b`/`#94999c` (COLLECTION, UP NEXT). | Uppercase 10pt `textSecondary` (`#94999c`). | Matches. |
+| Row dividers | `#e0e6e9` on #20 (CSS `#e1e6e9`). | `#e2e6e9`. | Matches. |
+| Track rows | 68pt rows: number (play circle on hover or while playing), 36pt art, title over "Artist - Album", duration, then the collection mark and the menu. | Same layout. A heart replaces the green check, because Spotify's library is "liked". | Matches. The heart is a deliberate spec choice. |
+| First row below the toolbar | #26: the first sidebar item and the page title sit about 29 to 32pt below the toolbar. | About 36pt. | **Stays.** It's about 5pt off, and every page sets its own top padding. Moving them all risks regressions on screens already approved. |
+| Now playing layout | #21/#23: art on the left with title and artist below it (2014), shuffle and repeat under that, UP NEXT on the right with a hairline, a source row with a track-count pill, numbered white tracks, "x" at top right. Toolbar and player bar stay visible. | Same. | Matches. |
+| Hover reveals | Play button bottom-left and menu top-right on hover. | Same (task 10 and 12a screenshots). | Matches. |
+| Remote bar | A remote icon, "playing elsewhere" text and a blue PLAY HERE INSTEAD button. | "Playing on <device>" with the blue button. | Matches. Only the button color changed (above). |
+| Dark mode and the modern look | Not in the references (Rdio was light only). | Owner-approved palette (task 12a) and Liquid Glass toolbar (task 16a). | Checked for clipping and contrast only. Now playing and the player bar look the same in every mode. |
+
+## Must-fix list (task 18)
+
+1. How RIPdio works now says what each service gets:
+   - Apple: the playing album's UPC, artist and title, as Spotify lists them.
+   - MusicBrainz: only the UPC (that is all `BlurArtSource` sends it).
+   - Cover Art Archive: just the image fetch.
+   - "Out this week" comes from a Spotify search.
+2. Sign-out, or a new Client ID, clears the library from memory and stops polling. A library load still running writes nothing more. Polling restarts on the next sign-in.
+3. While the setup wizard is open:
+   - Space, the arrow keys, Cmd-U, Cmd-F and Cmd-, do nothing to the window underneath.
+   - The menu items are disabled; the menu state was read through System Events.
+   - Synthetic keystrokes from a script did not reach the window here, so the real keystrokes are on the owner list.
+4. A sign-in cancels and waits for any library load still running before starting a new one.
+5. An OpenAI-compatible server counts as set up only once a base URL is saved. This applies on the How page and in the rAIdio panel.
+6. RELEASING.md now backs up the Sparkle key to `~/.config/ripdio` (folder mode 700) and warns that Documents and Desktop are often synced to iCloud.
+7. "Out this week" keeps `album_type == "album"` only. This also filters a list cached by an older build.
+8. The rAIdio guard now blocks percent-encoded Spotify URIs (`spotify%3A...`, double-encoded too) and `spotify.link` links.
+9. Blue button contrast: see the fidelity table.
+10. While now playing is open, the sidebar and page underneath are hidden from VoiceOver and taken out of the focus loop. Everything under the setup wizard is treated the same way.
+11. "Close" stays "Close" (standard for a single-window app).
+12. File splits:
+    - `PlaybackCoordinator` became the main file plus `+Polling` and `+Stations`.
+    - `AppModel` became the main file plus `AppModelTypes`, `+Account` and `+Preview`.
+    - Both are pure moves, checked by a normalized line diff.
+13. The blur overlay and traffic lights: see the fidelity table.
+
+## Run with a real account (owner session)
+
+Use the Release build or a plain Debug launch (no `-RIPdioPreview`). Spotify for Mac should be installed and signed in to the same Premium account.
+
+### Fresh-user setup (target: under 10 minutes)
+1. Remove RIPdio's Keychain items (Keychain Access, search "app.ripdio.RIPdio") and quit Spotify. Start a timer.
+2. Launch RIPdio. Expected: the wizard opens on "Welcome to RIPdio".
+3. Follow every step as a new user would: create the Spotify developer app, paste the Client ID, sign in, add the Last.fm key and username, then add an AI key or skip it. Expected: each Check button passes or names the exact fix. "Done" lands on Home, which fills in.
+4. Stop the timer. Expected: under 10 minutes. Note any step that needed outside knowledge.
+
+### Review Focus scenarios
+1. **Quit Spotify in the middle of a song.** Play an album, then quit Spotify for Mac (Cmd-Q in Spotify).
+   - Expected on the next play or next track: RIPdio relaunches Spotify hidden and waits up to 10 seconds.
+   - If no device appears, the strip says "Open Spotify once and sign in, then try again."
+   - Never a silent no-op. The queue is unchanged.
+2. **Play from the phone.** While RIPdio is playing, start a different song on your phone's Spotify app.
+   - Expected within about 5 seconds: the remote bar shows "Playing on <phone name>" with PLAY HERE INSTEAD, and the player bar mirrors the phone's song.
+   - RIPdio sends no play commands of its own while the phone is in charge.
+   - Click PLAY HERE INSTEAD. Expected: playback moves to the Mac and RIPdio's queue resumes.
+3. **Queue a region-locked or removed track.** Queue a playlist that contains one (an unavailable song shows greyed in Spotify).
+   - Expected: RIPdio skips it and keeps playing the next song; the queue never stalls.
+   - If 5 in a row fail: "Couldn't play the next few songs. Skipping ahead didn't help."
+4. **Revoke the app.** At spotify.com/account/apps, remove access for your RIPdio developer app, then try to play or wait for the next poll.
+   - Expected: "Sign in to Spotify again." with "Open Spotify setup", and the queue is kept.
+   - Also test removing yourself from User Management. Expected: "Add your Spotify account under User Management in your Spotify developer app."
+5. **Remove the Last.fm key.** Clear the key in Settings.
+   - Expected: Trending (with You selected by default), Recommendations, Browse and Stations show "Connect Last.fm to turn this on" with "Open settings". There is no error strip and no empty grid. Home's Last.fm rows show the same state.
+   - rAIdio still works with an AI key, without your scrobbles.
+
+### More owner checks
+- **"Out this week" live:** open New Releases.
+  - Expected: up to 60 albums released in the last two weeks, and no singles or compilations. Spot-check five against Spotify.
+  - Delete `~/Library/Caches/RIPdio/spotify-new-releases.json` (or the app's cache folder) to force a refresh.
+- **Station run:** start an artist station and let it play for 30 minutes.
+  - Expected: no song repeats, the station tops itself up before it runs out, and there are no gaps over a few seconds between songs.
+- **Cmd-click and Shift-click:** on an album's play button in a grid:
+  - Plain click plays now and replaces what's playing.
+  - Cmd-click plays now, then resumes the interrupted item.
+  - Shift-click adds to the top of Up next.
+  - "Play later" from the "+" menu adds to the end. Check each in now playing's UP NEXT.
+- **Drag:** drag an album and a song onto a playlist in the sidebar.
+  - Expected: a translucent card follows the cursor and the target row highlights.
+  - The songs are added to the playlist (check in Spotify).
+  - Dropping on a followed (not owned) playlist is refused.
+- **Media keys and Control Center:**
+  - Play/pause, next and previous on the keyboard drive RIPdio.
+  - Control Center's Now Playing shows the song, artist and art, and its buttons work.
+- **Cmd-W:** with the window open, press Cmd-W.
+  - Expected: the window closes, the app keeps running and the music keeps playing.
+  - Click the Dock icon. Expected: the window comes back with the same queue.
+- **Full screen:** in the classic look and in the modern look, light and dark, enter and leave full screen (green button, or Ctrl-Cmd-F).
+  - Expected: the traffic lights sit centered in the 41pt toolbar row again after leaving full screen, and nothing overlaps the back/forward pair.
+- **Wizard keyboard:** with the wizard open (Settings > Run setup again), press Space, the left and right arrows, Cmd-U, Cmd-F and Cmd-,.
+  - Expected: the music doesn't pause or skip, now playing doesn't open, search doesn't take focus, and Settings doesn't open behind the wizard. Space still presses a focused wizard button.
+- **Sign out:** choose Sign out in the name menu.
+  - Expected: the sidebar playlists and Favorites empty at once, polling stops (no Spotify calls in Console), and signing in again reloads everything.
+- **VoiceOver:** turn on VoiceOver and open now playing.
+  - Expected: VO-arrow keys move only through now playing and the toolbar and player bar, never into the hidden sidebar or page.

@@ -9,10 +9,13 @@ extension EnvironmentValues {
     @Entry var artDataLoader: ArtDataLoader?
 }
 
-/// Blur and darkening values from spec 5.9.
+/// Blur and darkening for the player bar and now playing.
 enum BlurStyle {
     static let radius: Double = 40
-    static let overlayOpacity: Double = 0.55
+    /// Black over the blurred art. The 2014 app darkened far less than 2013 (task 18 sampled the
+    /// references), so this was lowered from 0.55. 0.42 is the floor: over pure white art it
+    /// still leaves white text at 3:1.
+    static let overlayOpacity: Double = 0.42
 }
 
 /// Blurred, darkened album art behind the player bar and now playing (spec 5.9).
