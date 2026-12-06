@@ -178,11 +178,87 @@ struct FeedRig {
         #expect(rig.resolver.looked.value.isEmpty)
         await #expect(throws: SpotifyError.self) { _ = try await feed.more() }
         #expect(rig.resolver.looked.value.isEmpty)
-        // The batch was kept: once the quota is back, the page resolves without a new AI batch.
+        // No AI batch is bought while its picks couldn't be looked up.
+        #expect(rig.fakeAgent.calls.value.isEmpty)
         rig.quota.mutate { $0 = nil }
         let s = try await rig.feed().load(force: false)
         #expect(rig.fakeAgent.calls.value.count == 1)
         #expect(s.list.albums.count == 20)
+        rig.cleanUp()
+    }
+
+    /// I1: a stale AI batch is kept, and no AI call bought, while the quota is spent.
+    @Test func staleBatchKeptAndNoAICallWhileQuotaBlocked() async throws {
+        let rig = FeedRig()
+        let feed = rig.feed()
+        let before = try await feed.load(force: false)
+        let file = try Data(contentsOf: rig.fileURL)
+        rig.clock.advance(days: 1.01)
+        rig.quota.mutate { $0 = rig.clock.now.addingTimeInterval(600) }
+        await #expect(throws: SpotifyError.rateLimited(retryAfter: 600, quotaExceeded: true)) {
+            _ = try await feed.load(force: false)
+        }
+        #expect(rig.fakeAgent.calls.value.count == 1)
+        #expect(rig.taste.calls.value == 1)
+        #expect(rig.resolver.looked.value.count == 20)
+        #expect(await feed.cached() == before)
+        #expect(await feed.history == before.picks)
+        #expect(try Data(contentsOf: rig.fileURL) == file)
+        rig.cleanUp()
+    }
+
+    /// I1: with every pick shown, more() doesn't buy the next AI batch while the quota is spent.
+    @Test func usedUpBatchBuysNoAICallWhileQuotaBlocked() async throws {
+        let rig = FeedRig(agent: FakeAgent { n in R.picks(10, from: (n - 1) * 10 + 1) })
+        let feed = rig.feed()
+        let before = try await feed.load(force: false)
+        #expect(before.list.pending.isEmpty)
+        rig.quota.mutate { $0 = rig.clock.now.addingTimeInterval(60) }
+        await #expect(throws: SpotifyError.rateLimited(retryAfter: 60, quotaExceeded: true)) {
+            _ = try await feed.more()
+        }
+        #expect(rig.fakeAgent.calls.value.count == 1)
+        #expect(await feed.cached() == before)
+        rig.cleanUp()
+    }
+
+    /// I1: the ListenBrainz fallback asks for no new page while the quota is spent.
+    @Test func staleFallbackAsksNoPageWhileQuotaBlocked() async throws {
+        let rig = FeedRig(inputs: FeedRig.lbInputs)
+        let feed = rig.feed()
+        let before = try await feed.load(force: false)
+        rig.clock.advance(days: 1.01)
+        rig.quota.mutate { $0 = rig.clock.now.addingTimeInterval(60) }
+        await #expect(throws: SpotifyError.self) { _ = try await feed.load(force: false) }
+        #expect(rig.cf.calls.value == [0])
+        #expect(await feed.cached() == before)
+        rig.cleanUp()
+    }
+
+    /// I5: a sign-out while the library is being read sends no Spotify searches.
+    @Test func clearDuringLibraryReadSendsNoSearch() async throws {
+        let rig = FeedRig()
+        let (entered, enteredC) = AsyncStream<Void>.makeStream()
+        let (release, releaseC) = AsyncStream<Void>.makeStream()
+        let clock = rig.clock, inputs = rig.inputs, agent = rig.agent
+        let feed = RecommendationFeed(
+            fileURL: rig.fileURL, taste: rig.taste, agent: { agent }, cf: rig.cf,
+            lazy: LazyResolver(resolver: rig.resolver, quotaBlockedUntil: { nil }, now: { clock.now }),
+            library: {
+                enteredC.yield()
+                for await _ in release { break }
+                return LibrarySnapshot()
+            },
+            inputs: { inputs.value }, requestGuard: rig.requestGuard, now: { clock.now })
+        let pending = Task { try await feed.load(force: false) }
+        for await _ in entered { break }
+        await feed.clear()
+        releaseC.yield()
+        releaseC.finish()
+        _ = try? await pending.value
+        #expect(rig.resolver.looked.value.isEmpty)
+        #expect(await feed.cached() == nil)
+        #expect(!FileManager.default.fileExists(atPath: rig.fileURL.path))
         rig.cleanUp()
     }
 

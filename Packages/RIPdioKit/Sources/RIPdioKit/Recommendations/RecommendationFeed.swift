@@ -196,6 +196,9 @@ public actor RecommendationFeed {
                 return s
             }
         }
+        // A new batch that couldn't be looked up would cost an AI call (or a ListenBrainz page)
+        // and replace the batch on disk with nothing shown: keep the stored one until the quota is back.
+        if let blocked = lazy.quotaBlocked() { throw blocked }
         let fp = inp.fingerprint
         switch route {
         case .ai(let agent, let user, let typed):
@@ -220,6 +223,7 @@ public actor RecommendationFeed {
         guard var s = state, s.fingerprint == inp.fingerprint else { return try await performLoad(force: false) }
         if s.list.canLoadMore { return try await resolvePage() }
         guard s.canLoadMore else { return s }
+        if let blocked = lazy.quotaBlocked() { throw blocked }
         switch route {
         case .ai(let agent, let user, let typed):
             let picks = try await askAgent(agent, user: user, typed: typed, generation: gen)
@@ -275,8 +279,12 @@ public actor RecommendationFeed {
 
     /// Looks up the next page of 20 and saves the result, partial or not.
     private func resolvePage() async throws -> RecommendationFeedState {
+        let gen = generation
         guard let start = state else { throw DiscoveryError.listenBrainzMissing }
         let filter = LibraryFilter(await library())
+        // A sign-out during the library read: send no searches for the old account.
+        try check(gen)
+        try Task.checkCancellation()
         do {
             let list = try await lazy.next(start.list, count: Self.pageSize, filter: filter)
             return update(start, list)

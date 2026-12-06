@@ -52,16 +52,20 @@ public struct LazyResolver: Sendable {
         self.resolver = resolver; self.quotaBlockedUntil = quotaBlockedUntil; self.now = now
     }
 
+    /// The error to show while Spotify's daily quota is spent, or nil when lookups may be sent.
+    /// Callers check it before paying for picks (an AI batch) that couldn't be looked up anyway.
+    public func quotaBlocked() -> SpotifyError? {
+        guard let until = quotaBlockedUntil(), until > now() else { return nil }
+        return .rateLimited(retryAfter: max(1, Int(until.timeIntervalSince(now()).rounded(.up))), quotaExceeded: true)
+    }
+
     /// Looks up at most `count` pending picks. Picks the library already has cost nothing and
     /// don't count toward `count`. Misses and owned albums are dropped, found ones appended
     /// (no repeats by ID), failed ones stay at the front of `pending`.
     /// - Throws: `SpotifyError.rateLimited` (quota spent, nothing sent), or
     ///   `DiscoveryError.partialLazy` with the updated list when some lookups failed.
     public func next(_ list: LazyAlbums, count: Int, filter: LibraryFilter?) async throws -> LazyAlbums {
-        if let until = quotaBlockedUntil(), until > now() {
-            throw SpotifyError.rateLimited(retryAfter: max(1, Int(until.timeIntervalSince(now()).rounded(.up))),
-                                           quotaExceeded: true)
-        }
+        if let blocked = quotaBlocked() { throw blocked }
         var batch: [ExternalAlbum] = []
         var rest = list.pending[...]
         while batch.count < count, let item = rest.first {
