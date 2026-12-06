@@ -72,18 +72,18 @@ public actor RAIdioAgent {
     /// Starts a new playlist from the user's description.
     public func propose(prompt: String, targetCount: Int = 25) async throws -> RAIdioResult {
         let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.targetCount = max(1, targetCount)
-        lastPrompt = prompt
-        history = []
-        let n = Self.pickCount(for: self.targetCount)
-        return try await run(RAIdioPrompts.request(prompt, count: n))
+        let target = max(1, targetCount)
+        // A new conversation, committed only if it succeeds: a failed propose keeps the last one.
+        return try await run(RAIdioPrompts.request(prompt, count: Self.pickCount(for: target)),
+                             base: [], target: target, prompt: prompt)
     }
 
     /// Asks for a new version of the whole list ("more like this, less like that").
     public func refine(_ instruction: String) async throws -> RAIdioResult {
         let instruction = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !history.isEmpty else { return try await propose(prompt: instruction, targetCount: targetCount) }
-        return try await run(RAIdioPrompts.refine(instruction, count: Self.pickCount(for: targetCount)))
+        return try await run(RAIdioPrompts.refine(instruction, count: Self.pickCount(for: targetCount)),
+                             base: history, target: targetCount, prompt: lastPrompt)
     }
 
     /// Saves the current list as a private playlist in the user's Spotify account.
@@ -102,7 +102,10 @@ public actor RAIdioAgent {
 
     // MARK: The loop
 
-    private func run(_ userText: String) async throws -> RAIdioResult {
+    /// One request: `base` plus the new user text. History, prompt, size and the current list
+    /// change only when it succeeds, so a failed or blocked turn leaves no trace and an
+    /// overlapping run can't write into another's conversation.
+    private func run(_ userText: String, base: [ChatMessage], target: Int, prompt: String) async throws -> RAIdioResult {
         let provider = try makeProvider(requestGuard)
         let lfm = lastFM()
         let user = lastfmUsername()?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -112,9 +115,7 @@ public actor RAIdioAgent {
         requestGuard.addSpotifyNames(await spotifyNames())
         for text in RAIdioPrompts.staticTexts(tools: tools) { requestGuard.allow(text) }
         requestGuard.allow(userText)
-        // Built locally and kept only when picks arrive, so a failed or blocked turn leaves no
-        // trace and an overlapping run can't write into another's history.
-        var messages = history + [.user(userText)]
+        var messages = base + [.user(userText)]
 
         for _ in 0..<Self.maxTurns {
             try Task.checkCancellation()
@@ -140,12 +141,13 @@ public actor RAIdioAgent {
                 // The model hears the same receipt whatever matched: no catalog information flows back.
                 messages.append(.assistant(text: nil, toolCalls: [call]))
                 messages.append(.toolResult(callID: call.id, name: call.name, content: RAIdioPrompts.picksReceived))
-                // The model's turn is complete either way; a Spotify lookup failure below still
-                // leaves a valid conversation to refine.
-                history = messages
-                let tracks = try await resolve(picks)
+                // Never look up more than was asked for, however many the model sent.
+                let tracks = try await resolve(Array(picks.prefix(Self.pickCount(for: target))), target: target)
                 let name = summary.trimmingCharacters(in: .whitespacesAndNewlines)
-                let result = RAIdioResult(tracks: tracks, summary: name.isEmpty ? Self.fallbackName(lastPrompt) : name)
+                let result = RAIdioResult(tracks: tracks, summary: name.isEmpty ? Self.fallbackName(prompt) : name)
+                history = messages
+                targetCount = target
+                lastPrompt = prompt
                 current = result
                 return result
             }
@@ -155,7 +157,7 @@ public actor RAIdioAgent {
 
     /// Finds each pick on Spotify (at most four searches at once through the shared limiter),
     /// keeps the model's order, drops duplicates and unplayable songs, and trims.
-    private func resolve(_ picks: [Pick]) async throws -> [Track] {
+    private func resolve(_ picks: [Pick], target: Int) async throws -> [Track] {
         guard !picks.isEmpty else { throw RAIdioError.noMatches }
         let resolver = resolver
         let outcomes = try await FanOut.map(picks, limit: 4) { p in
@@ -169,7 +171,7 @@ public actor RAIdioAgent {
         }
         requestGuard.addSpotifyNames(tracks.flatMap { [$0.name] + $0.artists.map(\.name) + [$0.album?.name].compactMap { $0 } })
         guard !tracks.isEmpty else { throw RAIdioError.noMatches }
-        return Array(tracks.prefix(targetCount))
+        return Array(tracks.prefix(target))
     }
 
     static func fallbackName(_ prompt: String) -> String {

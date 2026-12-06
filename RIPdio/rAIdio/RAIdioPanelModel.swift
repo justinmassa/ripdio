@@ -15,6 +15,10 @@ final class RAIdioPanelModel {
     /// A one-line problem shown under the prompt; `needsSettings` adds an "Open settings" button.
     private(set) var problem: (message: String, needsSettings: Bool)?
     private(set) var savedAs: String?
+    /// True once the current list is saved: one playlist per result, however often Save is pressed.
+    private(set) var savedCurrent = false
+
+    var canSave: Bool { result != nil && !savedCurrent && !isSaving && !isThinking }
     private(set) var keyMissing = false
     var showDisclosure = false
 
@@ -24,6 +28,7 @@ final class RAIdioPanelModel {
     @ObservationIgnored private let acceptDisclosureForever: () -> Void
     @ObservationIgnored private var pending: (() -> Void)?
     @ObservationIgnored private var work: Task<Void, Never>?
+    @ObservationIgnored private var runID = UUID()
 
     static let targetCount = 25
 
@@ -67,7 +72,7 @@ final class RAIdioPanelModel {
 
     /// Saves as a private playlist, then `onSaved` refreshes the sidebar.
     func save(onSaved: @escaping @MainActor () async -> Void) {
-        guard result != nil, !isSaving else { return }
+        guard canSave else { return }
         let name = saveName.trimmingCharacters(in: .whitespacesAndNewlines)
         isSaving = true
         problem = nil
@@ -76,6 +81,7 @@ final class RAIdioPanelModel {
             do {
                 let playlist = try await agent.save(name: name)
                 savedAs = playlist.name
+                savedCurrent = true
                 await onSaved()
             } catch {
                 problem = ("Couldn\u{2019}t save the playlist to Spotify. Try again.", false)
@@ -101,15 +107,20 @@ final class RAIdioPanelModel {
 
     private func run(_ op: @escaping @Sendable () async throws -> RAIdioResult) {
         work?.cancel()
+        let id = UUID()
+        runID = id
         isThinking = true
         problem = nil
-        savedAs = nil
         work = Task {
+            // Every exit clears "Thinking…", unless a newer run has taken over.
+            defer { if runID == id { isThinking = false } }
             do {
                 let r = try await op()
                 guard !Task.isCancelled else { return }
                 result = r
                 saveName = r.summary
+                savedAs = nil
+                savedCurrent = false
                 refineText = ""
             } catch is CancellationError {
                 return
@@ -120,7 +131,6 @@ final class RAIdioPanelModel {
                 guard !Task.isCancelled else { return }
                 problem = ("Something went wrong. Try again.", false)
             }
-            isThinking = false
         }
     }
 

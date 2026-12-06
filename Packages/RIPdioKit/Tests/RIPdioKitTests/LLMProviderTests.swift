@@ -206,7 +206,7 @@ import Testing
 
     // MARK: Factory
 
-    @Test(arguments: AIProviderKind.allCases)
+    @Test(arguments: [AIProviderKind.anthropic, .openai, .gemini])
     func missingKeyThrowsNoKey(_ kind: AIProviderKind) {
         #expect(throws: RAIdioError.noKey) {
             _ = try LLMProviders.make(kind: kind, model: "m", compatibleBaseURL: URL(string: "http://localhost:1/v1"),
@@ -312,6 +312,52 @@ import Testing
         case .anthropic: #"{"type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}"#
         case .openai, .compatible: #"{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}"#
         case .gemini: #"{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}]}"#
+        }
+    }
+
+    // MARK: Fix round 1
+
+    /// Gemini matches a function response to its call by id when the model sent one.
+    @Test func geminiEchoesModelCallIDsInCallAndResponse() throws {
+        let json = """
+        {"candidates": [{"content": {"role": "model", "parts": [
+            {"functionCall": {"id": "fc-123", "name": "similar_artists", "args": {"name": "Lamb"}}}]}}]}
+        """
+        guard case .toolCalls(let calls) = try GeminiProvider.decode(Data(json.utf8)) else { Issue.record("expected calls"); return }
+        #expect(calls[0].id == "fc-123")
+        let r = try D.request(.gemini, messages: [.user("x"), .assistant(text: nil, toolCalls: calls),
+                                                   .toolResult(callID: calls[0].id, name: calls[0].name, content: "Tricky")])
+        let contents = try #require(D.json(r)["contents"] as? [[String: Any]])
+        let call = try #require(((contents[1]["parts"] as? [[String: Any]])?.first)?["functionCall"] as? [String: Any])
+        #expect(call["id"] as? String == "fc-123")
+        let resp = try #require(((contents[2]["parts"] as? [[String: Any]])?.first)?["functionResponse"] as? [String: Any])
+        #expect(resp["id"] as? String == "fc-123")
+    }
+
+    /// Ids RIPdio made up for id-less Gemini calls are never sent.
+    @Test func geminiNeverSendsLocallyMadeCallIDs() throws {
+        let json = """
+        {"candidates": [{"content": {"role": "model", "parts": [
+            {"functionCall": {"name": "similar_artists", "args": {"name": "Lamb"}}}]}}]}
+        """
+        guard case .toolCalls(let calls) = try GeminiProvider.decode(Data(json.utf8)) else { Issue.record("expected calls"); return }
+        let r = try D.request(.gemini, messages: [.user("x"), .assistant(text: nil, toolCalls: calls),
+                                                   .toolResult(callID: calls[0].id, name: calls[0].name, content: "Tricky")])
+        let contents = try #require(D.json(r)["contents"] as? [[String: Any]])
+        let call = try #require(((contents[1]["parts"] as? [[String: Any]])?.first)?["functionCall"] as? [String: Any])
+        #expect(call["id"] == nil)
+        let resp = try #require(((contents[2]["parts"] as? [[String: Any]])?.first)?["functionResponse"] as? [String: Any])
+        #expect(resp["id"] == nil)
+        #expect(resp["name"] as? String == "similar_artists")
+    }
+
+    /// Local servers (Ollama, LM Studio) need no key: none is sent.
+    @Test func compatibleWithNoKeySendsNoAuthorization() throws {
+        for key in [nil, "", "  "] as [String?] {
+            let p = try LLMProviders.make(kind: .compatible, model: "llama", compatibleBaseURL: URL(string: "http://localhost:11434/v1"),
+                                          key: { _ in key }, checker: PassChecker()) as! any HTTPLLMProvider
+            let r = try p.makeRequest(system: "s", messages: [.user("hi")], tools: [])
+            #expect(r.value(forHTTPHeaderField: "Authorization") == nil)
         }
     }
 }

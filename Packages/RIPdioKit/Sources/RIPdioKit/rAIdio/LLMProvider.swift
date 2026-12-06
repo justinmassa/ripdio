@@ -209,8 +209,9 @@ public enum LLMProviders {
     public static func make(kind: AIProviderKind, model: String, compatibleBaseURL: URL?,
                             key: (SecretKey) -> String?, checker: any RequestChecking,
                             session: URLSession = .shared) throws -> any LLMProvider {
-        guard let apiKey = key(secretKey(for: kind))?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !apiKey.isEmpty else { throw RAIdioError.noKey }
+        let apiKey = key(secretKey(for: kind))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        // Only an OpenAI-compatible server may run without a key (local servers need none).
+        guard !apiKey.isEmpty || kind == .compatible else { throw RAIdioError.noKey }
         let typed = model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let model = typed.isEmpty ? defaultModel(for: kind) : typed else { throw RAIdioError.noModel }
         switch kind {

@@ -359,4 +359,33 @@ import Testing
         let sent = provider.calls.value[1].messages
         #expect(!sent.contains { if case .assistant(let t, let c) = $0 { (t ?? "").isEmpty && c.isEmpty } else { false } })
     }
+
+    @Test func extraPicksBeyondTheAskAreNeverLookedUp() async throws {
+        let provider = FakeProvider { _, _ in Self.picksTurn(Self.picks(50)) }
+        let resolver = FakeResolver()
+        let result = try await Self.agent(provider, resolver: resolver).propose(prompt: "x", targetCount: 10)
+        #expect(resolver.lookups.value.count == 13)
+        #expect(result.tracks.count == 10)
+    }
+
+    /// A failed propose keeps the previous conversation, its prompt and its size.
+    @Test func aFailedProposeKeepsThePreviousConversation() async throws {
+        let fail = LockedBox(false)
+        let provider = FakeProvider { _, _ in
+            if fail.value { throw RAIdioError.rateLimited }
+            return Self.picksTurn(Self.picks(13), summary: "")
+        }
+        let agent = Self.agent(provider)
+        _ = try await agent.propose(prompt: "first idea", targetCount: 10)
+        fail.mutate { $0 = true }
+        await #expect(throws: RAIdioError.rateLimited) { _ = try await agent.propose(prompt: "second idea", targetCount: 2) }
+        fail.mutate { $0 = false }
+        let result = try await agent.refine("slower")
+        let sent = provider.calls.value.last!.messages
+        guard case .user(let first) = sent[0] else { Issue.record("expected user text"); return }
+        #expect(first.hasPrefix("first idea"))
+        #expect(!sent.contains { Self.text($0).contains("second idea") })
+        #expect(result.tracks.count == 10)
+        #expect(result.summary == "first idea")
+    }
 }

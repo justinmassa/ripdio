@@ -111,4 +111,33 @@ final class LockedBox<T: Sendable>: @unchecked Sendable {
     init(_ value: T) { _value = value }
     var value: T { lock.withLock { _value } }
     func mutate(_ f: (inout T) -> Void) { lock.withLock { f(&_value) } }
+
+}
+
+struct StaticTokens: SpotifyTokenProviding {
+    func accessToken() async throws -> String { "token" }
+    func invalidateAccessToken() async {}
+}
+
+extension RAIdioRequestGuardTests {
+    /// Every name decoded from any Spotify response (here a search) joins the corpus, not only
+    /// the loaded library.
+    @Test func namesFromAnySpotifyResponseAreBlocked() async throws {
+        let stub = Stub()
+        stub.handler = { req in
+            (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(RAIdioTestData.searchJSON.utf8))
+        }
+        let corpus = SpotifyNameCorpus()
+        let api = SpotifyAPI(tokens: StaticTokens(), session: stub.session, nameCorpus: corpus)
+        _ = try await api.search("q", types: [.track], offset: 0)
+        #expect(corpus.names.isSuperset(of: ["Wandering Star", "Portishead", "Dummy"]))
+
+        let g = RAIdioRequestGuard()
+        g.addSpotifyNames(corpus.names)
+        g.allow("something like Portishead")
+        g.allow("Similar artists: Lamb")
+        // In the user's words: fine. Only in a Spotify response: blocked.
+        try g.check(Self.body(#"{"c":"something like Portishead","d":"Similar artists: Lamb"}"#))
+        #expect(throws: RAIdioError.blockedSpotifyData) { try g.check(Self.body(#"{"c":"from the album Dummy"}"#)) }
+    }
 }

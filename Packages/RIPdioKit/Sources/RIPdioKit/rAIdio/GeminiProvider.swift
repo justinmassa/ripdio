@@ -49,13 +49,18 @@ public struct GeminiProvider: HTTPLLMProvider {
             switch m {
             case .user(let text):
                 append("user", [["text": .string(text)]])
-            case .toolResult(_, let name, let content):
-                append("user", [["functionResponse": ["name": .string(name), "response": ["result": .string(content)]]]])
+            case .toolResult(let id, let name, let content):
+                var response: [String: JSONValue] = ["name": .string(name), "response": ["result": .string(content)]]
+                // Gemini matches a response to its call by id, when the model sent one.
+                if !isLocalID(id) { response["id"] = .string(id) }
+                append("user", [["functionResponse": .object(response)]])
             case .assistant(let text, let calls):
                 var parts: [JSONValue] = []
                 if let text, !text.isEmpty { parts.append(["text": .string(text)]) }
                 for c in calls {
-                    var part: [String: JSONValue] = ["functionCall": ["name": .string(c.name), "args": c.arguments]]
+                    var call: [String: JSONValue] = ["name": .string(c.name), "args": c.arguments]
+                    if !isLocalID(c.id) { call["id"] = .string(c.id) }
+                    var part: [String: JSONValue] = ["functionCall": .object(call)]
                     if let sig = c.signature { part["thoughtSignature"] = .string(sig) }
                     parts.append(.object(part))
                 }
@@ -64,6 +69,10 @@ public struct GeminiProvider: HTTPLLMProvider {
         }
         return out.map { ["role": .string($0.role), "parts": .array($0.parts)] }
     }
+
+    /// Ids RIPdio makes up for id-less calls; never sent back to Gemini.
+    static let localIDPrefix = "ripdio-local-"
+    static func isLocalID(_ id: String) -> Bool { id.hasPrefix(localIDPrefix) }
 
     static func decode(_ data: Data) throws -> LLMTurn {
         let root = try decodeJSON(data)
@@ -75,7 +84,7 @@ public struct GeminiProvider: HTTPLLMProvider {
             if let t = part["text"]?.string, part["thought"] != .bool(true) { text += t }
             if let fc = part["functionCall"], let name = fc["name"]?.string {
                 // Gemini calls may carry no id; responses are matched by name.
-                calls.append(ToolCall(id: fc["id"]?.string ?? "gemini-\(calls.count + 1)-\(name)", name: name,
+                calls.append(ToolCall(id: fc["id"]?.string ?? "\(localIDPrefix)\(calls.count + 1)-\(name)", name: name,
                                       arguments: fc["args"] ?? [:], signature: part["thoughtSignature"]?.string))
             }
         }

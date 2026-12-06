@@ -160,7 +160,10 @@ final class AppModel {
         let keychain = KeychainStore(service: keychainService)
         let clientID = keychain.get(.spotifyClientID) ?? ""
         let auth = clientID.isEmpty ? nil : SpotifyAuth(clientID: clientID, keychain: keychain)
-        let api = SpotifyAPI(tokens: auth.map { $0 as SpotifyTokenProviding } ?? UnconfiguredTokens())
+        // Every name any Spotify response carries, for rAIdio's request guard.
+        let corpus = SpotifyNameCorpus()
+        let api = SpotifyAPI(tokens: auth.map { $0 as SpotifyTokenProviding } ?? UnconfiguredTokens(),
+                             nameCorpus: corpus)
         let deviceName = Host.current().localizedName ?? ""
         let engine = ConnectEngine(api: api, localDeviceName: deviceName)
         let coordinator = PlaybackCoordinator(engine: engine, localDeviceName: deviceName)
@@ -175,7 +178,7 @@ final class AppModel {
                         stations: { library in
                             liveStations(api: api, library: library, limiter: limiter, resolver: resolver)
                         },
-                        raidio: { library in liveRAIdio(api: api, library: library, resolver: resolver) })
+                        raidio: { library in liveRAIdio(api: api, corpus: corpus, resolver: resolver) })
     }
 
     // MARK: - Lifecycle

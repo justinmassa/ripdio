@@ -5,7 +5,7 @@ extension AppModel {
     /// rAIdio over the real services. The provider, model, key and Last.fm details are read on
     /// each request, so changes in Settings apply without a relaunch. Spotify lookups share the
     /// discovery resolver (and its four-request limiter).
-    static func liveRAIdio(api: SpotifyAPI, library: LibraryStore, resolver: SpotifyResolver) -> RAIdioPanelModel {
+    static func liveRAIdio(api: SpotifyAPI, corpus: SpotifyNameCorpus, resolver: SpotifyResolver) -> RAIdioPanelModel {
         let keychain = KeychainStore(service: keychainService)
         let key: @Sendable (SecretKey) -> String? = { keychain.get($0) }
         let agent = RAIdioAgent(
@@ -21,23 +21,16 @@ extension AppModel {
             lastfmUsername: { Settings().lastfmUsername },
             resolver: resolver,
             playlists: api,
-            // Every name the library loaded from Spotify: the guard blocks any that reach a request
-            // without also coming from the user, Last.fm or the model.
-            spotifyNames: {
-                await MainActor.run {
-                    var names = Set(library.playlists.map(\.name))
-                    for a in library.albums { names.insert(a.name); names.formUnion(a.artists.map(\.name)) }
-                    for t in library.tracks {
-                        names.insert(t.name); names.formUnion(t.artists.map(\.name))
-                        if let album = t.album?.name { names.insert(album) }
-                    }
-                    names.formUnion(library.artists.map(\.name))
-                    return names
-                }
-            },
+            // Every name decoded from any Spotify response this session (library, search, albums,
+            // playback): the guard blocks any that reach a request without also coming from the
+            // user, Last.fm or the model.
+            spotifyNames: { corpus.names },
             requestGuard: RAIdioRequestGuard(observer: requestLog))
         return RAIdioPanelModel(agent: agent, hasKey: {
-            let k = keychain.get(LLMProviders.secretKey(for: Settings().aiProvider)) ?? ""
+            let kind = Settings().aiProvider
+            // A compatible server (Ollama, LM Studio) may need no key.
+            if kind == .compatible { return true }
+            let k = keychain.get(LLMProviders.secretKey(for: kind)) ?? ""
             return !k.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         })
     }

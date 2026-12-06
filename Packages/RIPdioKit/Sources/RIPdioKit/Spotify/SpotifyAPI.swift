@@ -16,11 +16,15 @@ public actor SpotifyAPI {
     private let session: URLSession
     private let baseURL: URL
     private let sleep: @Sendable (Int) async throws -> Void
+    /// Collects every name Spotify sends, for rAIdio's request guard.
+    private let nameCorpus: SpotifyNameCorpus?
 
     public init(tokens: SpotifyTokenProviding,
                 session: URLSession = .shared,
                 baseURL: URL = URL(string: "https://api.spotify.com/v1")!,
+                nameCorpus: SpotifyNameCorpus? = nil,
                 sleep: @escaping @Sendable (Int) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
+        self.nameCorpus = nameCorpus
         self.tokens = tokens
         self.session = session
         self.baseURL = baseURL
@@ -223,6 +227,7 @@ public actor SpotifyAPI {
     }
 
     private func decode<T: Decodable>(_ data: Data) throws -> T {
+        nameCorpus?.record(data)
         do { return try Self.decoder.decode(T.self, from: data) }
         catch { throw SpotifyError.decoding(String(describing: error)) }
     }

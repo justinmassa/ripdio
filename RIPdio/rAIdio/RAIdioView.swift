@@ -92,7 +92,8 @@ struct RAIdioView: View {
             RdioButton(title: "Play all", symbol: "play.fill") { playAll(result) }
             Spacer(minLength: 24)
             RAIdioInput(placeholder: "Playlist name", text: $panel.saveName, width: 220)
-            RdioButton(title: panel.isSaving ? "Saving\u{2026}" : "Save to Spotify", enabled: !panel.isSaving) {
+            RdioButton(title: panel.isSaving ? "Saving\u{2026}" : panel.savedCurrent ? "Saved" : "Save to Spotify",
+                       enabled: panel.canSave) {
                 panel.save { await model.refreshLibrary() }
             }
         }

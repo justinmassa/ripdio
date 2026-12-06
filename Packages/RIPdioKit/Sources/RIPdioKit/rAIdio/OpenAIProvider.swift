@@ -29,7 +29,9 @@ public struct OpenAIProvider: HTTPLLMProvider {
                  "function": ["name": .string($0.name), "description": .string($0.description), "parameters": $0.parameters]]
             })
         }
-        return try Self.jsonRequest(endpoint, body: .object(body), headers: ["Authorization": "Bearer \(apiKey)"])
+        // An OpenAI-compatible local server (Ollama, LM Studio) may run with no key: send none.
+        return try Self.jsonRequest(endpoint, body: .object(body),
+                                    headers: apiKey.isEmpty ? [:] : ["Authorization": "Bearer \(apiKey)"])
     }
 
     static func encode(_ messages: [ChatMessage]) -> [JSONValue] {
