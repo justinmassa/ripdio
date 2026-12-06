@@ -259,6 +259,18 @@ final class AppModel {
         await libraryTask().value
     }
 
+    /// After a sign-in: a fresh profile and a fresh library load. The cached first load may have
+    /// run (and failed) before there was a token, so it is replaced, not awaited.
+    func reloadAfterSignIn() async {
+        if let me = try? await api.me() {
+            userName = me.displayName ?? me.id
+            userID = me.id
+        }
+        let t = Task { await refreshLibrary() }
+        libraryLoad = t
+        await t.value
+    }
+
     /// Returns once the first library load has finished (starting it if nothing has yet).
     func awaitLibrary() async {
         guard isSpotifyConfigured || isPreview else { return }

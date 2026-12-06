@@ -7,6 +7,16 @@ enum ChromeStyle: Equatable {
     case classic, modern
 
     init(modern: Bool) { self = modern ? .modern : .classic }
+
+    /// True when system Liquid Glass is available (macOS 26+). DEBUG `-RIPdioLegacyGlass` forces
+    /// the macOS 14 to 25 material fallback, so it can be checked on a newer Mac.
+    static var usesSystemGlass: Bool {
+        #if DEBUG
+        if CommandLine.arguments.contains("-RIPdioLegacyGlass") { return false }
+        #endif
+        if #available(macOS 26.0, *) { return true }
+        return false
+    }
 }
 
 extension View {
@@ -66,7 +76,7 @@ private struct ToolbarChrome: ViewModifier {
 /// System Liquid Glass on macOS 26 and later; a translucent material on 14 to 25.
 private struct GlassBar: View {
     var body: some View {
-        if #available(macOS 26.0, *) {
+        if #available(macOS 26.0, *), ChromeStyle.usesSystemGlass {
             Color.clear
                 .glassEffect(.regular, in: Rectangle())
                 .allowsHitTesting(false)
@@ -91,7 +101,7 @@ private struct ToolbarControlSurface<S: InsettableShape>: ViewModifier {
         case .modern:
             // Glass on glass washes out, so each control's glass is tinted with the field color and
             // edged, keeping the search pill and the back/forward pair legible over any art.
-            if #available(macOS 26.0, *) {
+            if #available(macOS 26.0, *), ChromeStyle.usesSystemGlass {
                 content
                     .glassEffect(.regular.tint(ShellColor.field.opacity(0.55)).interactive(), in: shape)
                     .overlay(shape.strokeBorder(ShellColor.controlBorder.opacity(0.7), lineWidth: 0.5))

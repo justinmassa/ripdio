@@ -23,7 +23,7 @@ struct SpotifyStep: View {
             }
             NumberedStep(4, "Under the APIs and SDKs you plan to use, tick Web API. Agree to the terms and click Save.")
             NumberedStep(5, "Open your new app, then User Management. Add your own name and the email address of your Spotify account, and save.")
-            NumberedStep(6, "Go back to Basic Information, copy the Client ID and paste it here. Then sign in.") {
+            NumberedStep(6, "Go back to Basic Information, copy the Client ID and paste it here. Then click Sign in with Spotify and approve RIPdio in your browser.") {
                 SpotifyConnectControls(model: model, result: $result, autoCheck: Self.autoCheck)
             }
             HStack(spacing: 12) {
@@ -52,6 +52,8 @@ struct SpotifyConnectControls: View {
     @Binding var result: CheckResult?
     var autoCheck = false
     @State private var clientID = ""
+    /// The Client ID as last saved (the Keychain value isn't observable).
+    @State private var savedID = ""
     @State private var saveError: String?
     @State private var signIn: Task<Void, Never>?
 
@@ -60,13 +62,13 @@ struct SpotifyConnectControls: View {
             HStack(spacing: 8) {
                 SetupTextField(placeholder: "Client ID", text: $clientID, width: 300, onSubmit: save)
                     .accessibilityLabel("Spotify Client ID")
-                RdioButton(title: "Save", enabled: trimmed != model.spotifyClientID) { save() }
+                RdioButton(title: "Save", enabled: trimmed != savedID) { save() }
             }
             if let saveError { SetupNote(text: saveError) }
             if signIn == nil {
                 HStack(spacing: 12) {
                     BlueButton(title: model.userName == nil ? "Sign in with Spotify" : "Sign in again",
-                               enabled: !model.spotifyClientID.isEmpty) { startSignIn() }
+                               enabled: !trimmed.isEmpty) { startSignIn() }
                     if let name = model.userName {
                         Text("Signed in as \(name)")
                             .font(.system(size: 13))
@@ -90,15 +92,27 @@ struct SpotifyConnectControls: View {
                 return await model.setupChecks.spotify()
             }
         }
-        .onAppear { clientID = model.spotifyClientID }
+        .onAppear(perform: syncFromStore)
+        // The wizard and Settings each hold a copy; re-read when the wizard closes.
+        .onChange(of: model.showOnboarding) { syncFromStore() }
+        // A different Client ID invalidates an earlier passing Check.
+        .onChange(of: clientID) { if trimmed != savedID { result = nil } }
+        // Leaving mid sign-in (Set up later, another page) stops waiting and frees the port.
+        .onDisappear { signIn?.cancel() }
     }
 
     private var trimmed: String { clientID.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func syncFromStore() {
+        clientID = model.spotifyClientID
+        savedID = clientID
+    }
 
     private func save() {
         do {
             try model.saveSpotifyClientID(clientID)
             clientID = trimmed
+            savedID = trimmed
             saveError = nil
         } catch {
             saveError = "Couldn't save the Client ID to your Keychain. Try again."

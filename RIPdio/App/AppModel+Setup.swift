@@ -118,7 +118,7 @@ extension AppModel {
     func spotifyDidConnect() {
         coordinator.start()
         Task {
-            await loadProfile()
+            await reloadAfterSignIn()
             discovery.retry()
         }
     }
