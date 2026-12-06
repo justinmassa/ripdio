@@ -18,7 +18,11 @@ public enum PlayGesture: Sendable, Equatable {
 public final class PlaybackCoordinator {
     public internal(set) var queue: QueueModel
     public internal(set) var nowPlaying: Track?
-    public internal(set) var progressMs: Int = 0
+    public internal(set) var progressMs: Int = 0 {
+        didSet { progressStamp = now() }
+    }
+    /// When `progressMs` was last set; polls are seconds apart, so the UI counts on from here.
+    @ObservationIgnored public private(set) var progressStamp = Date()
     public internal(set) var isPlaying = false
     public internal(set) var mode: PlaybackMode = .local
     public internal(set) var lastError: UserFacingError?
@@ -205,6 +209,7 @@ public final class PlaybackCoordinator {
         mode = .local
         transferring = true
         graceStart = now()
+        kickPoll()
         await playCurrent(startMs: remoteProgress)
     }
 
@@ -348,6 +353,7 @@ public final class PlaybackCoordinator {
                 try await engine.play(trackURIs: [uri], startMs: start)
                 awaitingSentURI = true
                 graceStart = now()
+                kickPoll()
                 sentURI = uri
                 isPlaying = true
                 progressMs = start

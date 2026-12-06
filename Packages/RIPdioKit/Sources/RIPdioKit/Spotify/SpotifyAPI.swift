@@ -1,4 +1,9 @@
 import Foundation
+import os
+
+/// Request log for debugging: `log stream --predicate 'subsystem == "app.ripdio"'`. Paths are
+/// public; query strings (search terms, IDs) are private. Never logs tokens or bodies.
+let apiLog = Logger(subsystem: "app.ripdio", category: "spotify")
 
 public actor SpotifyAPI {
     public static let defaultBaseURL = URL(string: "https://api.spotify.com/v1")!
@@ -22,12 +27,16 @@ public actor SpotifyAPI {
     private let sleep: @Sendable (Int) async throws -> Void
     /// Collects every name Spotify sends, for rAIdio's request guard.
     private let nameCorpus: SpotifyNameCorpus?
+    /// The daily allowance: no request leaves while it is spent; every request is counted.
+    public nonisolated let quota: SpotifyQuota
 
     public init(tokens: SpotifyTokenProviding,
                 session: URLSession = .shared,
                 baseURL: URL = URL(string: "https://api.spotify.com/v1")!,
                 nameCorpus: SpotifyNameCorpus? = nil,
+                quota: SpotifyQuota = SpotifyQuota(),
                 sleep: @escaping @Sendable (Int) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
+        self.quota = quota
         self.nameCorpus = nameCorpus
         self.tokens = tokens
         self.session = session
@@ -273,9 +282,14 @@ public actor SpotifyAPI {
         var refreshed = false
         var waited = false
         while true {
+            try quota.checkAvailable(path: req.path)
             let token = try await tokens.accessToken()
-            let (data, resp) = try await session.data(for: try urlRequest(req, token: token))
+            let request = try urlRequest(req, token: token)
+            quota.recordRequest()
+            let started = Date()
+            let (data, resp) = try await session.data(for: request)
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            apiLog.debug("\(request.httpMethod ?? "GET", privacy: .public) \(request.url?.path ?? "", privacy: .public)?\(request.url?.query ?? "", privacy: .private) -> \(status, privacy: .public) in \(Int(Date().timeIntervalSince(started) * 1000), privacy: .public)ms")
             if (200..<300).contains(status) { return (data, status) }
             let info = ErrorInfo(data)
             switch status {
@@ -285,6 +299,13 @@ public actor SpotifyAPI {
                 await tokens.invalidateAccessToken()
             case 429:
                 let retryAfter = Int((resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 1
+                apiLog.notice("429 on \(request.url?.path ?? "", privacy: .public): Retry-After \(retryAfter, privacy: .public)s, reason \(info.reason ?? "none", privacy: .public)")
+                // The daily allowance is spent: retrying only spends more. Nothing goes out until
+                // Spotify's reset time.
+                if info.reason == "QUOTA_EXCEEDED" {
+                    quota.recordExhausted(path: req.path, retryAfter: retryAfter)
+                    throw SpotifyError.rateLimited(retryAfter: retryAfter, quotaExceeded: true)
+                }
                 if waited || retryAfter > Self.maxAutoRetryWait || Self.failFastOnRateLimit {
                     throw SpotifyError.rateLimited(retryAfter: retryAfter, quotaExceeded: info.reason == "QUOTA_EXCEEDED")
                 }

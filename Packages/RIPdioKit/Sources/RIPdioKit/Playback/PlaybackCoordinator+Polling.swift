@@ -1,16 +1,45 @@
 import Foundation
 
 /// Polling: the coordinator notices track ends, takeovers in the Spotify app and other devices
-/// by asking Spotify for the player state (every second while playing, every five otherwise,
-/// and after a 429 not until Spotify's Retry-After has passed). Polling stops when the sign-in is
-/// gone; the next sign-in starts it again.
+/// by asking Spotify for the player state. Spotify caps a development app's requests per day, so
+/// it asks as rarely as it can: once a second only while a play is landing, else just before the
+/// playing song should end (and at least every 15 seconds), every 15 seconds while another device
+/// plays, and every 30 seconds when nothing plays. After a 429, not until Retry-After has passed.
+/// Between polls the UI counts the position on from `progressStamp`. Polling stops when the
+/// sign-in is gone; the next sign-in starts it again.
 extension PlaybackCoordinator {
+    static let maxPlayingPoll = 15
+    static let idlePoll = 30
+
     var pollInterval: Duration {
         if let until = pollBackoffUntil {
             let left = until.timeIntervalSince(now())
             if left > 0 { return .seconds(Int(left.rounded(.up))) }
         }
-        return isPlaying ? .seconds(1) : .seconds(5)
+        if now().timeIntervalSince(graceStart) < Self.graceSeconds + 1 { return .seconds(1) }
+        if case .remote = mode { return .seconds(Self.maxPlayingPoll) }
+        guard isPlaying else { return .seconds(Self.idlePoll) }
+        guard lastDuration > 0 else { return .seconds(5) }
+        // Land a poll inside the last two seconds, where `atTrackEnd` sees it.
+        let untilEnd = (Double(lastDuration - lastProgress) - 1_500) / 1_000
+        return .seconds(min(max(Int(untilEnd.rounded(.down)), 1), Self.maxPlayingPoll))
+    }
+
+    /// The position to show now: the last known one, counted on while playing.
+    public func displayProgressMs(at date: Date) -> Int {
+        guard isPlaying else { return progressMs }
+        let elapsed = Int(max(0, date.timeIntervalSince(progressStamp)) * 1_000)
+        let duration = nowPlaying?.durationMs ?? Int.max
+        return min(progressMs + elapsed, duration)
+    }
+
+    /// A play was just sent: poll now and every second while it lands, instead of finishing a
+    /// long sleep first.
+    func kickPoll() {
+        guard pollTask != nil else { return }
+        pollTask?.cancel()
+        pollTask = nil
+        start()
     }
 
     public func start() {

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Observation
 import RIPdioKit
 
@@ -24,6 +25,8 @@ enum LoadState: Equatable {
 /// Discovery data for the screens: paints cached results at once (`DiscoveryCache`), refreshes
 /// each section when it is older than its TTL (`RefreshPolicy`, with a two-minute back-off after a
 /// failure), and reports failures in the error strip, where "Try again" retries every failed section.
+private let discoveryLog = Logger(subsystem: "app.ripdio", category: "discovery")
+
 @MainActor @Observable
 final class DiscoveryModel {
     enum TTL {
@@ -197,9 +200,12 @@ final class DiscoveryModel {
                                 persist: persist, partial: partial, fromPartial: fromPartial, fetch: fetch)
             }
         }
+        discoveryLog.debug("\(key, privacy: .public): preparing")
         await prepare()
         if Task.isCancelled || gen != generation { return }
         if states[key] != .loaded { states[key] = .loading }
+        discoveryLog.debug("\(key, privacy: .public): fetching")
+        defer { discoveryLog.debug("\(key, privacy: .public): done, state \(String(describing: self.states[key]), privacy: .public)") }
         do {
             let value = try await fetch()
             // Signed out meanwhile: the result belongs to the old account.

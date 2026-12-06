@@ -4,21 +4,30 @@ import RIPdioKit
 /// The signed-in account: profile, library loads, sign-out.
 extension AppModel {
     func loadProfile() async {
+        await refreshProfile()
+        await libraryTask().value
+    }
+
+    /// The account name and ID, remembered between launches so a failed /me (Spotify's daily
+    /// limit, no connection) never shows "Not signed in" to someone who is signed in.
+    func refreshProfile() async {
+        let defaults = UserDefaults.standard
         if let me = try? await api.me() {
             userName = me.displayName ?? me.id
             userID = me.id
+            defaults.set(userName, forKey: "profileName")
+            defaults.set(me.id, forKey: "profileID")
+        } else if userName == nil, tokens.auth != nil {
+            userName = defaults.string(forKey: "profileName")
+            userID = defaults.string(forKey: "profileID")
         }
-        await libraryTask().value
     }
 
     /// After a sign-in: a fresh profile and a fresh library load. The cached first load may have
     /// run (and failed) before there was a token, so it is replaced: a load still running is
     /// cancelled and waited for first, so two loads never write the library at once.
     func reloadAfterSignIn() async {
-        if let me = try? await api.me() {
-            userName = me.displayName ?? me.id
-            userID = me.id
-        }
+        await refreshProfile()
         if let old = libraryLoad {
             old.cancel()
             await old.value
@@ -47,10 +56,11 @@ extension AppModel {
         syncSidebarPlaylists()
     }
 
-    /// Reloads when Favorites or Playlists appears or the app comes forward, at most once a minute.
+    /// Reloads when Favorites or Playlists appears or the app comes forward, at most every 30
+    /// minutes: every reload pages through the whole library and counts against Spotify's daily limit.
     func refreshLibraryIfStale() async {
         guard isSpotifyConfigured || isPreview else { return }
-        await library.refreshIfStale(olderThan: .seconds(60))
+        await library.refreshIfStale(olderThan: .seconds(30 * 60))
         syncSidebarPlaylists()
     }
 
@@ -81,6 +91,8 @@ extension AppModel {
         library.reset()
         discovery.reset()
         userName = nil
+        UserDefaults.standard.removeObject(forKey: "profileName")
+        UserDefaults.standard.removeObject(forKey: "profileID")
         userID = nil
         playlists = []
     }

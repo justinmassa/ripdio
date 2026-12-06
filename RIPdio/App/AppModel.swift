@@ -130,7 +130,7 @@ final class AppModel {
         let tokens = SpotifyTokenSwitch(auth)
         // Every name any Spotify response carries, for rAIdio's request guard.
         let corpus = SpotifyNameCorpus()
-        let api = SpotifyAPI(tokens: tokens, nameCorpus: corpus)
+        let api = SpotifyAPI(tokens: tokens, nameCorpus: corpus, quota: .persistent)
         let deviceName = Host.current().localizedName ?? ""
         let engine = ConnectEngine(api: api, localDeviceName: deviceName)
         let coordinator = PlaybackCoordinator(engine: engine, localDeviceName: deviceName)

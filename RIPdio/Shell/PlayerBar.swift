@@ -57,9 +57,17 @@ struct PlayerBar: View {
 
     @ViewBuilder
     private var center: some View {
+        // Spotify is polled seconds apart, so the position counts on locally between polls.
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            centerContent(at: context.date)
+        }
+    }
+
+    @ViewBuilder
+    private func centerContent(at date: Date) -> some View {
         if let track = coordinator.nowPlaying {
             let duration = max(track.durationMs, 1)
-            let shown = scrubFraction.map { Int($0 * Double(duration)) } ?? coordinator.progressMs
+            let shown = scrubFraction.map { Int($0 * Double(duration)) } ?? coordinator.displayProgressMs(at: date)
             VStack(spacing: 13) {
                 Text(titleLine(track))
                     .font(.system(size: 14))

@@ -47,6 +47,8 @@ public struct UserFacingError: Sendable, Equatable {
                                    actionTitle: "Open Spotify setup", action: .spotifySetup)
         case PlaybackEngineError.deviceNotFound, SpotifyError.noActiveDevice:
             return UserFacingError(message: "Open Spotify once and sign in, then try again.")
+        case SpotifyError.rateLimited(let seconds, quotaExceeded: true):
+            return UserFacingError(message: quotaMessage(resetIn: seconds))
         case SpotifyError.rateLimited:
             return UserFacingError(message: "Spotify is busy. Trying again in a moment.")
         case DiscoveryError.network:
@@ -70,4 +72,12 @@ public struct UserFacingError: Sendable, Equatable {
 
     static let unplayableRun = UserFacingError(
         message: "Couldn't play the next few songs. Skipping ahead didn't help.")
+}
+
+/// Spotify's daily request allowance for the developer account is spent (429 QUOTA_EXCEEDED).
+func quotaMessage(resetIn seconds: Int, now: Date = Date()) -> String {
+    let reset = now.addingTimeInterval(TimeInterval(seconds))
+    let time = reset.formatted(date: .omitted, time: .shortened)
+    let when = Calendar.current.isDate(reset, inSameDayAs: now) ? "at \(time)" : "tomorrow at \(time)"
+    return "Spotify\u{2019}s daily limit for your developer account is used up. It comes back \(when)."
 }

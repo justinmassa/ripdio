@@ -26,6 +26,7 @@ struct SettingsView: View {
                         WebLink(title: "Your Spotify developer app",
                                 url: SetupLinks.spotifyApp(clientID: model.spotifyClientID))
                     }
+                    SpotifyUsageNote(quota: model.api.quota)
                 }
                 section("Last.fm") {
                     SetupNote(text: "Powers Trending, Recommendations, Browse and Stations, and gives rAIdio your taste.")
@@ -112,6 +113,22 @@ struct SettingsView: View {
             Text(hint)
                 .font(.system(size: 12))
                 .foregroundStyle(Color.rdio(.textSecondary))
+        }
+    }
+}
+
+/// Spotify caps a development app's requests per day without publishing the number. Shows
+/// today's count, and the reset time once the allowance is spent.
+private struct SpotifyUsageNote: View {
+    let quota: SpotifyQuota
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { _ in
+            if let until = quota.exhaustedUntil {
+                SetupNote(text: "Spotify\u{2019}s daily limit for your developer account is used up. It comes back \(until.formatted(date: .abbreviated, time: .shortened)). Music already playing keeps playing.")
+            } else {
+                SetupNote(text: "Requests to Spotify today: \(quota.requestsToday.formatted()). Spotify limits each developer account per day; listening itself doesn\u{2019}t count.")
+            }
         }
     }
 }

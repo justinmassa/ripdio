@@ -132,17 +132,39 @@ struct Rig {
 
 @MainActor
 @Suite struct PlaybackCoordinatorTests {
-    @Test func playingPollsEveryOneSecondPausedEveryFive() async throws {
+    /// Spotify caps requests per day: one-second polls only while a play lands, then a poll
+    /// just before the song should end (at most 15 seconds apart), 30 seconds when nothing plays.
+    @Test func pollsSparinglyAndJustBeforeTheSongEnds() async throws {
         let rig = Rig(); let c = rig.make()
-        #expect(c.pollInterval == .seconds(5))   // nothing playing
+        #expect(c.pollInterval == .seconds(30))   // nothing playing
         c.play(album("A", 2), gesture: .plain)
         await c.actionTask?.value
         #expect(c.isPlaying)
-        #expect(c.pollInterval == .seconds(1))
+        #expect(c.pollInterval == .seconds(1))    // the play is landing
+        rig.nowBox.advance(10)
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true, progress: 1_000)])
+        await c.tick()
+        #expect(c.pollInterval == .seconds(15))   // long way to the end
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true,
+                                              progress: c.nowPlaying!.durationMs - 6_000)])
+        await c.tick()
+        #expect(c.pollInterval == .seconds(4))    // lands inside the last two seconds
         try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: false, progress: 5_000)])
         await c.tick()
         #expect(!c.isPlaying)
-        #expect(c.pollInterval == .seconds(5))
+        #expect(c.pollInterval == .seconds(30))
+    }
+
+    @Test func positionCountsOnBetweenPolls() async throws {
+        let rig = Rig(); let c = rig.make()
+        c.play(album("A", 2), gesture: .plain)
+        await c.actionTask?.value
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true, progress: 10_000)])
+        await c.tick()
+        #expect(c.displayProgressMs(at: c.progressStamp.addingTimeInterval(3)) == 13_000)
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: false, progress: 10_000)])
+        await c.tick()
+        #expect(c.displayProgressMs(at: c.progressStamp.addingTimeInterval(3)) == 10_000)
     }
 
     @Test func startLoopsTickThenInjectedSleep() async throws {
@@ -156,7 +178,7 @@ struct Rig {
         try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: false, progress: 1_000)])
         await rig.clock.fire()
         for _ in 0..<5000 where await rig.clock.durations.count < 2 { await Task.yield() }
-        #expect(await rig.clock.durations.last == .seconds(5))
+        #expect(await rig.clock.durations.last == .seconds(1))   // still inside the play's grace window
         c.stop()
     }
 

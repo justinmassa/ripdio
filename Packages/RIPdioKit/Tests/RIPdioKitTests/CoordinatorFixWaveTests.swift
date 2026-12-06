@@ -163,7 +163,7 @@ import Testing
         await c.tick()
         #expect(await rig.engine.stateCalls == 2)
         #expect(c.lastError == nil)
-        #expect(c.pollInterval == .seconds(1))
+        #expect(c.pollInterval == .seconds(15))   // playing, far from the end
     }
 
     // MARK: T7 (204 right after a track end)

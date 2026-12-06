@@ -89,6 +89,8 @@ public actor SetupChecks {
             return .problem(message: "Spotify refused this account for your app", fix: Fix.userManagement)
         case SpotifyError.premiumRequired:
             return .problem(message: "This Spotify account isn't Premium", fix: Fix.premium)
+        case SpotifyError.rateLimited(let seconds, quotaExceeded: true):
+            return .problem(message: quotaMessage(resetIn: seconds), fix: Fix.tryAgain)
         case SpotifyError.rateLimited:
             return .problem(message: "Spotify is busy", fix: Fix.tryAgain)
         default:

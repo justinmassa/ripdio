@@ -91,13 +91,41 @@ final class SleepLog: @unchecked Sendable {
     @Test func rateLimitedRetriesOnceThenThrows() async throws {
         let r = rig()
         r.stub.handler = { req in
-            (Self.ok(req, 429, headers: ["Retry-After": "2"]), Self.errorBody(429, "QUOTA_EXCEEDED"))
+            (Self.ok(req, 429, headers: ["Retry-After": "2"]), Self.errorBody(429, "RATE_LIMITED"))
         }
-        await #expect(throws: SpotifyError.rateLimited(retryAfter: 2, quotaExceeded: true)) {
+        await #expect(throws: SpotifyError.rateLimited(retryAfter: 2, quotaExceeded: false)) {
             _ = try await r.api.search("x", types: [.track], offset: 0)
         }
         #expect(r.stub.requests.count == 2)
         #expect(r.sleeps.waits == [2])
+    }
+
+    /// The daily allowance is spent: no retry, and nothing more is sent until the reset time.
+    @Test func quotaExceededThrowsAtOnceAndHoldsLaterRequests() async throws {
+        let r = rig()
+        r.stub.handler = { req in
+            (Self.ok(req, 429, headers: ["Retry-After": "84490"]), Self.errorBody(429, "QUOTA_EXCEEDED"))
+        }
+        await #expect(throws: SpotifyError.rateLimited(retryAfter: 84490, quotaExceeded: true)) {
+            _ = try await r.api.search("x", types: [.track], offset: 0)
+        }
+        #expect(r.stub.requests.count == 1)
+        #expect(r.sleeps.waits.isEmpty)
+        await #expect(throws: SpotifyError.self) {
+            _ = try await r.api.search("y", types: [.track], offset: 0)
+        }
+        #expect(r.stub.requests.count == 1)   // held on the Mac, never sent
+        #expect(r.api.quota.exhaustedUntil != nil)
+        #expect(r.api.quota.requestsToday == 1)
+        // Other endpoints keep going: Spotify's cap is per endpoint.
+        r.stub.handler = { req in (Self.ok(req, 200), Data(#"{"id":"u","display_name":"U"}"#.utf8)) }
+        _ = try await r.api.me()
+        #expect(r.stub.requests.count == 2)
+    }
+
+    @Test func endpointKeysFoldSpotifyIDs() {
+        #expect(SpotifyQuota.endpoint("/albums/1OjG4rVJguph3dmrpLZ5M3/tracks") == "albums/{id}/tracks")
+        #expect(SpotifyQuota.endpoint("/me/player") == "me/player")
     }
 
     @Test func rateLimitedWithoutQuotaReason() async throws {
