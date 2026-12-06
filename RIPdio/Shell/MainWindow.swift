@@ -5,10 +5,12 @@ import RIPdioKit
 /// The whole window: toolbar row, sidebar and content, remote bar, player bar.
 struct MainWindow: View {
     let model: AppModel
+    @State private var suggestions = SearchSuggestions()
 
     var body: some View {
         VStack(spacing: 0) {
             ShellToolbar(model: model)
+                .zIndex(1)
             HStack(spacing: 0) {
                 Sidebar(model: model)
                 ContentArea(model: model)
@@ -18,17 +20,32 @@ struct MainWindow: View {
             }
             PlayerBar(model: model)
         }
+        .overlay(alignment: .topLeading) { searchDropdown }
+        .overlay { ActionMenuHost(model: model) }
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 940, minHeight: 600)
         .background(Color(RdioTheme.Color.page))
         .background(WindowConfigurator())
         .environment(\.artDataLoader, model.artLoader)
         .task { model.start() }
+        .task(id: model.searchText) { await suggestions.update(model.searchText, catalog: model.catalog) }
+        .onChange(of: model.route) { model.actionMenu = nil }
         .task(id: model.coordinator.nowPlaying?.album?.id) {
             await model.refreshBlur(for: model.coordinator.nowPlaying)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             model.willTerminate()
+        }
+    }
+}
+
+extension MainWindow {
+    /// Shown under the toolbar's search field while it has focus and text.
+    @ViewBuilder private var searchDropdown: some View {
+        if model.searchFieldFocused, !model.searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+            SearchDropdown(model: model, suggestions: suggestions)
+                .padding(.leading, ShellToolbar.searchFieldLeading)
+                .padding(.top, RdioTheme.Metric.toolbarHeight - 6)
         }
     }
 }
@@ -39,8 +56,13 @@ private struct ContentArea: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            RoutePlaceholder(model: model)
-            if let error = model.coordinator.lastError {
+            RouteView(model: model)
+            // Library actions never fail silently: their errors take the strip first.
+            if let error = model.actionError {
+                ErrorStrip(error: error, action: {}, dismiss: { model.actionError = nil })
+            } else if let error = model.library.lastError {
+                ErrorStrip(error: error, action: {}, dismiss: { model.library.lastError = nil })
+            } else if let error = model.coordinator.lastError {
                 ErrorStrip(error: error) { model.navigate(.settings) }
             }
             if model.showNowPlaying {
@@ -53,7 +75,7 @@ private struct ContentArea: View {
 }
 
 /// Stand-in for every route until later tasks add real screens.
-private struct RoutePlaceholder: View {
+struct RoutePlaceholder: View {
     let model: AppModel
 
     var body: some View {
@@ -99,6 +121,7 @@ private struct SetUpSpotifyNote: View {
 private struct ErrorStrip: View {
     let error: UserFacingError
     let action: () -> Void
+    var dismiss: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -111,6 +134,16 @@ private struct ErrorStrip: View {
                     .font(.system(size: 12))
             }
             Spacer(minLength: 0)
+            if let dismiss {
+                Button(action: dismiss) {
+                    Image(systemName: Icons.close).font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(ShellColor.controlIcon)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss")
+            }
         }
         .padding(.horizontal, 40)
         .frame(height: 32)
@@ -136,6 +169,11 @@ private struct NowPlayingPlaceholder: View {
             }
             .padding(40)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if let track = model.coordinator.nowPlaying {
+                SpotifyAttribution(uri: track.uri, background: .dark)
+                    .padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            }
             Button { model.showNowPlaying = false } label: {
                 Image(systemName: Icons.close)
                     .font(.system(size: 14, weight: .medium))

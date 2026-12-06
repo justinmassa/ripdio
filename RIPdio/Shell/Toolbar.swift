@@ -2,13 +2,15 @@ import AppKit
 import SwiftUI
 import RIPdioKit
 
-/// The unified top row: traffic lights, back/forward, pill search, name menu and RAIdio sparkle.
+/// The unified top row: traffic lights, back/forward, pill search, name menu and rAIdio sparkle.
 struct ShellToolbar: View {
     @Bindable var model: AppModel
     @FocusState private var searchFocused: Bool
 
     /// Room left of the controls for the window's traffic lights.
     static let trafficLightInset: CGFloat = 82
+    /// Where the search field starts: inset, back/forward pair (27+1+27), spacing.
+    static let searchFieldLeading: CGFloat = trafficLightInset + 55 + 10
 
     var body: some View {
         HStack(spacing: 10) {
@@ -32,6 +34,8 @@ struct ShellToolbar: View {
             }
         }
         .onChange(of: model.searchFocusRequest) { searchFocused = true }
+        .onChange(of: model.searchDismissRequest) { searchFocused = false }
+        .onChange(of: searchFocused) { _, f in model.searchFieldFocused = f }
     }
 
     private var backForward: some View {
@@ -115,8 +119,8 @@ struct ShellToolbar: View {
         }
         .buttonStyle(.plain)
         .padding(.leading, 6)
-        .accessibilityLabel("RAIdio")
-        .help("RAIdio")
+        .accessibilityLabel("rAIdio")
+        .help("rAIdio")
     }
 }
 

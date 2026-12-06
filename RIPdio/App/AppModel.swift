@@ -25,7 +25,7 @@ enum Route: Hashable {
         case .album: "Album"
         case .artist: "Artist"
         case .search(let q): q.isEmpty ? "Search" : "Search for \u{201C}\(q)\u{201D}"
-        case .raidio: "RAIdio"
+        case .raidio: "rAIdio"
         case .settings: "Settings"
         }
     }
@@ -35,6 +35,8 @@ enum Route: Hashable {
 struct SidebarPlaylist: Identifiable, Hashable {
     let id: String
     let name: String
+    /// Owned or collaborative: songs can be dropped on it and it's offered in "Add to playlist".
+    var editable = true
 }
 
 /// Loads cached art bytes; handed to views through the environment.
@@ -54,6 +56,9 @@ final class AppModel {
     static let keychainService = "app.ripdio.RIPdio"
 
     let api: SpotifyAPI
+    /// What the library screens read from; the real API, or the preview's fake catalog.
+    let catalog: any CatalogAPI
+    let library: LibraryStore
     let coordinator: PlaybackCoordinator
     var route: Route = .home
     private(set) var backStack: [Route] = []
@@ -62,6 +67,18 @@ final class AppModel {
     /// False until a Spotify Client ID is in the Keychain.
     private(set) var isSpotifyConfigured: Bool
     var userName: String?
+    /// The signed-in Spotify user's ID, for "is this playlist mine".
+    var userID: String?
+    /// A failed library action (add to playlist, reorder) shown in the error strip.
+    var actionError: UserFacingError?
+    /// The open "+" action menu, drawn by the window's overlay host.
+    var actionMenu: ActionMenuRequest?
+    /// Mirrors the toolbar search field's focus so the dropdown knows when to show.
+    var searchFieldFocused = false
+    /// Bumped to ask the toolbar to drop search focus (a dropdown row was picked).
+    private(set) var searchDismissRequest = 0
+    /// Bumped after songs are added to a playlist so an open playlist page reloads.
+    var playlistEdits = 0
     var playlists: [SidebarPlaylist] = []
     /// Where the player bar's blurred background comes from; nil when nothing is playing.
     private(set) var blurSource: BlurSource?
@@ -84,9 +101,13 @@ final class AppModel {
     @ObservationIgnored private var blurKey: String?
     @ObservationIgnored private var previewSetup: (@MainActor (AppModel) -> Void)?
 
-    private init(api: SpotifyAPI, engine: any PlaybackEngine, coordinator: PlaybackCoordinator,
-                 auth: SpotifyAuth?, configured: Bool, preview: Bool) {
+    private init(api: SpotifyAPI, catalog: (any CatalogAPI)? = nil, engine: any PlaybackEngine,
+                 coordinator: PlaybackCoordinator, auth: SpotifyAuth?, configured: Bool, preview: Bool,
+                 artLoader: ArtDataLoader? = nil) {
         self.api = api
+        let catalog = catalog ?? api
+        self.catalog = catalog
+        self.library = LibraryStore(api: catalog)
         self.engine = engine
         self.coordinator = coordinator
         self.auth = auth
@@ -95,7 +116,7 @@ final class AppModel {
         let cache = ArtCache()
         self.artCache = cache
         self.blurArt = BlurArtSource(cache: cache)
-        self.artLoader = ArtDataLoader { try await cache.data(for: $0) }
+        self.artLoader = artLoader ?? ArtDataLoader { try await cache.data(for: $0) }
     }
 
     /// The real app, or the DEBUG-only preview when launched with `-RIPdioPreview`.
@@ -145,15 +166,24 @@ final class AppModel {
     }
 
     private func loadProfile() async {
-        if let me = try? await api.me() { userName = me.displayName ?? me.id }
-        var found: [SidebarPlaylist] = []
-        var offset = 0
-        while let page = try? await api.myPlaylists(offset: offset), offset < 1_000 {
-            found += page.items.map { SidebarPlaylist(id: $0.id, name: $0.name) }
-            offset += page.items.count
-            if page.next == nil || page.items.isEmpty { break }
+        if let me = try? await api.me() {
+            userName = me.displayName ?? me.id
+            userID = me.id
         }
-        playlists = found
+        await refreshLibrary()
+    }
+
+    /// Reloads Favorites and Playlists, then the sidebar's playlist list.
+    func refreshLibrary() async {
+        await library.refresh()
+        playlists = library.playlists.map {
+            SidebarPlaylist(id: $0.id, name: $0.name, editable: isEditable($0))
+        }
+    }
+
+    /// The user's own playlists and collaborative ones can be changed; followed ones can't.
+    func isEditable(_ p: Playlist) -> Bool {
+        p.collaborative || (userID != nil && p.ownerID == userID)
     }
 
     func signOut() {
@@ -190,6 +220,7 @@ final class AppModel {
 
     func toggleNowPlaying() { showNowPlaying.toggle() }
     func focusSearch() { searchFocusRequest += 1 }
+    func dismissSearch() { searchDismissRequest += 1 }
 
     func submitSearch() {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -252,15 +283,22 @@ extension AppModel {
                                               playLog: PlayLog(directory: dir),
                                               localDeviceName: localName)
         let tokens = UnconfiguredTokens()
-        let model = AppModel(api: SpotifyAPI(tokens: tokens), engine: engine, coordinator: coordinator,
-                             auth: nil, configured: true, preview: true)
+        let model = AppModel(api: SpotifyAPI(tokens: tokens), catalog: PreviewCatalog(), engine: engine,
+                             coordinator: coordinator, auth: nil, configured: true, preview: true,
+                             artLoader: PreviewCatalog.artLoader)
         model.userName = "Preview User"
-        model.playlists = (1...4).map { SidebarPlaylist(id: "preview-\($0)", name: "Preview playlist \($0)") }
+        model.userID = PreviewCatalog.userID
         model.blurSource = .mesh(previewColors)
-        model.route = .trending
+        model.route = PreviewCatalog.launchRoute()
         model.previewSetup = { m in
+            Task { await m.refreshLibrary() }
+            if let q = PreviewCatalog.launchSearch() {
+                m.searchText = q
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { m.focusSearch() }
+            }
             let item = QueueItem(kind: .album(id: "preview-album"), title: "Preview album",
-                                 subtitle: "Preview artist", trackURIs: PreviewEngine.trackURIs)
+                                 subtitle: "Preview artist", artURL: PreviewCatalog.artURL(0),
+                                 trackURIs: PreviewEngine.trackURIs)
             m.coordinator.play(item, gesture: .plain)
             m.coordinator.start()
         }

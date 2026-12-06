@@ -48,10 +48,7 @@ struct Sidebar: View {
     }
 
     private func playlistRow(_ p: SidebarPlaylist) -> some View {
-        SidebarRow(title: p.name, symbol: nil, selected: model.route == .playlist(id: p.id), size: 13) {
-            model.navigate(.playlist(id: p.id))
-        }
-        .padding(.leading, 12)
+        PlaylistDropRow(model: model, playlist: p)
     }
 
     private var raidioRow: some View {
@@ -96,5 +93,27 @@ private struct SidebarRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// A playlist in the nav. Albums, songs and playlists dragged from anywhere drop here to be added
+/// (owned and collaborative playlists only); the row highlights while a drag is over it.
+private struct PlaylistDropRow: View {
+    let model: AppModel
+    let playlist: SidebarPlaylist
+    @State private var targeted = false
+
+    var body: some View {
+        SidebarRow(title: playlist.name, symbol: nil, selected: model.route == .playlist(id: playlist.id), size: 13) {
+            model.navigate(.playlist(id: playlist.id))
+        }
+        .padding(.leading, 12)
+        .background(targeted ? Color(RdioTheme.Color.hairline) : .clear)
+        .dropDestination(for: String.self) { items, _ in
+            let uris = items.filter { $0.hasPrefix("spotify:") }
+            guard playlist.editable, !uris.isEmpty else { return false }
+            model.addToPlaylist(playlist.id, uris: uris)
+            return true
+        } isTargeted: { targeted = $0 && playlist.editable }
     }
 }

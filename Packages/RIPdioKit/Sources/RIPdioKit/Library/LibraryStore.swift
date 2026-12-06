@@ -13,14 +13,15 @@ public protocol LibraryAPI: Sendable {
 
 extension SpotifyAPI: LibraryAPI {}
 
+/// Rdio's Favorites sort menu, minus "Most played" (Spotify has no play counts).
 public enum LibrarySort: String, CaseIterable, Sendable {
-    case artist, album, dateAdded
+    case dateAdded, album, artist
 
     public var title: String {
         switch self {
+        case .dateAdded: "Recently added"
+        case .album: "Name"
         case .artist: "Artist"
-        case .album: "Album"
-        case .dateAdded: "Date added"
         }
     }
 }

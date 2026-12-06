@@ -48,6 +48,11 @@ final class KeyboardShortcuts {
             }
         }
         guard mods.isEmpty, !(window.firstResponder is NSText) else { return false }
+        // A focused grid (collection view) moves its selection with the arrows; let it.
+        // Up/Down are never taken, so lists keep them. Space always plays/pauses.
+        if keyCode == Key.left || keyCode == Key.right, window.firstResponder is NSCollectionView {
+            return false
+        }
         let c = model.coordinator
         switch keyCode {
         case Key.space: c.togglePlay()
