@@ -40,10 +40,11 @@ extension AppModel {
     // MARK: Playing
 
     /// Plays an album, playlist or song. Pass `PlayGesture.current()` read at the click.
-    func play(_ target: ActionTarget, gesture: PlayGesture, shuffle: Bool = false) {
+    /// `startingAt` (a song URI on an album or playlist page) starts there and plays on through.
+    func play(_ target: ActionTarget, gesture: PlayGesture, shuffle: Bool = false, startingAt uri: String? = nil) {
         Task {
             do {
-                let item = try await queueItem(for: target)
+                let item = try await queueItem(for: target, startingAt: uri)
                 guard !item.trackURIs.isEmpty else {
                     actionError = UserFacingError(message: "There's nothing playable in \u{201C}\(item.title)\u{201D}.")
                     return
@@ -56,19 +57,28 @@ extension AppModel {
         }
     }
 
-    func queueItem(for target: ActionTarget) async throws -> QueueItem {
+    func queueItem(for target: ActionTarget, startingAt uri: String? = nil) async throws -> QueueItem {
         switch target {
-        case .album(let a): return .from(album: a, tracks: try await catalog.allAlbumTracks(id: a.id))
+        case .album(let a):
+            return .from(album: a, tracks: try await catalog.allAlbumTracks(id: a.id), startingAt: uri)
         case .track(let t): return .from(track: t)
-        case .playlist(let p): return .from(playlist: p, items: try await catalog.allPlaylistItems(id: p.id))
+        case .playlist(let p):
+            return .from(playlist: p, items: try await catalog.allPlaylistItems(id: p.id), startingAt: uri)
         case .artist: throw SpotifyError.notFound   // stations come in a later task
         }
     }
 
     // MARK: Favorites and playlists
 
+    /// Hearts or un-hearts; Favorites gains or loses the album or song once Spotify agrees.
     func toggleFavorite(_ target: ActionTarget) {
-        Task { await library.toggleSaved(uri: target.uri) }
+        Task {
+            switch target {
+            case .album(let a): await library.toggleSaved(a)
+            case .track(let t): await library.toggleSaved(t)
+            default: await library.toggleSaved(uri: target.uri)
+            }
+        }
     }
 
     /// Spotify track URIs for dropped or chosen items: albums and playlists expand to their songs.

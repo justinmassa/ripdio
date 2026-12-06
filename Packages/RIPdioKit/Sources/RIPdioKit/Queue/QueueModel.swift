@@ -196,7 +196,7 @@ public struct QueueModel: Codable, Equatable, Sendable {
     private mutating func start(_ item: QueueItem, at index: Int?, using g: inout some RandomNumberGenerator) {
         current = item
         let count = item.trackURIs.count
-        let resume = index.flatMap { (0..<count).contains($0) ? $0 : nil }
+        let resume = (index ?? item.startIndex).flatMap { (0..<count).contains($0) ? $0 : nil }
         if shuffle, count > 0 {
             shuffleOrder = Self.permutation(count: count, first: resume, using: &g)
             currentIndex = shuffleOrder[0]

@@ -176,6 +176,17 @@ final class AppModel {
     /// Reloads Favorites and Playlists, then the sidebar's playlist list.
     func refreshLibrary() async {
         await library.refresh()
+        syncSidebarPlaylists()
+    }
+
+    /// Reloads when Favorites or Playlists appears or the app comes forward, at most once a minute.
+    func refreshLibraryIfStale() async {
+        guard isSpotifyConfigured || isPreview else { return }
+        await library.refreshIfStale(olderThan: .seconds(60))
+        syncSidebarPlaylists()
+    }
+
+    private func syncSidebarPlaylists() {
         playlists = library.playlists.map {
             SidebarPlaylist(id: $0.id, name: $0.name, editable: isEditable($0))
         }

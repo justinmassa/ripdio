@@ -31,6 +31,7 @@ struct FavoritesView: View {
             .pagePadding()
             .padding(.bottom, 40)
         }
+        .task { await model.refreshLibraryIfStale() }
     }
 
     @ViewBuilder private var albumsAndSongs: some View {

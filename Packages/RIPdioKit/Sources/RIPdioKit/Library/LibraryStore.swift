@@ -45,6 +45,7 @@ public final class LibraryStore {
     @ObservationIgnored private var artistKey: [String: String] = [:]
     @ObservationIgnored private var nameKey: [String: String] = [:]
     @ObservationIgnored private let api: any LibraryAPI
+    @ObservationIgnored private var lastRefresh: ContinuousClock.Instant?
 
     public init(api: any LibraryAPI) {
         self.api = api
@@ -52,7 +53,20 @@ public final class LibraryStore {
 
     // MARK: Loading
 
+    /// Refreshes unless the last refresh started less than `olderThan` ago (screens appearing,
+    /// the window becoming active).
+    public func refreshIfStale(olderThan: Duration = .seconds(60)) async {
+        if let last = lastRefresh, olderThan > .zero {
+            let age: Duration = ContinuousClock.now - last
+            if age < olderThan { return }
+        }
+        await refresh()
+    }
+
+    /// Reloads everything. The first load shows pages as they arrive; later loads keep the
+    /// current lists on screen and swap in each one when it is complete.
     public func refresh() async {
+        lastRefresh = .now
         isLoading = true
         defer { isLoading = false }
         async let a: Void = loadAlbums()
@@ -63,6 +77,7 @@ public final class LibraryStore {
     }
 
     private func loadAlbums() async {
+        let progressive = albums.isEmpty
         var fresh: [Album] = []
         var offset = 0
         while let page = try? await api.savedAlbums(offset: offset) {
@@ -72,19 +87,20 @@ public final class LibraryStore {
                 saved.insert(s.album.uri)
             }
             fresh += page.items.map(\.album)
-            albums = fresh
+            if progressive || page.next == nil || page.items.isEmpty { albums = fresh }
             offset += page.items.count
             if page.next == nil || page.items.isEmpty { break }
         }
     }
 
     private func loadTracks() async {
+        let progressive = tracks.isEmpty
         var fresh: [Track] = []
         var offset = 0
         while let page = try? await api.savedTracks(offset: offset) {
             page.items.forEach { saved.insert($0.track.uri) }
             fresh += page.items.map(\.track)
-            tracks = fresh
+            if progressive || page.next == nil || page.items.isEmpty { tracks = fresh }
             offset += page.items.count
             if page.next == nil || page.items.isEmpty { break }
         }
@@ -124,17 +140,43 @@ public final class LibraryStore {
 
     public func isSaved(_ uri: String) -> Bool { saved.contains(uri) }
 
+    /// Hearts an album and, once Spotify agrees, adds it to (or drops it from) Favorites;
+    /// a newly saved album goes to the top of "Recently added".
+    public func toggleSaved(_ album: Album) async {
+        guard let nowSaved = await toggle(album.uri) else { return }
+        albums.removeAll { $0.id == album.id }
+        if nowSaved {
+            addedAt[album.id] = ISO8601DateFormatter().string(from: Date())
+            index(album)
+            albums.insert(album, at: 0)
+        }
+    }
+
+    /// The same for a song in Favorites' song list.
+    public func toggleSaved(_ track: Track) async {
+        guard let nowSaved = await toggle(track.uri) else { return }
+        tracks.removeAll { $0.uri == track.uri }
+        if nowSaved { tracks.insert(track, at: 0) }
+    }
+
     /// Flips the heart at once, then tells Spotify; puts it back and reports if Spotify refuses.
     public func toggleSaved(uri: String) async {
+        _ = await toggle(uri)
+    }
+
+    /// The new saved state, or nil when Spotify refused (heart restored, error set).
+    private func toggle(_ uri: String) async -> Bool? {
         let wasSaved = saved.contains(uri)
         setSavedLocally(uri, !wasSaved)
         do {
             try await api.setSaved([uri], saved: !wasSaved)
+            return !wasSaved
         } catch {
             setSavedLocally(uri, wasSaved)
             lastError = UserFacingError(message: wasSaved
                 ? "Couldn't remove that from your favorites. Try again."
                 : "Couldn't add that to your favorites. Try again.")
+            return nil
         }
     }
 

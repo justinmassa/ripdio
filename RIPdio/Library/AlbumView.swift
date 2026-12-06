@@ -7,6 +7,7 @@ struct AlbumView: View {
     let id: String
     @State private var album: Album?
     @State private var tracks: [Track] = []
+    @State private var complete = false
     @State private var failed = false
 
     var body: some View {
@@ -29,7 +30,7 @@ struct AlbumView: View {
                 header(album)
                 ForEach(Array(tracks.enumerated()), id: \.offset) { i, track in
                     TrackRow(model: model, track: track, number: track.trackNumber > 0 ? track.trackNumber : i + 1,
-                             showArt: false, showAlbum: false)
+                             showArt: false, showAlbum: false, context: .album(album))
                         .draggable(track.uri) {
                             DragCard(artURL: QueueItemArt.url(album.images), title: track.name,
                                      subtitle: track.artists.first?.name ?? "", count: nil)
@@ -52,7 +53,8 @@ struct AlbumView: View {
             onByline: a.artists.first.map { artist in { model.navigate(.artist(id: artist.id)) } },
             detail: [kind, year].filter { !$0.isEmpty }.joined(separator: " \u{00B7} "),
             uri: a.uri,
-            stats: tracks.isEmpty ? nil : "\(Durations.songs(tracks.count)) (\(Durations.long(total)))",
+            stats: complete ? "\(Durations.songs(tracks.count)) (\(Durations.long(total)))"
+                            : Durations.songs(a.totalTracks),
             art: { ArtImage(url: QueueItemArt.url(a.images)) },
             buttons: {
                 RdioButton(title: "Play", symbol: "play.fill") {
@@ -68,17 +70,28 @@ struct AlbumView: View {
             })
     }
 
+    /// The header first, then each page of songs as Spotify returns it.
     private func load() async {
         failed = false
+        complete = false
         do {
-            async let a = model.catalog.album(id: id)
-            async let t = model.catalog.allAlbumTracks(id: id)
-            let (al, tr) = try await (a, t)
+            let al = try await model.catalog.album(id: id)
             album = al
-            tracks = tr
-            await model.library.checkSaved([al.uri] + tr.map(\.uri))
+            await model.library.checkSaved([al.uri])
+            var fresh: [Track] = []
+            while true {
+                let page = try await model.catalog.albumTracks(id: id, offset: fresh.count)
+                fresh += page.items
+                tracks = fresh
+                await model.library.checkSaved(page.items.map(\.uri))
+                if page.next == nil || page.items.isEmpty { break }
+            }
+            complete = true
+        } catch is CancellationError {
+            return
         } catch {
-            failed = true
+            if album == nil { failed = true }
+            else { model.actionError = UserFacingError(message: "Couldn't load all of this album's songs.") }
         }
     }
 }

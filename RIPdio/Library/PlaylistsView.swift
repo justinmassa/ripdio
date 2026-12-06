@@ -14,6 +14,7 @@ struct PlaylistsView: View {
             .pagePadding()
             .padding(.bottom, 40)
         }
+        .task { await model.refreshLibraryIfStale() }
     }
 }
 

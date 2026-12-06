@@ -10,6 +10,9 @@ struct TrackRow: View {
     var showArt = true
     var showAlbum = true
     var dimmed = false
+    /// The album or playlist page this row sits on: playing the row plays that, from this song.
+    /// Nil (search, Favorites' song list) plays the song alone.
+    var context: ActionTarget?
     @State private var hover = false
 
     private var isPlaying: Bool { model.coordinator.nowPlaying?.uri == track.uri }
@@ -18,7 +21,7 @@ struct TrackRow: View {
         HStack(spacing: 0) {
             ZStack {
                 if hover || isPlaying {
-                    Button { model.play(.track(track), gesture: PlayGesture.current()) } label: {
+                    Button { play() } label: {
                         PlayCircle(size: 26, outlined: true)
                     }
                     .buttonStyle(.plain)
@@ -66,7 +69,16 @@ struct TrackRow: View {
         .contentShape(Rectangle())
         .opacity(dimmed ? 0.45 : 1)
         .onHover { hover = $0 }
-        .onTapGesture(count: 2) { model.play(.track(track), gesture: PlayGesture.current()) }
+        .onTapGesture(count: 2) { play() }
+    }
+
+    private func play() {
+        let gesture = PlayGesture.current()
+        if let context {
+            model.play(context, gesture: gesture, startingAt: track.uri)
+        } else {
+            model.play(.track(track), gesture: gesture)
+        }
     }
 
     /// "Artist – Album" with Rdio's en dash; just the artist on an album's own page.

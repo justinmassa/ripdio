@@ -53,6 +53,7 @@ actor FakeLibraryAPI: LibraryAPI {
     var albums: [SavedAlbum] = []
     var failSave = false
     private(set) var saveCalls: [([String], Bool)] = []
+    private(set) var savedAlbumsCalls = 0
     private var hold: AsyncStream<Void>?
     private var release: AsyncStream<Void>.Continuation?
 
@@ -63,6 +64,7 @@ actor FakeLibraryAPI: LibraryAPI {
     func releaseSave() { release?.yield(); release?.finish() }
 
     func savedAlbums(offset: Int) async throws -> Page<SavedAlbum> {
+        if offset == 0 { savedAlbumsCalls += 1 }
         let slice = Array(albums.dropFirst(offset).prefix(2))
         let more = offset + slice.count < albums.count
         return Page(items: slice, next: more ? URL(string: "https://x/next") : nil, total: albums.count)
@@ -180,6 +182,59 @@ actor FakeLibraryAPI: LibraryAPI {
         #expect(await api.saveCalls.first?.1 == true)
     }
 
+    @Test func savingAnAlbumPutsItAtTheTopOfRecentlyAdded() async {
+        let (s, _) = await store()
+        let new = makeAlbum("9", "Brand New", artist: "Zed")
+        await s.toggleSaved(new)
+        #expect(s.isSaved(new.uri))
+        #expect(s.albums.map(\.id).contains("9"))
+        #expect(s.filter("", sort: .dateAdded).first?.id == "9")
+        #expect(s.filter("brand", sort: .album).map(\.id) == ["9"])
+    }
+
+    @Test func unsavingAnAlbumRemovesIt() async {
+        let (s, _) = await store()
+        let existing = s.albums.first { $0.id == "2" }!
+        await s.toggleSaved(existing)
+        #expect(!s.isSaved(existing.uri))
+        #expect(!s.albums.map(\.id).contains("2"))
+        #expect(s.filter("hunky", sort: .album).isEmpty)
+    }
+
+    @Test func savingATrackAddsItToSongsAndUnsavingRemovesIt() async {
+        let (s, _) = await store()
+        let t = makeTrack("t9", "New Song")
+        await s.toggleSaved(t)
+        #expect(s.tracks.first?.id == "t9")
+        await s.toggleSaved(t)
+        #expect(!s.tracks.contains { $0.id == "t9" })
+    }
+
+    @Test func failedSaveLeavesTheListsAlone() async {
+        let (s, api) = await store()
+        await api.setFailSave(true)
+        await s.toggleSaved(makeAlbum("9", "Brand New", artist: "Zed"))
+        let existing = s.albums.first { $0.id == "2" }!
+        await s.toggleSaved(existing)
+        #expect(s.albums.count == 5)
+        #expect(!s.albums.map(\.id).contains("9"))
+        #expect(s.lastError != nil)
+    }
+
+    @Test func refreshIfStaleSkipsARecentRefresh() async {
+        let (s, api) = await store()
+        await s.refreshIfStale(olderThan: .seconds(60))
+        #expect(await api.savedAlbumsCalls == 1)
+        await s.refreshIfStale(olderThan: .zero)
+        #expect(await api.savedAlbumsCalls == 2)
+    }
+
+    @Test func refreshKeepsTheOldListUntilTheNewOneIsComplete() async {
+        let (s, _) = await store()
+        await s.refresh()
+        #expect(s.albums.count == 5)
+    }
+
     @Test func toggleSavedRevertsOnErrorAndReports() async {
         let (s, api) = await store()
         await api.setFailSave(true)
@@ -216,6 +271,25 @@ actor FakeLibraryAPI: LibraryAPI {
         #expect(item.subtitle == "by fede")
         #expect(item.artURL == URL(string: "https://i/p.jpg"))
         #expect(item.trackURIs == ["spotify:track:t1", "spotify:track:t2"])
+    }
+
+    @Test func fromAlbumStartingAtASong() {
+        let album = makeAlbum("x", "Discovery", artist: "Daft Punk")
+        let tracks = (1...5).map { makeTrack("t\($0)", "Song \($0)") }
+        let item = QueueItem.from(album: album, tracks: tracks, startingAt: "spotify:track:t3")
+        #expect(item.startIndex == 2)
+        #expect(QueueItem.from(album: album, tracks: tracks).startIndex == nil)
+        #expect(QueueItem.from(album: album, tracks: tracks, startingAt: "spotify:track:nope").startIndex == nil)
+    }
+
+    @Test func fromPlaylistStartingAtASongCountsOnlyPlayableRows() {
+        let pl = makePlaylist("p", "Road trip")
+        let local: Track = try! SpotifyAPI.decoder.decode(Track.self, from: Data("""
+        {"id": null, "name": "Home demo", "uri": "spotify:local:a:b:c:1", "duration_ms": 1}
+        """.utf8))
+        let items = [playlistItem(local), playlistItem(nil), playlistItem(makeTrack("t1", "One")),
+                     playlistItem(makeTrack("t2", "Two"))]
+        #expect(QueueItem.from(playlist: pl, items: items, startingAt: "spotify:track:t2").startIndex == 1)
     }
 
     @Test func fromTrack() {

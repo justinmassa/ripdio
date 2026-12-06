@@ -33,6 +33,9 @@ struct MainWindow: View {
         .task(id: model.coordinator.nowPlaying?.album?.id) {
             await model.refreshBlur(for: model.coordinator.nowPlaying)
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await model.refreshLibraryIfStale() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             model.willTerminate()
         }

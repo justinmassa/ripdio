@@ -248,4 +248,42 @@ private func item(_ name: String, tracks n: Int) -> QueueItem {
         try Data("{nope".utf8).write(to: dir.appendingPathComponent("queue.json"))
         #expect(throws: (any Error).self) { try QueueStore(directory: dir).load() }
     }
+
+    @Test func itemWithStartIndexPlaysFromThatTrackThenContinues() {
+        var q = QueueModel()
+        var a = item("A", tracks: 5)
+        a.startIndex = 2
+        q.playNow(a)
+        #expect(q.currentTrackURI == "spotify:track:A3")
+        #expect(q.advance() == "spotify:track:A4")
+    }
+
+    @Test func startIndexWithShufflePlaysChosenTrackFirstThenTheRest() {
+        var g = SeededRNG(7)
+        var q = QueueModel()
+        q.setShuffle(true, using: &g)
+        var a = item("A", tracks: 6)
+        a.startIndex = 3
+        q.playNow(a, using: &g)
+        #expect(q.currentTrackURI == "spotify:track:A4")
+        var played = [q.currentTrackURI!]
+        while let next = q.advance(using: &g), played.count < 6 { played.append(next) }
+        #expect(Set(played) == Set((1...6).map { "spotify:track:A\($0)" }))
+        #expect(played.count == 6)
+    }
+
+    @Test func startIndexAppliesWhenAQueuedItemComesUp() {
+        var q = QueueModel()
+        q.playNow(item("A", tracks: 1))
+        var b = item("B", tracks: 4)
+        b.startIndex = 1
+        q.addToTop(b)
+        #expect(q.advance() == "spotify:track:B2")
+    }
+
+    @Test func queueWithoutStartIndexStillDecodes() throws {
+        let old = #"{"id":"00000000-0000-0000-0000-000000000001","kind":{"album":{"id":"A"}},"title":"A","subtitle":"","trackURIs":["spotify:track:A1"]}"#
+        let decoded = try JSONDecoder().decode(QueueItem.self, from: Data(old.utf8))
+        #expect(decoded.startIndex == nil)
+    }
 }

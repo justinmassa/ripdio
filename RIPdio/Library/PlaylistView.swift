@@ -1,15 +1,19 @@
 import SwiftUI
 import RIPdioKit
 
-/// A playlist page (spec 5.8/5.9, reference #20). Owned and collaborative playlists reorder by
-/// dragging rows; a followed playlist Spotify won't let RIPdio read is shown greyed with
-/// "Open in Spotify".
+/// A playlist page (spec 5.8/5.9, reference #20). Rows appear page by page as Spotify returns
+/// them. Owned and collaborative playlists reorder by dragging rows once every row has loaded;
+/// a followed playlist Spotify won't let RIPdio read is shown greyed with "Open in Spotify".
 struct PlaylistView: View {
     let model: AppModel
     let id: String
     /// Every row Spotify returned, nil-track rows included, so positions match Spotify's.
     @State private var items: [PlaylistItem] = []
     @State private var state: LoadState = .loading
+    /// All pages are in; reorder waits for this so positions are complete.
+    @State private var complete = false
+    /// A reorder is on its way to Spotify; further drags wait until it answers.
+    @State private var reordering = false
     @State private var snapshot: String?
 
     private enum LoadState { case loading, loaded, forbidden, failed }
@@ -51,15 +55,19 @@ struct PlaylistView: View {
         case .failed: PageNote(text: "Couldn't load this playlist.")
         case .forbidden: forbiddenNote
         case .loaded:
-            if rows.isEmpty { PageNote(text: "No songs yet. Drag albums or songs onto this playlist in the sidebar.") }
+            if complete && rows.isEmpty {
+                PageNote(text: "No songs yet. Drag albums or songs onto this playlist in the sidebar.")
+            }
         }
     }
 
     private var trackRows: some View {
         let tracks: [Track] = rows.map(\.track)
-        let onMove: ((IndexSet, Int) -> Void)? = editable ? { move(from: $0, to: $1) } : nil
+        let context: ActionTarget? = playlist.map { .playlist($0) }
+        let canMove = editable && complete && !reordering
+        let onMove: ((IndexSet, Int) -> Void)? = canMove ? { move(from: $0, to: $1) } : nil
         return ForEach(tracks.indices, id: \.self) { n in
-            TrackRow(model: model, track: tracks[n], number: n + 1)
+            TrackRow(model: model, track: tracks[n], number: n + 1, context: context)
         }
         .onMove(perform: onMove)
     }
@@ -72,7 +80,8 @@ struct PlaylistView: View {
                 byline: "by \(p.ownerName)",
                 detail: p.collaborative ? "Collaborative playlist" : nil,
                 uri: p.uri,
-                stats: state == .loaded ? "\(Durations.songs(rows.count)) (\(Durations.long(total)))" : nil,
+                stats: state != .loaded ? nil : complete ? "\(Durations.songs(rows.count)) (\(Durations.long(total)))"
+                                                         : Durations.songs(p.trackCount),
                 dimmed: state == .forbidden,
                 art: {
                     if let url = QueueItemArt.url(p.images) { ArtImage(url: url) }
@@ -87,8 +96,6 @@ struct PlaylistView: View {
                     }
                     if state == .loaded { PlusMenuButton(model: model, target: .playlist(p)) }
                 })
-        } else {
-            PageNote(text: "Loading\u{2026}")
         }
     }
 
@@ -102,40 +109,54 @@ struct PlaylistView: View {
         .padding(.vertical, 24)
     }
 
+    /// Shows each page as it arrives.
     private func load() async {
+        complete = false
+        // The library's snapshot goes stale after songs are added; reorder without one
+        // until a reorder hands back a fresh snapshot.
+        snapshot = nil
+        var fresh: [PlaylistItem] = []
         do {
-            items = try await model.catalog.allPlaylistItems(id: id)
-            // The library's snapshot goes stale after songs are added; reorder without one
-            // until a reorder hands back a fresh snapshot.
-            snapshot = nil
-            state = .loaded
-            await model.library.checkSaved(rows.map(\.track.uri))
+            while true {
+                let page = try await model.catalog.playlistItems(id: id, offset: fresh.count)
+                fresh += page.items
+                items = fresh
+                state = .loaded
+                await model.library.checkSaved(page.items.compactMap(\.track?.uri))
+                if page.next == nil || page.items.isEmpty { break }
+            }
+            complete = true
         } catch SpotifyError.forbidden {
             // A followed playlist under current API rules; not the "User Management" setup error.
             items = []
             state = .forbidden
+        } catch is CancellationError {
+            return
         } catch {
-            state = .failed
+            if fresh.isEmpty { state = .failed }
+            else { model.actionError = UserFacingError(message: "Couldn't load the rest of this playlist.") }
         }
     }
 
-    /// Drag-reorder: moves locally at once, then tells Spotify; puts it back if Spotify refuses.
+    /// Drag-reorder, one at a time: moves locally, then tells Spotify. If Spotify refuses, the
+    /// playlist is reloaded from Spotify rather than guessed back.
     private func move(from source: IndexSet, to destination: Int) {
-        guard let from = source.first, source.count == 1 else { return }
+        guard !reordering, complete, let from = source.first, source.count == 1 else { return }
         let shown = rows
         let rangeStart = shown[from].index
         let insertBefore = destination < shown.count ? shown[destination].index : items.count
         guard insertBefore != rangeStart, insertBefore != rangeStart + 1 else { return }
-        let before = items
         let moved = items.remove(at: rangeStart)
         items.insert(moved, at: insertBefore > rangeStart ? insertBefore - 1 : insertBefore)
+        reordering = true
         Task {
+            defer { reordering = false }
             do {
                 snapshot = try await model.catalog.reorder(playlistID: id, rangeStart: rangeStart,
                                                            insertBefore: insertBefore, snapshotID: snapshot)
             } catch {
-                items = before
-                model.actionError = UserFacingError(message: "Couldn't reorder the playlist. Try again.")
+                model.actionError = UserFacingError(message: "Couldn't reorder the playlist. Showing it as Spotify has it.")
+                await load()
             }
         }
     }
