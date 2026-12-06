@@ -180,7 +180,7 @@ private struct PlaylistsHelpBubble: View {
                 .contentShape(Rectangle())
                 .onHover { inside in if inside { showing = true } }
                 .popover(isPresented: $showing, arrowEdge: .trailing) {
-                    Text("Your own playlists, and ones you collaborate on, work fully here. Playlists made by other people or by Spotify still play, but Spotify picks each song and doesn\u{2019}t show RIPdio their song lists.")
+                    Text("Your own playlists, and ones you collaborate on, work fully here. Playlists made by other people or by Spotify play too, but RIPdio can\u{2019}t show their song list. Hit Play and the songs show up in the player as they play.")
                         .font(.system(size: 12))
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(width: 260)
