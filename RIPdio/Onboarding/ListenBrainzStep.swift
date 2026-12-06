@@ -56,7 +56,7 @@ struct ListenBrainzControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                SetupTextField(placeholder: "ListenBrainz username", text: $username, width: 220, onSubmit: save)
+                SetupTextField(placeholder: "ListenBrainz username", text: $username, width: 220, onSubmit: { save() })
                     .accessibilityLabel("ListenBrainz username")
                 RdioButton(title: "Save") { save() }
             }
@@ -64,11 +64,15 @@ struct ListenBrainzControls: View {
                 model.secrets.remove(.listenBrainzToken)
                 saved = false
                 result = nil
-            }, onSubmit: save)
+            }, onSubmit: { save() })
             .accessibilityLabel("ListenBrainz token")
             if let saveError { SetupNote(text: saveError) }
             CheckButton(result: $result, okText: "ListenBrainz is connected") {
-                save()
+                // A failed save leaves nothing new stored: checking now could report the old
+                // settings as "connected", so show the save error instead.
+                guard save() else {
+                    return .problem(message: Self.saveFailed, fix: "Try again.")
+                }
                 let stored = model.secrets.get(.listenBrainzToken) ?? ""
                 return await model.setupChecks.listenBrainz(username: username, token: stored.isEmpty ? nil : stored)
             }
@@ -79,7 +83,11 @@ struct ListenBrainzControls: View {
         }
     }
 
-    private func save() {
+    static let saveFailed = "Couldn't save to your Keychain."
+
+    /// Saves the username and token; false (with the error shown) when the Keychain refused.
+    @discardableResult
+    private func save() -> Bool {
         do {
             // An empty token field means "keep the saved token"; Remove clears it.
             let new = token.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -87,8 +95,10 @@ struct ListenBrainzControls: View {
             token = ""
             saved = model.secrets.has(.listenBrainzToken)
             saveError = nil
+            return true
         } catch {
             saveError = "Couldn't save the token to your Keychain. Try again."
+            return false
         }
     }
 }
