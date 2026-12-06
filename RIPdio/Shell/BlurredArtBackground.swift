@@ -40,6 +40,20 @@ struct BlurredArtBackground: View {
     }
 
     var body: some View {
+        // The fill-mode art reports a size larger than its box; drawn as an overlay of a
+        // flexible clear view, it always takes exactly the space it is given.
+        Color.clear.overlay {
+            layers
+        }
+        .clipped()
+        .allowsHitTesting(false)
+        .task(id: source) {
+            guard case .image(let url) = source, let loader else { blurred = nil; return }
+            blurred = await BlurredImageCache.shared.blurred(url, loader: loader)
+        }
+    }
+
+    @ViewBuilder private var layers: some View {
         ZStack {
             switch source {
             case .image(let url):
@@ -54,11 +68,6 @@ struct BlurredArtBackground: View {
                 ColorMesh(colors: colors)
             }
             Color.black.opacity(overlay)
-        }
-        .clipped()
-        .task(id: source) {
-            guard case .image(let url) = source, let loader else { blurred = nil; return }
-            blurred = await BlurredImageCache.shared.blurred(url, loader: loader)
         }
     }
 }

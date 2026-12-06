@@ -10,8 +10,7 @@ struct ArtImage: View {
     @State private var image: NSImage?
 
     var body: some View {
-        ZStack {
-            Color.rdio(.hairline)
+        Color.rdio(.hairline).overlay {
             if let image = image ?? url.flatMap(ArtMemoryCache.shared.image) {
                 Image(nsImage: image)
                     .resizable()
