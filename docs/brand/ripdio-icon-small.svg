@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>RIPdio</title>
+  <defs>
+    <linearGradient id="g" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1AA0E6"/>
+      <stop offset="1" stop-color="#0083C8"/>
+    </linearGradient>
+    <filter id="sh" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="10"/>
+      <feOffset dy="10" result="b"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.3"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <path fill="url(#g)" filter="url(#sh)" d="M627.36,100 c103.83,0 155.75,0 195.41,20.21 a185.4,185.4 0 0 1 81.02,81.02 c20.21,39.66 20.21,91.58 20.21,195.41 L924,627.36 c0,103.83 0,155.75 -20.21,195.41 a185.4,185.4 0 0 1 -81.02,81.02 c-39.66,20.21 -91.58,20.21 -195.41,20.21 L396.64,924 c-103.83,0 -155.75,0 -195.41,-20.21 a185.4,185.4 0 0 1 -81.02,-81.02 c-20.21,-39.66 -20.21,-91.58 -20.21,-195.41 L100,396.64 c0,-103.83 0,-155.75 20.21,-195.41 a185.4,185.4 0 0 1 81.02,-81.02 c39.66,-20.21 91.58,-20.21 195.41,-20.21 Z"/>
+  <path fill="#FFFFFF" d="M217.25,816 V765.9 Q217.25,757.05 226.1,757.05 H261.46 V466.54 A250.54,250.54 0 0 1 512,216 A250.54,250.54 0 0 1 762.53,466.54 V757.05 H797.91 Q806.75,757.05 806.75,765.9 V816 Z"/>
+</svg>

@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/brand/ripdio-wordmark-1600.png" alt="RIPdio" width="480"></p>
+
 # RIPdio
 
 A macOS app that recreates the look and feel of the old Rdio music app, playing through your own Spotify account.
