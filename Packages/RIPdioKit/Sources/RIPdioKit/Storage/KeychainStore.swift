@@ -18,9 +18,11 @@ public struct KeychainError: Error, Equatable, Sendable {
 /// call turned that into a stream of password prompts. One item read once means at most one.
 public struct KeychainStore: Sendable {
     public let service: String
-    /// "secrets" was written by unsigned test builds, whose Keychain permission no later build can
-    /// use without a password prompt; signed builds start fresh under this name and never read it.
-    static let account = "secrets-v2"
+    /// "secrets" (ad-hoc builds) and "secrets-v2" (self-signed builds) belong to development
+    /// signatures no later build can match, so reading them prompts for the Mac's password every
+    /// time. "secrets-v3" is created by builds signed with a developer team; macOS trusts every
+    /// later build from the same team, so it never prompts. The old items are never read.
+    static let account = "secrets-v3"
 
     public init(service: String) {
         self.service = service
