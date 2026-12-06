@@ -101,6 +101,18 @@ import Testing
         #expect(stub2.requests.isEmpty)
     }
 
+    @Test func rememberedMBIDsNeedNoLookupAndPersist() async throws {
+        let dir = Self.tmpDir()
+        let (mb, stub, clock, _) = try rig(dir: dir)
+        await mb.remember([("Nirvana", "5b11f4ce-a62d-471e-81fc-a69a8278c7da"), ("", "x"), ("Muse", "")])
+        #expect(try await mb.artistMBID("nirvana") == "5b11f4ce-a62d-471e-81fc-a69a8278c7da")
+        #expect(try await mb.artistMBID("Muse") == nil)   // blank MBIDs are ignored, so this does a real lookup
+        #expect(stub.requests.count == 1)
+        let mb2 = MusicBrainzLookup(session: stub.session, throttle: Self.noWait, cacheDirectory: dir, now: { clock.now() })
+        #expect(try await mb2.artistMBID("Nirvana") == "5b11f4ce-a62d-471e-81fc-a69a8278c7da")
+        #expect(stub.requests.count == 1)
+    }
+
     @Test func failureNotCached() async throws {
         let (mb, stub, _, _) = try rig(body: "busy", status: 503)
         await #expect(throws: DiscoveryError.network) { try await mb.artistMBID("Boards of Canada") }

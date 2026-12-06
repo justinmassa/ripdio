@@ -45,6 +45,20 @@ public actor MusicBrainzLookup {
         return found
     }
 
+    /// Records MBIDs learned elsewhere (ListenBrainz's similar-artists answer carries them), so those
+    /// names need no search. Blank names or MBIDs are ignored.
+    public func remember(_ pairs: [(name: String, mbid: String)]) {
+        var changed = false
+        for (name, mbid) in pairs {
+            let key = TitleNormalizer.normalize(name)
+            guard !key.isEmpty, !mbid.isEmpty else { continue }
+            if let e = cache[key], e.mbid == mbid, now().timeIntervalSince(e.storedAt) <= Self.hitTTL { continue }
+            cache[key] = Entry(mbid: mbid, storedAt: now())
+            changed = true
+        }
+        if changed { persist() }
+    }
+
     /// Official albums tagged with a genre, most relevant first.
     public func releaseGroups(tag: String, limit: Int) async throws -> [LBReleaseGroup] {
         let q = "tag:\"\(Self.escape(tag))\" AND primarytype:album AND status:official"

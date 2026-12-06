@@ -13,15 +13,6 @@ extension SpotifyResolver: StationTrackResolving {
     }
 }
 
-extension LastFM: StationLastFM {
-    public func similarArtistNames(_ artist: String, limit: Int) async throws -> [String] {
-        try await similarArtists(artist, limit: limit).map(\.name)
-    }
-    public func topTrackNames(_ artist: String, limit: Int) async throws -> [String] {
-        try await artistTopTracks(artist, limit: limit).map(\.name)
-    }
-}
-
 /// The Spotify reads `SpotifyStationCatalog` needs.
 public protocol StationSpotify: Sendable {
     func artistAlbums(id: String, groups: [AlbumGroup], offset: Int) async throws -> Page<Album>
@@ -30,7 +21,7 @@ public protocol StationSpotify: Sendable {
 extension SpotifyAPI: StationSpotify {}
 
 /// An artist's own songs from Spotify: the songs on their first few albums and singles.
-/// Every call goes through the shared limiter. Used when there is no Last.fm key.
+/// Every call goes through the shared limiter. Used for artists ListenBrainz has no songs for.
 public actor SpotifyStationCatalog: StationCatalog {
     private let spotify: any StationSpotify
     private let artistID: @Sendable (String) async -> String?

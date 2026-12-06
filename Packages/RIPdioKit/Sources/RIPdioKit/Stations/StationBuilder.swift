@@ -14,18 +14,20 @@ public enum StationTrackResolution: Sendable, Equatable {
     case found(StationTrack), miss, failed
 }
 
-/// Last.fm names to Spotify songs. `SpotifyResolver` conforms.
+/// Artist and song names to Spotify songs. `SpotifyResolver` conforms.
 public protocol StationTrackResolving: Sendable {
     func resolveStationTrack(artist: String, title: String) async -> StationTrackResolution
 }
 
-/// The two Last.fm reads a station needs. `LastFM` conforms.
-public protocol StationLastFM: Sendable {
+/// The two reads a station needs: artists like this one, and an artist's best-known songs by name.
+/// `ListenBrainzStationSource` conforms. An empty answer is a normal answer ("nothing known"),
+/// and the builder then falls back to the artist's own Spotify songs.
+public protocol StationSimilarity: Sendable {
     func similarArtistNames(_ artist: String, limit: Int) async throws -> [String]
     func topTrackNames(_ artist: String, limit: Int) async throws -> [String]
 }
 
-/// An artist's songs straight from Spotify, for stations built without Last.fm.
+/// An artist's songs straight from Spotify, for artists the similarity source knows no songs for.
 public protocol StationCatalog: Sendable {
     func tracks(byArtist name: String) async throws -> [StationTrack]
 }
@@ -47,19 +49,21 @@ public enum StationError: Error, Equatable {
 }
 
 /// Builds station batches: "known" tracks (the seed artist and library artists) mixed with
-/// "similar" tracks (Last.fm similar artists the library doesn't hold), in the proportion the
+/// "similar" tracks (similar artists the library doesn't hold), in the proportion the
 /// adventurousness slider sets. Spotify removed its recommendation APIs, so this is all RIPdio's own.
 ///
-/// Without a Last.fm key an artist station is that artist's own Spotify albums plus library songs
-/// by them, You FM is a shuffle of saved songs, and the slider has no effect.
+/// When the similarity source knows nothing (no match for the artist, service down, no ListenBrainz
+/// token for top songs) an artist's songs come from their own Spotify albums instead. If nothing
+/// at all is similar, an artist station is that artist's albums plus library songs by them, You FM
+/// is a shuffle of saved songs, and the slider has no effect.
 public actor StationBuilder {
     /// Resolve attempts allowed per batch, as a multiple of the batch size.
-    static let attemptsPerSlot = 3
+    static let attemptsPerSlot = 2
     private static let topTrackLimit = 20
     private static let similarLimit = 30
     private static let youFMSampleArtists = 5
 
-    private let lastFM: @Sendable () -> (any StationLastFM)?
+    private let similarity: @Sendable () -> (any StationSimilarity)?
     private let resolver: any StationTrackResolving
     private let catalog: any StationCatalog
     private let library: @Sendable () async -> StationLibrary
@@ -69,13 +73,16 @@ public actor StationBuilder {
     private var similarCache: [String: [String]] = [:]
     private var topCache: [String: [String]] = [:]
     private var catalogCache: [String: [StationTrack]] = [:]
+    /// "artist|title" to the URI it resolved to, so a song already queued or played isn't looked up
+    /// again just to be thrown away (that spent a third of a later batch's resolve budget).
+    private var resolvedURIs: [String: String] = [:]
 
-    public init(lastFM: @escaping @Sendable () -> (any StationLastFM)?,
+    public init(similarity: @escaping @Sendable () -> (any StationSimilarity)?,
                 resolver: any StationTrackResolving,
                 catalog: any StationCatalog,
                 library: @escaping @Sendable () async -> StationLibrary,
                 rng: any RandomNumberGenerator & Sendable = SystemRandomNumberGenerator()) {
-        self.lastFM = lastFM
+        self.similarity = similarity
         self.resolver = resolver
         self.catalog = catalog
         self.library = library
@@ -90,20 +97,20 @@ public actor StationBuilder {
         let lib = await library()
         try Task.checkCancellation()
         var picked: [StationTrack] = []
-        if let fm = lastFM() {
-            picked = try await withLastFM(fm, seed: seed, size: size, exclude: exclude, library: lib)
+        if let sim = similarity() {
+            picked = try await withSimilarity(sim, seed: seed, size: size, exclude: exclude, library: lib)
         }
         if picked.isEmpty {
-            picked = try await withoutLastFM(seed: seed, size: size, exclude: exclude, library: lib)
+            picked = try await fromCatalog(seed: seed, size: size, exclude: exclude, library: lib)
         }
         guard let last = picked.last else { throw StationError.empty }
         lastArtist = Self.key(last.artist)
         return picked.map(\.uri)
     }
 
-    // MARK: Last.fm path
+    // MARK: Similarity path
 
-    private func withLastFM(_ fm: any StationLastFM, seed: StationSeed, size: Int, exclude: Set<String>,
+    private func withSimilarity(_ fm: any StationSimilarity, seed: StationSeed, size: Int, exclude: Set<String>,
                             library lib: StationLibrary) async throws -> [StationTrack] {
         let seedName = seed.kind.seedArtist
         let seedKey = seedName.map(Self.key)
@@ -153,7 +160,9 @@ public actor StationBuilder {
                 let track: StationTrack?
                 switch (c.saved, outcome) {
                 case (let saved?, _): track = saved
-                case (nil, .found(let t)): track = t
+                case (nil, .found(let t)):
+                    track = t
+                    if let title = c.title { resolvedURIs[Self.songID(c.artist, title)] = t.uri }
                 default: track = nil
                 }
                 guard let t = track, out.count < size else { continue }
@@ -189,7 +198,7 @@ public actor StationBuilder {
     }
 
     private func plan(wantSimilar: Bool, known: [String], similar: [String], run: inout Run,
-                      fm: any StationLastFM) async throws -> Candidate? {
+                      fm: any StationSimilarity) async throws -> Candidate? {
         for relaxed in [false, true] {
             for isSimilar in [wantSimilar, !wantSimilar] {
                 if var c = try await draw(from: isSimilar ? similar : known, favoring: isSimilar ? nil : run.seedKey,
@@ -222,7 +231,7 @@ public actor StationBuilder {
     /// One candidate from one of `pool`'s artists. Strict draws skip the artist just played; relaxed
     /// draws allow it when nothing else is left.
     private func draw(from pool: [String], favoring seedKey: String?, relaxed: Bool, run: inout Run,
-                      fm: any StationLastFM) async throws -> Candidate? {
+                      fm: any StationSimilarity) async throws -> Candidate? {
         while run.attempts > 0 {
             let open = pool.filter { !run.exhausted.contains(Self.key($0)) && (relaxed || Self.key($0) != run.previous) }
             guard !open.isEmpty else { return nil }
@@ -237,16 +246,25 @@ public actor StationBuilder {
         return nil
     }
 
-    private func candidate(from artist: String, run: inout Run, fm: any StationLastFM) async throws -> Candidate? {
+    private func candidate(from artist: String, run: inout Run, fm: any StationSimilarity) async throws -> Candidate? {
         let k = Self.key(artist)
         let mine = (run.saved[k] ?? []).filter { !run.used.contains($0.uri) }
         if let t = mine.randomElement(using: &rng) {
             run.used.insert(t.uri)
             return Candidate(artist: artist, title: nil, saved: t, relaxed: false)
         }
-        for title in try await topTracks(of: artist, fm) {
-            let id = "\(k)|\(Self.key(title))"
+        let titles = try await topTracks(of: artist, fm)
+        if titles.isEmpty {
+            // Nothing known about this artist's songs (no ListenBrainz match or token): use their Spotify albums.
+            let theirs = try await catalogTracks(artist).filter { !run.used.contains($0.uri) }
+            guard let t = theirs.randomElement(using: &rng) else { return nil }
+            run.used.insert(t.uri)
+            return Candidate(artist: artist, title: nil, saved: t, relaxed: false)
+        }
+        for title in titles {
+            let id = Self.songID(artist, title)
             guard !run.tried.contains(id) else { continue }
+            if let uri = resolvedURIs[id], run.used.contains(uri) { continue }
             guard run.attempts > 0 else { return nil }
             run.tried.insert(id)
             run.attempts -= 1
@@ -255,7 +273,7 @@ public actor StationBuilder {
         return nil
     }
 
-    private func similar(of artist: String, _ fm: any StationLastFM) async throws -> [String] {
+    private func similar(of artist: String, _ fm: any StationSimilarity) async throws -> [String] {
         let k = Self.key(artist)
         if let hit = similarCache[k] { return hit }
         do {
@@ -270,7 +288,7 @@ public actor StationBuilder {
     }
 
     /// Top songs by name, in a fresh random order each batch so a restarted station isn't a replay.
-    private func topTracks(of artist: String, _ fm: any StationLastFM) async throws -> [String] {
+    private func topTracks(of artist: String, _ fm: any StationSimilarity) async throws -> [String] {
         let k = Self.key(artist)
         if topCache[k] == nil {
             do {
@@ -284,9 +302,9 @@ public actor StationBuilder {
         return (topCache[k] ?? []).shuffled(using: &rng)
     }
 
-    // MARK: Without Last.fm
+    // MARK: Catalog path
 
-    private func withoutLastFM(seed: StationSeed, size: Int, exclude: Set<String>,
+    private func fromCatalog(seed: StationSeed, size: Int, exclude: Set<String>,
                                library lib: StationLibrary) async throws -> [StationTrack] {
         var pool: [StationTrack]
         if let name = seed.kind.seedArtist {
@@ -324,6 +342,8 @@ public actor StationBuilder {
     }
 
     // MARK: Names
+
+    private static func songID(_ artist: String, _ title: String) -> String { "\(key(artist))|\(key(title))" }
 
     private static func key(_ name: String) -> String { TitleNormalizer.normalize(name) }
 

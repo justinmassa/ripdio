@@ -5,7 +5,7 @@ import Testing
 // MARK: - Fakes
 
 /// Similar artists and top track names by artist. Names listed in `broken` throw (not cancellation).
-struct FakeStationLastFM: StationLastFM {
+struct FakeSimilarity: StationSimilarity {
     var similar: [String: [String]] = [:]
     var top: [String: [String]] = [:]
     var broken: Set<String> = []
@@ -46,6 +46,19 @@ struct FakeStationCatalog: StationCatalog {
     func tracks(byArtist name: String) async throws -> [StationTrack] { byArtist[name] ?? [] }
 }
 
+/// A catalog that records which artists it was asked about.
+final class CountingCatalog: StationCatalog, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _asked: [String] = []
+    let byArtist: [String: [StationTrack]]
+    init(_ byArtist: [String: [StationTrack]]) { self.byArtist = byArtist }
+    var asked: [String] { lock.withLock { _asked } }
+    func tracks(byArtist name: String) async throws -> [StationTrack] {
+        lock.withLock { _asked.append(name) }
+        return byArtist[name] ?? []
+    }
+}
+
 func artistOf(_ uri: String) -> String {
     String(uri.dropFirst("spotify:track:".count).split(separator: "|")[0])
 }
@@ -57,8 +70,8 @@ struct World {
     static let similarArtists = (0..<30).map { "S\($0)" } + ["L3"]
     static let tracks = (0..<10).map { "T\($0)" }
 
-    static func lastFM() -> FakeStationLastFM {
-        var f = FakeStationLastFM()
+    static func similarity() -> FakeSimilarity {
+        var f = FakeSimilarity()
         f.similar[seed] = similarArtists
         for a in [seed] + libraryArtists + similarArtists { f.top[a] = tracks }
         for (i, a) in libraryArtists.enumerated() { f.similar[a] = ["S\(i)", "S\(i + 10)"] }
@@ -71,10 +84,10 @@ struct World {
 
     static func builder(resolver: FakeStationResolver = FakeStationResolver(),
                         catalog: FakeStationCatalog = FakeStationCatalog(),
-                        lastFM: FakeStationLastFM? = lastFM(),
+                        similarity: FakeSimilarity? = similarity(),
                         library: StationLibrary = library(),
                         seed: UInt64 = 7) -> StationBuilder {
-        StationBuilder(lastFM: { lastFM }, resolver: resolver, catalog: catalog, library: { library },
+        StationBuilder(similarity: { similarity }, resolver: resolver, catalog: catalog, library: { library },
                        rng: SeededRNG(seed))
     }
 
@@ -146,10 +159,10 @@ private func run(_ b: StationBuilder, seed: StationSeed, batches: Int, size: Int
 
     @Test func unresolvedCandidatesAreSkippedAndTheBatchIsStillFull() async throws {
         let resolver = FakeStationResolver()
-        // Half of every artist's tracks are misses, some fail outright.
+        // Four in ten of every artist's tracks miss or fail (two attempts per slot can absorb that).
         for a in [World.seed] + World.libraryArtists + World.similarArtists {
             for (i, t) in World.tracks.enumerated() {
-                if i % 2 == 0 { resolver.miss.insert("\(a)|\(t)") }
+                if i % 4 == 0 { resolver.miss.insert("\(a)|\(t)") }
                 if i == 1 { resolver.failing.insert("\(a)|\(t)") }
             }
         }
@@ -165,14 +178,14 @@ private func run(_ b: StationBuilder, seed: StationSeed, batches: Int, size: Int
         let b = World.builder(resolver: resolver,
                               catalog: FakeStationCatalog(byArtist: [World.seed: [StationTrack(uri: "spotify:track:Seed|cat", artist: "Seed")]]))
         let uris = try await b.nextBatch(for: seed(0.5), size: 10, exclude: [])
-        #expect(resolver.calls.count <= 30)
+        #expect(resolver.calls.count <= 20)
         #expect(uris == ["spotify:track:Seed|cat"])   // fell back to the catalog, did not spin
     }
 
     @Test func libraryTracksAreUsedWithoutResolving() async throws {
         let saved = (0..<4).map { StationTrack(uri: "spotify:track:L1|saved\($0)", artist: "L1") }
         let resolver = FakeStationResolver()
-        let b = World.builder(resolver: resolver, lastFM: World.lastFM(), library: World.library(savedTracks: saved))
+        let b = World.builder(resolver: resolver, similarity: World.similarity(), library: World.library(savedTracks: saved))
         let uris = try await run(b, seed: seed(0), batches: 6, size: 10)
         #expect(uris.contains { $0.contains("saved") })
         #expect(!resolver.calls.contains { $0.contains("saved") })
@@ -195,28 +208,28 @@ private func run(_ b: StationBuilder, seed: StationSeed, batches: Int, size: Int
         #expect(uris.contains { artistOf($0) == World.seed })
     }
 
-    @Test func lastFMErrorsDegradeToWhatIsKnown() async throws {
-        var f = World.lastFM()
+    @Test func similarityErrorsDegradeToWhatIsKnown() async throws {
+        var f = World.similarity()
         f.broken.insert(World.seed)
-        let uris = try await World.builder(lastFM: f).nextBatch(for: seed(1), size: 10, exclude: [])
+        let uris = try await World.builder(similarity: f).nextBatch(for: seed(1), size: 10, exclude: [])
         #expect(uris.count == 10)   // seed's similar list failed; library artists fill in
     }
 
-    // MARK: No Last.fm key
+    // MARK: No similarity source
 
-    @Test func withoutLastFMAnArtistStationUsesTheArtistsCatalogAndLibraryTracks() async throws {
+    @Test func fromCatalogWhenNoSimilarityAnArtistStationUsesTheArtistsCatalogAndLibraryTracks() async throws {
         let cat = (0..<6).map { StationTrack(uri: "spotify:track:Seed|c\($0)", artist: "Seed") }
         let saved = [StationTrack(uri: "spotify:track:Seed|saved", artist: "Seed"),
                      StationTrack(uri: "spotify:track:Other|saved", artist: "Other")]
-        let b = World.builder(catalog: FakeStationCatalog(byArtist: ["Seed": cat]), lastFM: nil,
+        let b = World.builder(catalog: FakeStationCatalog(byArtist: ["Seed": cat]), similarity: nil,
                               library: World.library(savedTracks: saved))
         let uris = try await b.nextBatch(for: seed(1), size: 10, exclude: [])
         #expect(Set(uris) == Set(cat.map(\.uri) + ["spotify:track:Seed|saved"]))   // slider ignored
     }
 
-    @Test func withoutLastFMYouFMIsAShuffleOfSavedTracks() async throws {
+    @Test func fromCatalogWhenNoSimilarityYouFMIsAShuffleOfSavedTracks() async throws {
         let saved = (0..<12).map { StationTrack(uri: "spotify:track:A\($0 % 4)|s\($0)", artist: "A\($0 % 4)") }
-        let b = World.builder(lastFM: nil, library: World.library(savedTracks: saved))
+        let b = World.builder(similarity: nil, library: World.library(savedTracks: saved))
         let uris = try await b.nextBatch(for: StationSeed(kind: .youFM, adventurousness: 1), size: 10,
                                          exclude: [saved[0].uri])
         #expect(uris.count == 10)
@@ -226,16 +239,57 @@ private func run(_ b: StationBuilder, seed: StationSeed, batches: Int, size: Int
         for (x, y) in zip(artists, artists.dropFirst()) { #expect(x != y) }
     }
 
-    @Test func withoutLastFMAutoPlayIsTheArtistStation() async throws {
+    @Test func fromCatalogWhenNoSimilarityAutoPlayIsTheArtistStation() async throws {
         let cat = (0..<4).map { StationTrack(uri: "spotify:track:Seed|c\($0)", artist: "Seed") }
-        let b = World.builder(catalog: FakeStationCatalog(byArtist: ["Seed": cat]), lastFM: nil)
+        let b = World.builder(catalog: FakeStationCatalog(byArtist: ["Seed": cat]), similarity: nil)
         let uris = try await b.nextBatch(for: StationSeed(kind: .autoPlay(fromArtist: "Seed"), adventurousness: 0.5),
                                          size: 10, exclude: [])
         #expect(Set(uris) == Set(cat.map(\.uri)))
     }
 
+    @Test func builderFallsBackToCatalogWhenSimilarityEmpty() async throws {
+        // A similarity source that knows nothing (no token, unknown artist, service down).
+        let cat = CountingCatalog(["Seed": (0..<6).map { StationTrack(uri: "spotify:track:Seed|c\($0)", artist: "Seed") }])
+        let b = StationBuilder(similarity: { FakeSimilarity() }, resolver: FakeStationResolver(), catalog: cat,
+                               library: { StationLibrary(artists: [], tracks: []) }, rng: SeededRNG(3))
+        let uris = try await b.nextBatch(for: seed(0.5), size: 10, exclude: [])
+        #expect(!uris.isEmpty)
+        #expect(cat.asked.contains("Seed"))
+        #expect(uris.allSatisfy { artistOf($0) == "Seed" })
+    }
+
+    @Test func artistsWithNoKnownSongsUseTheirOwnCatalogSongs() async throws {
+        // Similar artists exist but nobody has top songs (no ListenBrainz token): similar artists' songs come from Spotify albums.
+        var f = FakeSimilarity()
+        f.similar[World.seed] = ["S0", "S1", "S2"]
+        var byArtist: [String: [StationTrack]] = [:]
+        for a in [World.seed, "S0", "S1", "S2"] {
+            byArtist[a] = (0..<6).map { StationTrack(uri: "spotify:track:\(a)|c\($0)", artist: a) }
+        }
+        let resolver = FakeStationResolver()
+        let sim = f
+        let b = StationBuilder(similarity: { sim }, resolver: resolver, catalog: CountingCatalog(byArtist),
+                               library: { StationLibrary(artists: [], tracks: []) }, rng: SeededRNG(5))
+        let uris = try await b.nextBatch(for: seed(1), size: 8, exclude: [])
+        #expect(uris.count == 8)
+        #expect(uris.contains { World.isSimilar(artistOf($0)) })
+        #expect(resolver.calls.isEmpty)
+        #expect(Set(uris).count == uris.count)
+    }
+
+    @Test func batchBudget() async throws {
+        let resolver = FakeStationResolver()
+        for a in [World.seed] + World.libraryArtists + World.similarArtists {
+            for t in World.tracks { resolver.miss.insert("\(a)|\(t)") }
+        }
+        let b = World.builder(resolver: resolver)
+        _ = try? await b.nextBatch(for: seed(0.5), size: 10, exclude: [])
+        #expect(resolver.calls.count <= 20)
+        #expect(StationBuilder.attemptsPerSlot == 2)
+    }
+
     @Test func nothingResolvingThrowsEmptyInsteadOfReturningAnEmptyStation() async {
-        let b = World.builder(lastFM: nil, library: StationLibrary(artists: [], tracks: []))
+        let b = World.builder(similarity: nil, library: StationLibrary(artists: [], tracks: []))
         await #expect(throws: StationError.empty) {
             _ = try await b.nextBatch(for: seed(0.5), size: 10, exclude: [])
         }
@@ -250,7 +304,7 @@ private func run(_ b: StationBuilder, seed: StationSeed, batches: Int, size: Int
         for _ in 0..<3 { all += try await b.nextBatch(for: seed(0.5), size: 10, exclude: blocked.union(all)) }
         #expect(all.count == 30)
         #expect(resolver.peak > 1 && resolver.peak <= 4, "peak \(resolver.peak)")
-        #expect(resolver.calls.count <= 90)
+        #expect(resolver.calls.count <= 60)
         #expect(Set(all).isDisjoint(with: blocked) && Set(all).count == all.count)
         let artists = all.map(artistOf)
         for (x, y) in zip(artists, artists.dropFirst()) { #expect(x != y) }
