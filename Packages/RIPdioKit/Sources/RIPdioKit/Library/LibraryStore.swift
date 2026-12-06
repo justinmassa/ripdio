@@ -46,12 +46,25 @@ public final class LibraryStore {
     @ObservationIgnored private var nameKey: [String: String] = [:]
     @ObservationIgnored private let api: any LibraryAPI
     @ObservationIgnored private var lastRefresh: ContinuousClock.Instant?
+    /// Bumped by `reset()`; a load started before it stops writing.
+    @ObservationIgnored private var generation = 0
 
     public init(api: any LibraryAPI) {
         self.api = api
     }
 
     // MARK: Loading
+
+    /// Forgets the whole library (sign-out). A load still running when this is called writes
+    /// nothing more.
+    public func reset() {
+        albums = []; tracks = []; artists = []; playlists = []
+        saved = []; addedAt = [:]; searchKey = [:]; artistKey = [:]; nameKey = [:]
+        lastRefresh = nil
+        isLoading = false
+        lastError = nil
+        generation += 1
+    }
 
     /// Refreshes unless the last refresh started less than `olderThan` ago (screens appearing,
     /// the window becoming active).
@@ -66,21 +79,22 @@ public final class LibraryStore {
     /// Reloads everything. The first load shows pages as they arrive; later loads keep the
     /// current lists on screen and swap in each one when it is complete.
     public func refresh() async {
+        let gen = generation
         lastRefresh = .now
         isLoading = true
-        defer { isLoading = false }
-        async let a: Void = loadAlbums()
-        async let t: Void = loadTracks()
-        async let r: Void = loadArtists()
-        async let p: Void = loadPlaylists()
+        defer { if gen == generation { isLoading = false } }
+        async let a: Void = loadAlbums(gen)
+        async let t: Void = loadTracks(gen)
+        async let r: Void = loadArtists(gen)
+        async let p: Void = loadPlaylists(gen)
         _ = await (a, t, r, p)
     }
 
-    private func loadAlbums() async {
+    private func loadAlbums(_ gen: Int) async {
         let progressive = albums.isEmpty
         var fresh: [Album] = []
         var offset = 0
-        while let page = try? await api.savedAlbums(offset: offset) {
+        while let page = try? await api.savedAlbums(offset: offset), gen == generation {
             for s in page.items {
                 addedAt[s.album.id] = s.addedAt
                 index(s.album)
@@ -93,11 +107,11 @@ public final class LibraryStore {
         }
     }
 
-    private func loadTracks() async {
+    private func loadTracks(_ gen: Int) async {
         let progressive = tracks.isEmpty
         var fresh: [Track] = []
         var offset = 0
-        while let page = try? await api.savedTracks(offset: offset) {
+        while let page = try? await api.savedTracks(offset: offset), gen == generation {
             page.items.forEach { saved.insert($0.track.uri) }
             fresh += page.items.map(\.track)
             if progressive || page.next == nil || page.items.isEmpty { tracks = fresh }
@@ -106,10 +120,10 @@ public final class LibraryStore {
         }
     }
 
-    private func loadArtists() async {
+    private func loadArtists(_ gen: Int) async {
         var fresh: [Artist] = []
         var after: String?
-        while let page = try? await api.followedArtists(after: after) {
+        while let page = try? await api.followedArtists(after: after), gen == generation {
             fresh += page.items
             artists = fresh
             after = page.cursorAfter
@@ -117,10 +131,10 @@ public final class LibraryStore {
         }
     }
 
-    private func loadPlaylists() async {
+    private func loadPlaylists(_ gen: Int) async {
         var fresh: [Playlist] = []
         var offset = 0
-        while let page = try? await api.myPlaylists(offset: offset) {
+        while let page = try? await api.myPlaylists(offset: offset), gen == generation {
             fresh += page.items
             playlists = fresh
             offset += page.items.count
@@ -130,7 +144,8 @@ public final class LibraryStore {
 
     /// Looks up hearts for URIs not seen in the library yet (an album page's tracks).
     public func checkSaved(_ uris: [String]) async {
-        guard !uris.isEmpty, let flags = try? await api.isSaved(uris) else { return }
+        let gen = generation
+        guard !uris.isEmpty, let flags = try? await api.isSaved(uris), gen == generation else { return }
         for (uri, on) in zip(uris, flags) {
             if on { saved.insert(uri) } else { saved.remove(uri) }
         }

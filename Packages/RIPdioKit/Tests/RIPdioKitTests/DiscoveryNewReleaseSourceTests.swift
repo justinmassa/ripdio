@@ -145,6 +145,32 @@ actor PagedSearch: SpotifySearching {
         #expect(await r.search.calls.count == 2)
     }
 
+    static func typed(_ id: String, _ type: String) -> Album {
+        Album(id: id, name: "Album \(id)", uri: "spotify:album:\(id)",
+              artists: [ArtistRef(id: "ar\(id)", name: "Artist \(id)", uri: "spotify:artist:ar\(id)")],
+              images: [], albumType: type)
+    }
+
+    @Test func keepsOnlyAlbumsNotSinglesOrCompilations() async throws {
+        let r = rig()
+        await r.search.set(pages: [0: [Self.typed("a", "album"), Self.typed("s", "single"),
+                                       Self.typed("c", "compilation"), Self.typed("b", "ALBUM")]])
+        #expect(try await r.source.albums().map(\.id) == ["a", "b"])
+    }
+
+    @Test func cachedListFromBeforeTheFilterDropsSingles() async throws {
+        let clock = Clock()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("snr-\(UUID().uuidString)")
+        // A list cached by an older build that kept singles.
+        struct Cached: Codable { let storedAt: Date; let albums: [Album] }
+        let old = Cached(storedAt: clock.now, albums: [Self.typed("a", "album"), Self.typed("s", "single")])
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try JSONEncoder().encode(old).write(to: dir.appendingPathComponent("spotify-new-releases.json"))
+        let r = rig(dir: dir, clock: clock)
+        #expect(try await r.source.albums().map(\.id) == ["a"])
+        #expect(await r.search.calls.isEmpty)
+    }
+
     @Test func emptyResultIsNotCached() async throws {
         let r = rig()
         #expect(try await r.source.albums().isEmpty)

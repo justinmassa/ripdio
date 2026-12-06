@@ -39,14 +39,14 @@ public actor SpotifyNewReleases {
             .flatMap { try? JSONDecoder().decode([String: Count].self, from: $0) } ?? [:]
     }
 
-    /// Up to 60 new albums, best first. Refreshes at most once a day; the last complete list is
+    /// Up to 60 new albums (album type "album" only), best first. Refreshes at most once a day; the last complete list is
     /// kept on disk. A later page failing gives `DiscoveryError.partial` (shown, not cached); the
     /// first page failing is a network error; cancellation is passed on and nothing is cached.
     public func albums() async throws -> [Album] {
         if let data = try? Data(contentsOf: listURL),
            let cached = try? JSONDecoder().decode(ListCache.self, from: data),
            now().timeIntervalSince(cached.storedAt) < Self.listTTL {
-            return cached.albums
+            return cached.albums.filter(Self.isAlbum)
         }
         var found: [Album] = []
         var seen = Set<String>()
@@ -64,7 +64,7 @@ public actor SpotifyNewReleases {
                 break
             }
             let items = result.albums?.items ?? []
-            for a in items where seen.insert(a.id).inserted { found.append(a) }
+            for a in items where Self.isAlbum(a) && seen.insert(a.id).inserted { found.append(a) }
             if items.isEmpty || result.albums?.next == nil { break }
         }
         if Task.isCancelled { throw CancellationError() }
@@ -76,6 +76,9 @@ public actor SpotifyNewReleases {
         }
         return kept
     }
+
+    /// Full albums only: `tag:new` also returns singles and compilations.
+    static func isAlbum(_ a: Album) -> Bool { a.albumType.lowercased() == "album" }
 
     /// Listener-count order when a Last.fm key exists (at most 100 new lookups per refresh,
     /// counts cached 7 days); otherwise Spotify's order.

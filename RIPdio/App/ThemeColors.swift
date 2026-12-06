@@ -60,7 +60,7 @@ enum ShellColor {
 
     // Fixed (same in both modes): dark surfaces and the blue button.
     static let playerFallback = Color(KitColor(hex: "#2a2f33"))
-    static let blueButtonTop = Color(KitColor(hex: "#1ea1e3"))
+    static let blueButtonTop = Color(RdioTheme.Color.blueButtonTop)
     static let blueButtonBorder = Color(KitColor(hex: "#0070a8"))
 }
 

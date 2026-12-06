@@ -78,6 +78,13 @@ import Testing
         #expect(Self.contrast(RGBColor(hex: "#ffffff"), RdioTheme.Color.accentFill) >= 3)
     }
 
+    @Test func whiteTextOnTheBlueButtonMeetsThreeToOne() {
+        // "PLAY HERE INSTEAD" and the setup buttons: white text on the blue button's top stop
+        // (the gradient's lightest point) and on its bottom stop.
+        #expect(Self.contrast(RGBColor(hex: "#ffffff"), RdioTheme.Color.blueButtonTop) >= 3)
+        #expect(Self.contrast(RGBColor(hex: "#ffffff"), RdioTheme.Color.accent) >= 3)
+    }
+
     /// WCAG 2.x relative luminance: linearise each sRGB channel, then weight.
     static func luminance(_ c: RGBColor) -> Double {
         func lin(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }

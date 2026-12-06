@@ -40,6 +40,9 @@ final class KeyboardShortcuts {
     /// True when the event was used.
     private func handle(keyCode: UInt16, flags: NSEvent.ModifierFlags, windowNumber: Int) -> Bool {
         guard let model, let window = NSApp.keyWindow, window.windowNumber == windowNumber else { return false }
+        // The setup wizard covers the window: its own fields and buttons get every key, and
+        // nothing reaches the player or the page underneath. (The menu items check too.)
+        guard !model.showOnboarding else { return false }
         let mods = flags.intersection([.command, .option, .control, .shift])
 
         if mods == .command {
@@ -88,11 +91,13 @@ struct ShellCommands: Commands {
         }
         CommandGroup(replacing: .saveItem) {}
         CommandGroup(replacing: .appSettings) {
-            Button("Settings\u{2026}") { model.navigate(.settings) }
+            Button("Settings\u{2026}") { if !model.showOnboarding { model.navigate(.settings) } }
                 .keyboardShortcut(",", modifiers: .command)
+                .disabled(model.showOnboarding)
         }
         CommandGroup(after: .appInfo) {
-            Button("How RIPdio works") { model.navigate(.howItWorks) }
+            Button("How RIPdio works") { if !model.showOnboarding { model.navigate(.howItWorks) } }
+                .disabled(model.showOnboarding)
             Button("Check for updates\u{2026}") { Updater.shared.checkForUpdates() }
                 .disabled(!Updater.shared.isEnabled)
                 .help(Updater.shared.isEnabled ? "" : "Updates turn on with the first signed release")
@@ -102,10 +107,13 @@ struct ShellCommands: Commands {
             Button("Next") { model.coordinator.next() }
             Button("Previous") { model.coordinator.previous() }
             Divider()
+            // Both do nothing while the setup wizard is open (see AppModel).
             Button("Now playing") { model.toggleNowPlaying() }
                 .keyboardShortcut("u", modifiers: .command)
+                .disabled(model.showOnboarding)
             Button("Search") { model.focusSearch() }
                 .keyboardShortcut("f", modifiers: .command)
+                .disabled(model.showOnboarding)
         }
     }
 }

@@ -260,11 +260,16 @@ final class AppModel {
     }
 
     /// After a sign-in: a fresh profile and a fresh library load. The cached first load may have
-    /// run (and failed) before there was a token, so it is replaced, not awaited.
+    /// run (and failed) before there was a token, so it is replaced: a load still running is
+    /// cancelled and waited for first, so two loads never write the library at once.
     func reloadAfterSignIn() async {
         if let me = try? await api.me() {
             userName = me.displayName ?? me.id
             userID = me.id
+        }
+        if let old = libraryLoad {
+            old.cancel()
+            await old.value
         }
         let t = Task { await refreshLibrary() }
         libraryLoad = t
@@ -311,6 +316,16 @@ final class AppModel {
     func signOut() {
         guard let auth = tokens.auth else { return }
         Task { await auth.signOut() }
+        forgetAccount()
+    }
+
+    /// Drops everything that belonged to the signed-in account (profile, library, sidebar
+    /// playlists) and stops polling Spotify until the next sign-in (`spotifyDidConnect`).
+    func forgetAccount() {
+        coordinator.stop()
+        libraryLoad?.cancel()
+        libraryLoad = nil
+        library.reset()
         userName = nil
         userID = nil
         playlists = []
@@ -341,8 +356,17 @@ final class AppModel {
         route = r
     }
 
-    func toggleNowPlaying() { showNowPlaying.toggle() }
-    func focusSearch() { searchFocusRequest += 1 }
+    /// Cmd-U. Does nothing while the setup wizard covers the window.
+    func toggleNowPlaying() {
+        guard !showOnboarding else { return }
+        showNowPlaying.toggle()
+    }
+
+    /// Cmd-F. Does nothing while the setup wizard covers the window.
+    func focusSearch() {
+        guard !showOnboarding else { return }
+        searchFocusRequest += 1
+    }
     func dismissSearch() { searchDismissRequest += 1 }
 
     func submitSearch() {

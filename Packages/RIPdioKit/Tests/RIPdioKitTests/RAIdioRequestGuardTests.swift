@@ -30,6 +30,24 @@ import Testing
         Self.expectBlocked(Self.body(#"{"c":"https:\/\/mosaic.scdn.co\/640\/ab67"}"#))
     }
 
+    @Test func blocksPercentEncodedSpotifyURIs() {
+        Self.expectBlocked(Self.body(#"{"c":"play spotify%3Atrack%3A4uLU6hMCjMI75M1A2tKUQC"}"#))
+        Self.expectBlocked(Self.body(#"{"c":"SPOTIFY%3aALBUM%3a6dVIqQ8qmQ5GBnJ9shOYGE"}"#))
+        // Double-encoded, as a URI inside a URL's query.
+        Self.expectBlocked(Self.body(#"{"c":"x?u=spotify%253Atrack%253A4uLU6hMCjMI75M1A2tKUQC"}"#))
+    }
+
+    @Test func blocksSpotifyShortLinks() {
+        Self.expectBlocked(Self.body(#"{"c":"https://spotify.link/AbCdEf123"}"#))
+        Self.expectBlocked(Self.body(#"{"c":"https:\/\/spotify.link\/AbCdEf123"}"#))
+        Self.expectBlocked(Self.body(#"{"c":"see SPOTIFY.LINK/xyz"}"#))
+    }
+
+    @Test func plainWordsAboutSpotifyStillPass() throws {
+        try RAIdioRequestGuard.check(Self.body(#"{"c":"songs like the ones on my Spotify, linked to rainy days"}"#),
+                                     spotifyCorpus: [])
+    }
+
     @Test func aCleanRequestPasses() throws {
         let body = Self.body(#"{"messages":[{"role":"user","content":"Rainy Sunday cooking, 90s trip-hop"}]}"#)
         try RAIdioRequestGuard.check(body, spotifyCorpus: ["Glory Box", "Portishead"])

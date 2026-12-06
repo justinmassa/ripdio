@@ -92,8 +92,8 @@ extension AppModel {
         guard id != spotifyClientID else { return }
         secrets.remove(.spotifyRefreshToken)
         tokens.auth = nil
-        userName = nil
-        userID = nil
+        // The old app's sign-in is gone, and with it the account's library.
+        forgetAccount()
         guard !id.isEmpty else {
             secrets.remove(.spotifyClientID)
             isSpotifyConfigured = isPreview

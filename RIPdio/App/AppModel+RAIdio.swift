@@ -27,12 +27,17 @@ extension AppModel {
             spotifyNames: { corpus.names },
             requestGuard: RAIdioRequestGuard(observer: requestLog))
         return RAIdioPanelModel(agent: agent, hasKey: {
-            let kind = Settings().aiProvider
-            // A compatible server (Ollama, LM Studio) may need no key.
-            if kind == .compatible { return true }
-            let k = keychain.get(LLMProviders.secretKey(for: kind)) ?? ""
-            return !k.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            isAIProviderSetUp(settings: Settings()) { keychain.get($0) }
         })
+    }
+
+    /// rAIdio has what it needs: a key for the chosen provider, or for an OpenAI-compatible server
+    /// (Ollama, LM Studio; it may need no key) a saved base URL.
+    nonisolated static func isAIProviderSetUp(settings: Settings, key: (SecretKey) -> String?) -> Bool {
+        let kind = settings.aiProvider
+        if kind == .compatible { return settings.compatibleBaseURL != nil }
+        let k = key(LLMProviders.secretKey(for: kind)) ?? ""
+        return !k.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// DEBUG `-RIPdioRAIdioLog`: prints each outbound AI request body (never a key: keys travel in

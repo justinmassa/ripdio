@@ -56,15 +56,31 @@ actor FakeLibraryAPI: LibraryAPI {
     private(set) var savedAlbumsCalls = 0
     private var hold: AsyncStream<Void>?
     private var release: AsyncStream<Void>.Continuation?
+    private var pageHold: AsyncStream<Void>?
+    private var pageRelease: AsyncStream<Void>.Continuation?
+    private var pageHeld: AsyncStream<Void>.Continuation?
 
     init(albums: [SavedAlbum] = []) { self.albums = albums }
     func setFailSave(_ v: Bool) { failSave = v }
     /// The next `setSaved` waits until `releaseSave()`.
     func holdNextSave() { let (s, c) = AsyncStream<Void>.makeStream(); hold = s; release = c }
     func releaseSave() { release?.yield(); release?.finish() }
+    /// The next saved-albums page after the first waits until `releasePage()`. Returns a stream
+    /// that yields once the page request is being held.
+    func holdNextLaterPage() -> AsyncStream<Void> {
+        let (s, c) = AsyncStream<Void>.makeStream(); pageHold = s; pageRelease = c
+        let (held, hc) = AsyncStream<Void>.makeStream(); pageHeld = hc
+        return held
+    }
+    func releasePage() { pageRelease?.yield(); pageRelease?.finish() }
 
     func savedAlbums(offset: Int) async throws -> Page<SavedAlbum> {
         if offset == 0 { savedAlbumsCalls += 1 }
+        if offset > 0, let h = pageHold {
+            pageHold = nil
+            pageHeld?.yield(); pageHeld?.finish()
+            for await _ in h { break }
+        }
         let slice = Array(albums.dropFirst(offset).prefix(2))
         let more = offset + slice.count < albums.count
         return Page(items: slice, next: more ? URL(string: "https://x/next") : nil, total: albums.count)
@@ -94,6 +110,36 @@ actor FakeLibraryAPI: LibraryAPI {
         let s = LibraryStore(api: api)
         await s.refresh()
         return (s, api)
+    }
+
+    @Test func resetForgetsTheLibrary() async {
+        let (s, _) = await store()
+        #expect(!s.albums.isEmpty)
+        s.reset()
+        #expect(s.albums.isEmpty && s.tracks.isEmpty && s.artists.isEmpty && s.playlists.isEmpty)
+        #expect(!s.isSaved("spotify:album:3"))
+        #expect(s.filter("", sort: .album).isEmpty)
+        #expect(!s.isLoading)
+    }
+
+    @Test func resetDuringALoadKeepsTheLoadFromWriting() async {
+        let api = FakeLibraryAPI(albums: (1...5).map {
+            saved(makeAlbum("\($0)", "Album \($0)", artist: "Artist"), "2014-09-0\($0)T00:00:00Z")
+        })
+        let s = LibraryStore(api: api)
+        let held = await api.holdNextLaterPage()
+        let load = Task { await s.refresh() }
+        for await _ in held { break }
+        // The first page (two albums) has landed; the previous account signs out.
+        s.reset()
+        await api.releasePage()
+        await load.value
+        #expect(s.albums.isEmpty)
+        #expect(!s.isSaved("spotify:album:5"))
+        #expect(!s.isLoading)
+        // A refresh after the reset loads normally.
+        await s.refresh()
+        #expect(s.albums.count == 5)
     }
 
     @Test func refreshLoadsEveryPage() async {

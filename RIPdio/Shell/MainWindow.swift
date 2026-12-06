@@ -18,6 +18,10 @@ struct MainWindow: View {
                 Sidebar(model: model)
                 ContentArea(model: model)
             }
+            // While now playing covers them, the sidebar and page are out of VoiceOver and the
+            // focus loop (now playing itself, added below, stays in both).
+            .accessibilityHidden(model.showNowPlaying)
+            .disabled(model.showNowPlaying)
             // Now playing covers everything between the toolbar and the player bar (refs #21, #23).
             .overlay { NowPlayingHost(model: model) }
             // Modern look: the glass toolbar floats over the top of the sidebar and content, which
@@ -35,6 +39,9 @@ struct MainWindow: View {
         }
         .overlay(alignment: .topLeading) { searchDropdown }
         .overlay { ActionMenuHost(model: model) }
+        // The same for everything under the setup wizard.
+        .accessibilityHidden(model.showOnboarding)
+        .disabled(model.showOnboarding)
         .overlay {
             if model.showOnboarding { OnboardingFlow(model: model) }
         }

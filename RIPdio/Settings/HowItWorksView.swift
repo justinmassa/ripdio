@@ -50,6 +50,7 @@ struct HowItWorksView: View {
             SpotifyLogo(onLight: scheme != .dark)
                 .padding(.leading, -SpotifyLogo.height / 2)
             para("Your music, library and playlists are your Spotify account's. RIPdio signs in to Spotify in your browser and plays through the Spotify app on your Mac, which it opens in the background, so playback follows Spotify's own rules and needs Premium.")
+            para("The \u{201C}Out this week\u{201D} albums on New Releases come from a Spotify search for new albums.")
             para("Spotify only lets a small number of people use each developer app, so every RIPdio user brings their own free one. That's the Client ID you pasted in setup. Album art and song details are shown as Spotify sends them, with a link back to Spotify.")
             links([("Spotify for Developers", SetupLinks.spotifyDevelopers),
                    ("Your Spotify developer app", SetupLinks.spotifyApp(clientID: model.spotifyClientID))])
@@ -66,7 +67,7 @@ struct HowItWorksView: View {
 
     private var apple: some View {
         section("Apple") {
-            para("The blurred background behind the player bar uses album art found with the iTunes Search API, never Spotify's artwork. The \u{201C}Most played\u{201D} albums on New Releases come from Apple Music's public RSS feed for your country. Neither needs an account.")
+            para("The blurred background behind the player bar uses album art found with the iTunes Search API, never Spotify's artwork. To find it, RIPdio sends Apple the playing album's barcode (UPC), artist and title, as Spotify lists them. The \u{201C}Most played\u{201D} albums on New Releases come from Apple Music's public RSS feed for your country. Neither needs an account.")
             para("Album art and charts courtesy of Apple.")
             links([("iTunes Search API", URL(string: "https://performance-partners.apple.com/search-api")!),
                    ("Apple Music RSS feeds", URL(string: "https://rss.marketingtools.apple.com")!)])
@@ -75,7 +76,8 @@ struct HowItWorksView: View {
 
     private var musicBrainz: some View {
         section("MusicBrainz and the Cover Art Archive") {
-            para("When iTunes has no match, RIPdio looks the album up on MusicBrainz, an open music encyclopedia whose core data is CC0 public domain, and takes the cover from the Cover Art Archive for the blurred background. These are used only for background art; the images belong to their rights holders.")
+            para("When iTunes has no match, RIPdio sends the playing album's barcode (UPC), as Spotify lists it, to MusicBrainz, then fetches the matching cover from the Cover Art Archive.")
+            para("MusicBrainz is an open music encyclopedia whose core data is CC0 public domain. Both are used only for the background art; the images belong to their rights holders.")
             para("Release data from MusicBrainz. Cover images from the Cover Art Archive.")
             links([("musicbrainz.org", URL(string: "https://musicbrainz.org")!),
                    ("coverartarchive.org", URL(string: "https://coverartarchive.org")!)])
@@ -83,10 +85,11 @@ struct HowItWorksView: View {
     }
 
     private var raidio: some View {
-        let kind = Settings().aiProvider
-        let configured = model.secrets.has(LLMProviders.secretKey(for: kind)) || kind == .compatible
+        let settings = Settings()
+        let kind = settings.aiProvider
+        let configured = AppModel.isAIProviderSetUp(settings: settings) { model.secrets.get($0) }
         return section("rAIdio") {
-            para(configured ? "You chose \(kind.displayName) as your AI provider." : "You haven't set up an AI provider. rAIdio stays off until you add a key in Settings.")
+            para(configured ? "You chose \(kind.displayName) as your AI provider." : "You haven't set up an AI provider. rAIdio stays off until you add a key (or your server's address) in Settings.")
             para("Sent to your AI provider: only what you type, and your Last.fm listening history if you connected it. Never sent: anything from Spotify, including your library, playlists, songs, search results or artwork. rAIdio finds the suggested songs on Spotify itself, on this Mac. Requests use your own AI account, which may charge you.")
             if let url = SetupLinks.aiProvider(kind) {
                 links([(kind.displayName, url)])

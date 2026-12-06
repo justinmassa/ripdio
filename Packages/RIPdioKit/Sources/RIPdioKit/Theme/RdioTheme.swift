@@ -35,6 +35,9 @@ public enum RdioTheme {
         /// The blue fill behind white text, in both light and dark mode (white on it is 3.6:1;
         /// white on the dark-mode accent would be 2.8:1).
         public static let accentFill = accent
+        /// Top stop of the blue button gradient (bottom stop: `accent`). Rdio's CSS used
+        /// `#1ea1e3`; white on that is 2.9:1, so it is darkened to `#1496da` (3.3:1).
+        public static let blueButtonTop = RGBColor(hex: "#1496da")
         public static let textPrimary = RGBColor(hex: "#32393d")
         public static let textSecondary = RGBColor(hex: "#94999c")
         public static let hairline = RGBColor(hex: "#e1e6e9")
