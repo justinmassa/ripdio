@@ -25,7 +25,7 @@ struct RemoteBar: View {
                     .padding(.horizontal, 12)
                     .frame(height: 26)
                     .background(
-                        LinearGradient(colors: [ShellColor.blueButtonTop, Color.rdio(.accent)],
+                        LinearGradient(colors: [ShellColor.blueButtonTop, Color(RdioTheme.Color.accent)],
                                        startPoint: .top, endPoint: .bottom),
                         in: RoundedRectangle(cornerRadius: 4))
                     .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(ShellColor.blueButtonBorder, lineWidth: 1))

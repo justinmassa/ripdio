@@ -181,7 +181,7 @@ private struct MenuRow: View {
             .foregroundStyle(lit ? Color.white : Color.rdio(.textPrimary).opacity(enabled ? 1 : 0.4))
             .padding(.horizontal, 14)
             .frame(height: Self.height)
-            .background(lit ? Color.rdio(.accent) : .clear)
+            .background(lit ? Color(RdioTheme.Color.accentFill) : .clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -193,7 +193,7 @@ private struct MenuRow: View {
 private extension View {
     func menuCard() -> some View {
         background(ShellColor.popover)
-            .overlay(Rectangle().strokeBorder(ShellColor.controlBorder, lineWidth: 1))
+            .overlay(Rectangle().strokeBorder(ShellColor.popoverBorder, lineWidth: 1))
             .compositingGroup()
             .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
     }

@@ -46,7 +46,7 @@ struct SearchDropdown: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 12)
                 .frame(height: 32)
-                .background(Color.rdio(.accent))
+                .background(Color(RdioTheme.Color.accentFill))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -69,7 +69,7 @@ struct SearchDropdown: View {
         }
         .frame(width: Self.width)
         .background(ShellColor.popover)
-        .overlay(Rectangle().strokeBorder(ShellColor.controlBorder, lineWidth: 1))
+        .overlay(Rectangle().strokeBorder(ShellColor.popoverBorder, lineWidth: 1))
         .compositingGroup()
         .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
     }

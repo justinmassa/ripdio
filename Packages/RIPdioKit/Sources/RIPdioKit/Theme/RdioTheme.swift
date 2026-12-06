@@ -32,6 +32,9 @@ public struct RGBColor: Sendable, Equatable {
 public enum RdioTheme {
     public enum Color {
         public static let accent = RGBColor(hex: "#008fd5")
+        /// The blue fill behind white text, in both light and dark mode (white on it is 3.6:1;
+        /// white on the dark-mode accent would be 2.8:1).
+        public static let accentFill = accent
         public static let textPrimary = RGBColor(hex: "#32393d")
         public static let textSecondary = RGBColor(hex: "#94999c")
         public static let hairline = RGBColor(hex: "#e1e6e9")

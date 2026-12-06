@@ -71,6 +71,13 @@ import Testing
         #expect(abs(Self.contrast(RGBColor(hex: "#000000"), RGBColor(hex: "#ffffff")) - 21) < 0.01)
     }
 
+    @Test func whiteTextOnAccentFillMeetsThreeToOne() {
+        // The blue fill behind white text (search row, lit menu item, Play here) is the classic
+        // accent in both modes; the brighter dark accent is only for blue text and icons.
+        #expect(RdioTheme.Color.accentFill == RdioTheme.Color.accent)
+        #expect(Self.contrast(RGBColor(hex: "#ffffff"), RdioTheme.Color.accentFill) >= 3)
+    }
+
     /// WCAG 2.x relative luminance: linearise each sRGB channel, then weight.
     static func luminance(_ c: RGBColor) -> Double {
         func lin(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }

@@ -51,6 +51,8 @@ enum ShellColor {
     static let field = Color.dynamic(light: KitColor(hex: "#ffffff"), dark: KitColor(hex: "#313343"))
     /// Menus, the search dropdown and the drag card.
     static let popover = Color.dynamic(light: KitColor(hex: "#ffffff"), dark: KitColor(hex: "#303241"))
+    /// The 1pt border around a popover.
+    static let popoverBorder = Color.dynamic(light: KitColor(hex: "#c9ced2"), dark: KitColor(hex: "#44475a"))
     /// A hovered row inside a popover.
     static let popoverHover = Color.dynamic(light: KitColor(hex: "#f2f4f5"), dark: KitColor(hex: "#3a3d4f"))
     /// The error strip under the toolbar.
