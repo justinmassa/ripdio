@@ -62,9 +62,8 @@ public final class RAIdioRequestGuard: RequestChecking, @unchecked Sendable {
     }
 
     static let patterns = [
-        #"spotify:[a-z]+:"#,
-        // The same URI percent-encoded once or more (":" as %3A, %253A, ...).
-        #"spotify%(25)*3a[a-z]+%(25)*3a"#,
+        // A Spotify URI, with either colon plain or percent-encoded once or more (%3A, %253A, ...).
+        #"spotify(:|%(25)*3a)[a-z]+(:|%(25)*3a)"#,
         // Spotify's short links, which redirect to open.spotify.com.
         #"\bspotify\.link\b"#,
         #"open\.spotify\.com"#,

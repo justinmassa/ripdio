@@ -6,11 +6,11 @@ The reference screenshots are listed in `docs/research/design.md` section 2: the
 
 ## Fidelity pass (checked in the preview)
 
-Every screen was captured in light and dark, in the classic look and in the modern look. The screens: Home, Trending, New Releases, Recommendations, Browse, Stations, Favorites, playlist, album, artist, rAIdio, Settings, How RIPdio works, the setup wizard, now playing and the remote bar. Colors were read from the PNGs. JPEG references are only accurate to a few values.
+Every screen was captured on the final build in light and dark, in the classic look and in the modern look, and checked on contact sheets. The screens: Home, Trending, New Releases, Recommendations, Browse, Stations, Favorites, playlist, album, artist, rAIdio, Settings, How RIPdio works, the setup wizard, now playing and the remote bar. Colors were read from the PNGs. JPEG references are only accurate to a few values.
 
 | Area | Reference | RIPdio before | Result |
 |---|---|---|---|
-| Player bar and now playing darkening | #26 bar averages about rgb(117, 106, 94) on dark art, so the 2014 app darkened much less than 2013 (#20 shows the same album at about rgb(64, 60, 52)). #23's now playing background stays light grey. | 55% black over the blurred art. The preview's mesh averages almost the same color as #26's bar, yet the bar came out at about rgb(63, 45, 32). | **Fixed.** Lowered to 42% (`BlurStyle.overlayOpacity`); the bar now averages about rgb(81, 58, 41). It can't go lower: 42% is the floor where white text still reaches 3:1 over pure white art. Going further to match #26 exactly would make the title unreadable on light covers. Screenshots: `task18-playerbar-*`, `task18-nowplaying-*`. |
+| Player bar and now playing darkening | #26 bar averages about rgb(117, 106, 94) on dark art, so the 2014 app darkened much less than 2013 (#20 shows the same album at about rgb(64, 60, 52)). #23's now playing background stays light grey. | 55% black over the blurred art. The preview's mesh averages almost the same color as #26's bar, yet the bar came out at about rgb(63, 45, 32). | **Fixed, owner to confirm.** Lowered to 42% (`BlurStyle.overlayOpacity`); the bar now averages about rgb(81, 58, 41). Over pure white art at 42%: the white title is 3.0:1, the 85% time labels 2.6:1, the 50% icons 1.8:1 (at 55% they were 4.8, 4.0 and 2.4). Going further to match #26 exactly would make the title unreadable on light covers. Screenshots: `task18-playerbar-*`, `task18-nowplaying-*`. |
 | PLAY HERE INSTEAD and the setup buttons | Rdio's blue button gradient runs from `#1ea1e3` to `#008fd5`. | Same values. White on `#1ea1e3` is 2.9:1. | **Fixed.** The top stop is `#1496da` (3.3:1), a Kit token tested at 3:1 or better. The gradient still reads lighter at the top. Screenshots: `task18-remote-button-*`. |
 | Toolbar height and fill | About 41pt; `#e6e7eb` on #26, `#e8eced` on #20. | 41pt, `#e8e9ed` token (reads `#ebecef` in the capture). | Matches within JPEG tolerance. No change. |
 | Traffic lights | Same row as the back/forward pair, vertically centered. | Centered in the 41pt row. | Matches in classic light and dark, and in modern light and dark (`task18-traffic-lights.png`). Full screen enter and exit could not be driven from a script here, so it is on the owner list below. |
@@ -26,29 +26,36 @@ Every screen was captured in light and dark, in the classic look and in the mode
 
 ## Must-fix list (task 18)
 
-1. How RIPdio works now says what each service gets:
+The bracketed tag says how each item was checked: [Kit test], [preview] (screenshots or menu state in the DEBUG preview) or [code only].
+
+1. [preview] How RIPdio works now says what each service gets:
    - Apple: the playing album's UPC, artist and title, as Spotify lists them.
    - MusicBrainz: only the UPC (that is all `BlurArtSource` sends it).
    - Cover Art Archive: just the image fetch.
    - "Out this week" comes from a Spotify search.
-2. Sign-out, or a new Client ID, clears the library from memory and stops polling. A library load still running writes nothing more. Polling restarts on the next sign-in.
-3. While the setup wizard is open:
+2. [Kit test, code only] Sign-out, or a new Client ID, clears the library from memory and stops polling.
+   - A library load or a heart still running writes nothing more.
+   - Polling restarts on the next sign-in.
+   - A launch with a Client ID but no sign-in no longer starts polling.
+3. [preview, menu state only] While the setup wizard is open:
    - Space, the arrow keys, Cmd-U, Cmd-F and Cmd-, do nothing to the window underneath.
    - The menu items are disabled; the menu state was read through System Events.
    - Synthetic keystrokes from a script did not reach the window here, so the real keystrokes are on the owner list.
-4. A sign-in cancels and waits for any library load still running before starting a new one.
-5. An OpenAI-compatible server counts as set up only once a base URL is saved. This applies on the How page and in the rAIdio panel.
-6. RELEASING.md now backs up the Sparkle key to `~/.config/ripdio` (folder mode 700) and warns that Documents and Desktop are often synced to iCloud.
-7. "Out this week" keeps `album_type == "album"` only. This also filters a list cached by an older build.
-8. The rAIdio guard now blocks percent-encoded Spotify URIs (`spotify%3A...`, double-encoded too) and `spotify.link` links.
-9. Blue button contrast: see the fidelity table.
-10. While now playing is open, the sidebar and page underneath are hidden from VoiceOver and taken out of the focus loop. Everything under the setup wizard is treated the same way.
+4. [code only] A sign-in cancels and waits for any library load still running before starting a new one.
+5. [code only] An OpenAI-compatible server counts as set up only once a base URL is saved.
+   - This applies on the How page and in the rAIdio panel.
+   - Without one, the panel says "Add your AI server's address in Settings to use rAIdio".
+6. [code only] RELEASING.md now backs up the Sparkle key to `~/.config/ripdio` (folder mode 700) and warns that Documents and Desktop are often synced to iCloud.
+7. [Kit test] "Out this week" keeps `album_type == "album"` only. This also filters a list cached by an older build.
+8. [Kit test] The rAIdio guard now blocks percent-encoded Spotify URIs (`spotify%3A...`, double-encoded or half-encoded too) and `spotify.link` links.
+9. [Kit test, preview] Blue button contrast: see the fidelity table.
+10. [code only] While now playing is open, the sidebar and page underneath are hidden from VoiceOver and taken out of the focus loop. Everything under the setup wizard is treated the same way.
 11. "Close" stays "Close" (standard for a single-window app).
-12. File splits:
+12. [Kit suite, both builds] File splits:
     - `PlaybackCoordinator` became the main file plus `+Polling` and `+Stations`.
     - `AppModel` became the main file plus `AppModelTypes`, `+Account` and `+Preview`.
     - Both are pure moves, checked by a normalized line diff.
-13. The blur overlay and traffic lights: see the fidelity table.
+13. [preview] The blur overlay and traffic lights: see the fidelity table.
 
 ## Run with a real account (owner session)
 
@@ -72,7 +79,7 @@ Use the Release build or a plain Debug launch (no `-RIPdioPreview`). Spotify for
 3. **Queue a region-locked or removed track.** Queue a playlist that contains one (an unavailable song shows greyed in Spotify).
    - Expected: RIPdio skips it and keeps playing the next song; the queue never stalls.
    - If 5 in a row fail: "Couldn't play the next few songs. Skipping ahead didn't help."
-4. **Revoke the app.** At spotify.com/account/apps, remove access for your RIPdio developer app, then try to play or wait for the next poll.
+4. **Revoke the app.** At spotify.com/account/apps, remove access for your RIPdio developer app. Quit and relaunch RIPdio (an access token already in memory keeps working for up to an hour), then press play.
    - Expected: "Sign in to Spotify again." with "Open Spotify setup", and the queue is kept.
    - Also test removing yourself from User Management. Expected: "Add your Spotify account under User Management in your Spotify developer app."
 5. **Remove the Last.fm key.** Clear the key in Settings.
@@ -82,7 +89,8 @@ Use the Release build or a plain Debug launch (no `-RIPdioPreview`). Spotify for
 ### More owner checks
 - **"Out this week" live:** open New Releases.
   - Expected: up to 60 albums released in the last two weeks, and no singles or compilations. Spot-check five against Spotify.
-  - Delete `~/Library/Caches/RIPdio/spotify-new-releases.json` (or the app's cache folder) to force a refresh.
+  - Note how many albums appear: the filter now runs on at most 100 search results, so the list can be shorter than 60.
+  - To force a refresh, quit RIPdio and delete `~/Library/Caches/RIPdio/spotify-new-releases.json`.
 - **Station run:** start an artist station and let it play for 30 minutes.
   - Expected: no song repeats, the station tops itself up before it runs out, and there are no gaps over a few seconds between songs.
 - **Cmd-click and Shift-click:** on an album's play button in a grid:
@@ -104,7 +112,7 @@ Use the Release build or a plain Debug launch (no `-RIPdioPreview`). Spotify for
   - Expected: the traffic lights sit centered in the 41pt toolbar row again after leaving full screen, and nothing overlaps the back/forward pair.
 - **Wizard keyboard:** with the wizard open (Settings > Run setup again), press Space, the left and right arrows, Cmd-U, Cmd-F and Cmd-,.
   - Expected: the music doesn't pause or skip, now playing doesn't open, search doesn't take focus, and Settings doesn't open behind the wizard. Space still presses a focused wizard button.
-- **Sign out:** choose Sign out in the name menu.
+- **Sign out:** choose Sign out in the name menu at the top right (or Settings > Sign out).
   - Expected: the sidebar playlists and Favorites empty at once, polling stops (no Spotify calls in Console), and signing in again reloads everything.
 - **VoiceOver:** turn on VoiceOver and open now playing.
   - Expected: VO-arrow keys move only through now playing and the toolbar and player bar, never into the hidden sidebar or page.

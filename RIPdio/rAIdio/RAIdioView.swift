@@ -171,7 +171,9 @@ private struct NeedsAIKeyState: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text("Add an AI key in Settings to use rAIdio")
+            Text(Settings().aiProvider == .compatible
+                 ? "Add your AI server\u{2019}s address in Settings to use rAIdio"
+                 : "Add an AI key in Settings to use rAIdio")
                 .font(.system(size: 13))
                 .foregroundStyle(Color.rdio(.textSecondary))
             Button { model.navigate(.settings) } label: { RdioButtonLabel(title: "Open settings") }

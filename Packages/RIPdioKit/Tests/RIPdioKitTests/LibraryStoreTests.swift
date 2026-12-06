@@ -142,6 +142,18 @@ actor FakeLibraryAPI: LibraryAPI {
         #expect(s.albums.count == 5)
     }
 
+    @Test func aHeartAnsweredAfterAResetChangesNothing() async {
+        let (s, api) = await store()
+        await api.holdNextSave()
+        let album = makeAlbum("9", "New one", artist: "Someone")
+        let heart = Task { await s.toggleSaved(album) }
+        while await api.saveCalls.isEmpty { await Task.yield() }
+        s.reset()
+        await api.releaseSave()
+        await heart.value
+        #expect(s.albums.isEmpty)
+    }
+
     @Test func refreshLoadsEveryPage() async {
         let (s, _) = await store()
         #expect(s.albums.count == 5)

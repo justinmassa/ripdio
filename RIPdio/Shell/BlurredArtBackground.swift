@@ -13,8 +13,8 @@ extension EnvironmentValues {
 enum BlurStyle {
     static let radius: Double = 40
     /// Black over the blurred art. The 2014 app darkened far less than 2013 (task 18 sampled the
-    /// references), so this was lowered from 0.55. 0.42 is the floor: over pure white art it
-    /// still leaves white text at 3:1.
+    /// references), so this was lowered from 0.55. Don't go below 0.42: over pure white art the
+    /// white title is then 3:1 (the 85% time labels 2.6:1, the 50% icons 1.8:1). Owner call.
     static let overlayOpacity: Double = 0.42
 }
 

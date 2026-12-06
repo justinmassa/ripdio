@@ -183,10 +183,13 @@ public final class LibraryStore {
     private func toggle(_ uri: String) async -> Bool? {
         let wasSaved = saved.contains(uri)
         setSavedLocally(uri, !wasSaved)
+        let gen = generation
         do {
             try await api.setSaved([uri], saved: !wasSaved)
-            return !wasSaved
+            // Signed out while Spotify answered: the heart belonged to the old library.
+            return gen == generation ? !wasSaved : nil
         } catch {
+            guard gen == generation else { return nil }
             setSavedLocally(uri, wasSaved)
             lastError = UserFacingError(message: wasSaved
                 ? "Couldn't remove that from your favorites. Try again."

@@ -35,6 +35,9 @@ import Testing
         Self.expectBlocked(Self.body(#"{"c":"SPOTIFY%3aALBUM%3a6dVIqQ8qmQ5GBnJ9shOYGE"}"#))
         // Double-encoded, as a URI inside a URL's query.
         Self.expectBlocked(Self.body(#"{"c":"x?u=spotify%253Atrack%253A4uLU6hMCjMI75M1A2tKUQC"}"#))
+        // Half encoded, either way round.
+        Self.expectBlocked(Self.body(#"{"c":"spotify%3Atrack:4uLU6hMCjMI75M1A2tKUQC"}"#))
+        Self.expectBlocked(Self.body(#"{"c":"spotify:track%3A4uLU6hMCjMI75M1A2tKUQC"}"#))
     }
 
     @Test func blocksSpotifyShortLinks() {

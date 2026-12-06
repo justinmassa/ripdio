@@ -168,8 +168,9 @@ final class AppModel {
             previewSetup(self)
             return
         }
-        // Without a Client ID there is nothing to poll; onboarding (later) restarts this.
-        guard isSpotifyConfigured else { return }
+        // Without a Client ID, or signed out (a Client ID but no sign-in), there is nothing to
+        // poll; signing in starts it (`spotifyDidConnect`).
+        guard isSpotifyConfigured, secrets.has(.spotifyRefreshToken) else { return }
         coordinator.start()
         Task { await loadProfile() }
     }
