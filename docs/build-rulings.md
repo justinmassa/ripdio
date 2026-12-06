@@ -1,0 +1,56 @@
+# Decisions made during the build (2026-12-05 to 12-06)
+
+Every call the build made on Justin's behalf, in order, with what it costs if wrong. Source: the build ledger.
+
+- ## Rulings
+- - Ruling: T2 defines `AIProviderKind` in `Sources/RIPdioKit/Storage/AIProviderKind.swift`; T15 consumes it — avoids forward ref — cost if wrong: one file move.
+- - Ruling: T3 creates `Tests/RIPdioKitTests/Support/StubURLProtocol.swift`; T4 reuses/extends it — cost: none.
+- - Ruling: T6 defines minimal `StationSeed`/`StationKind` in `Sources/RIPdioKit/Queue/StationSeed.swift` (fields per T14 Interfaces); T14 consumes — cost: none.
+- - Ruling: T7 defines `enum SettingsDestination { spotifySetup, lastfm, ai }` and `PlayLog` (`Sources/RIPdioKit/Playback/PlayLog.swift`: `append(_ item: QueueItem, at: Date)`, `recent(limit:) -> [QueueItem]`, JSON at `~/Library/Application Support/RIPdio/playlog.json`, capped 500); T13 consumes — cost: small.
+- - Ruling: T10 puts factories in `Sources/RIPdioKit/Queue/QueueItem+Factories.swift`.
+- - Ruling: Spike (T5 step 5) and all manual checks needing Justin's Spotify/Last.fm/AI credentials are deferred to a single "Justin session" list below; ConnectEngine proceeds as default since engine is behind a protocol — cost if spike fails: add SoloistEngine, coordinator unchanged.
+- - Ruling: T17 implemented up to the credential-dependent steps; signing/notarization verification deferred to Justin session.
+- Task 5: Ruling: Computer-type fallback (plan-mandated) — spec says "the local Mac"; fallback used only after launch+10s wait finds no name match, and never for a device whose name contains "Web Player" — cost if wrong: a Mac with a renamed Spotify device takes 10s longer to start.
+- Task 6: Ruling: queue repeat enum named QueueRepeatMode (off/item/track) because Spotify RepeatMode exists — later tasks use QueueRepeatMode — cost: none.
+- Task 7: Ruling: track-end vs takeover decided by "was RIPdio's track at its end on the last poll" (near-end → advance; mid-track → suspend), applied to both foreign and in-item URIs — spec says never fight the user and never stall — cost if wrong: occasional misread on very short tracks.
+- Task 7: Ruling: ticks serialized with actions + play-generation counter; ignore states still showing the previously sent URI until Spotify reports the new one or 5s grace passes.
+- Task 9: Ruling: no credentials available in build sessions — add DEBUG-only launch arg `-RIPdioPreview` that wires a fake PlaybackEngine + sample queue (mesh-gradient art, placeholder titles clearly marked "Preview") so the shell can be screenshotted; real-playback screenshot comparison deferred to Justin session. Not a client deliverable; never ships in Release.
+- Task 9: Ruling: sidebar icons OFF (Sidebar.showsIcons=false) — 2014 reference (com2014.jpg) has none and the target is the final design — cost: one constant.
+- Task 9: Ruling: player-bar overlay 55% looks darker than com2014.jpg; tune to match the reference during T18 fidelity pass (spec value is a starting point) — cost: none now.
+- Task 9: Ruling: single main window (no Cmd-N second window on the same player) — goes into review lens.
+- Task 10: Ruling: Spotify attribution uses a text "Open in Spotify" link plus a SpotifyAttribution view with a logo slot; downloading Spotify's official logo asset needs Justin's explicit OK (file download) — deferred to Justin session.
+- Task 10: Ruling (from help-page sweep): Favorites tabs 'Albums & Songs' / 'Artists' / 'Playlists'; sort 'Recently added' (default) / 'Name' / 'Artist'; 'Up next', 'Play later' wording. Sent to implementer mid-task. Open question to Justin: 2014 redesign removed individual playlists from the sidebar; spec lists them.
+- Task 10: Ruling: Left/Right = prev/next track (spec 5.10); Up/Down pass through to focused lists/grids. Docs commit (16a + rAIdio rename) after T10 range.
+- Task 10: Ruling: row play plays the parent album/playlist starting from that song (Rdio behavior; spec 5.10 intent) — add start index to QueueItem factories/QueueModel.
+- Task 10: Ruling: accept the 7 task10-*.png screenshots (better coverage than one); fine.
+- Task 11: Ruling: now playing covers full width under the toolbar incl. sidebar (both references are full width; spec 'content area' intent is under-toolbar) — cost: none. History not listed (spec silent).
+- Task 12: Ruling: Apple has no public new-releases feed (verified 404s); New Releases = 'new from your artists' (Spotify artist albums, primary) + Apple most-played albums released in last 90 days as a secondary row labelled honestly (e.g. 'Popular new albums') — cost if wrong: less breadth than Rdio's New Releases; revisit with MusicBrainz date search later.
+- Task 12a: Ruling: default Light forces .aqua even when macOS is Dark (prevents dark-control leak on white pages) — correct per 'Light default'. Ruling pending review: white-on-accent 2.8:1 in dark → needs a darker accent fill for text-on-accent surfaces.
+- Task 12a: Ruling: implementer's dark chrome values accepted (owner saw dark screenshots; palette is his); tune in T18 if needed.
+- Task 13+13a: Ruling: dispatched together (13a modifies 13's NewReleasesView/DiscoveryService); one review covers both. Base 36a8583.
+- Task 13: Ruling (Out this week): query MusicBrainz *release* search with a closed date range [today-7d TO today] AND primarytype:album AND status:official, keep only full YYYY-MM-DD dates client-side, dedupe by release-group, page up to 5 pages (≈5s, once/day, cached); then rank as specced — cost if wrong: thin section, still never wrong data.
+- Task 13: Ruling: invalid-key copy "Last.fm didn't accept your key. Check it in Settings." and button "Open Settings"→ sentence case "Open settings". Trending Everyone = top artists' top album accepted.
+- Task 13: Ruling: Trending Everyone = Last.fm top artists' top album (accepted). Per-screen screenshots accepted instead of task13.png.
+- Task 13: Ruling: replace "Out this week" source with Spotify search `tag:new` (albums from the last two weeks; paged at limit 10, up to 10 pages), ranked by Last.fm artist listeners when a key exists (else Spotify order); remove MusicBrainzNewReleases + its tests (dead code); keep the shared MusicBrainz throttle for BlurArtSource. Verify `tag:new` live in Justin session (added to list). Applied in fix round 2.
+- Task 14: Ruling: fold minor #3 (AutoPlay excludes the just-ended item's URIs) into the fix round since the fix touches the same code.
+- Task 15: Ruling: guard may allow the model's own earlier outputs and RIPdio's fixed prompt text (needed for refine) — accepted; model outputs originate from the model, not Spotify.
+- Task 15: Ruling: compatible provider API key is optional (local servers) — implement in T16 settings/check; Kit provider must send no Authorization header when key empty.
+- Task 15: Ruling: guard corpus must cover ALL Spotify-fetched names app-wide (record at SpotifyAPI decode level into a shared corpus), not just the loaded library — into fix round.
+- Task 15: Ruling: fold minors 1-4 (cap picks, no double save, stuck Thinking, history commit-on-success) into the fix round — user-visible, same code.
+- Task 15: Ruling: false-block risk accepted — guard matches whole words; user text, Last.fm results, model outputs and fixed prompt text are allowed, so common-word titles typed by the user pass.
+- Task 16+16a: Ruling: dispatched together (both edit Settings). Include: appearance picker (12a), compatible key optional + http only for localhost/127.0.0.1 (T15 minor), wordmark on How RIPdio works/About. Base 2819c5f.
+- Task 17: Ruling: fold minor 3 (backup key path outside repo) into fix round — key-safety.
+- Task 18: Ruling: Step 2 (five live Review Focus scenarios) needs real Spotify → Justin session; T18 does Step 1 (fidelity vs references), the must-fix list (task-18-mustfix.md), Step 3. Base f1e0c82.
+- Task 18: Ruling: player-bar/now-playing overlay becomes adaptive — 42% baseline (matches 2014) raised per album as needed so white text keeps ≥4.5:1 and icons ≥3:1 against the blurred art's average luminance (cap 65%). Applied in fix round.
+- Task 18: Ruling: fold adaptive overlay + discovery.reset() on sign-out + chmod 700/600 in RELEASING.md into one follow-up round.
+- Task 18: Ruling: overlay uses 90th-percentile luminance (Option A) — brightest 10% patches may dip below 4.5:1; note the limit in docs/qa/checklist.md — cost if wrong: occasional faint title on very bright covers. Ruling wording corrected: blending is in sRGB space (matches display), not linear light.
+- Task 18: Ruling: sign-out deleting the whole new-releases cache (incl. generic sections) accepted — costs a refetch only.
+- Task 18: Ruling (into final fix wave): sign-out also clears on-disk queue.json and playlog.json (previous account's listening) and verifies accountKeys match DiscoveryModel's real cache keys.
+- Final review: Ruling: one fix wave = I1-I7 + T7 end-of-track stall + T3 sign-out cancels in-flight refresh + sign-out clears queue/playlog + accountKeys verification + Last.fm requests use a no-cache (ephemeral) session + checklist additions (owner gaps, overlay 90th-percentile limit). Base e5a9609.
+- Parked — M1 queue history cap — Ruling: real, deferred to first post-session fix round; history grows slowly (one entry per item played) — cost if wrong: queue.json grows over months.
+- Parked — N1 volume slider in remote mode changes the Mac's volume / may relaunch Spotify — Ruling: real, first item of the post-session fix round; cost: confusing volume while playing on the phone.
+- Parked — N2 rate-limited pause/resume/seek says "trying again" but doesn't retry — Ruling: real, copy or retry fix in post-session round.
+- Parked — N3 generic "Couldn't reach Spotify" for Last.fm/Apple failures — Ruling: deferred; cost: misleading message on non-Spotify outages.
+- Parked — N4 newer-version file overwrite if backup copy fails — Ruling: deferred (disk error edge).
+- Parked — N5 play-log notice masked by queue notice at launch — Ruling: deferred (cosmetic).
+- Parked — N6 in-flight request at sign-out can partly undo reset — Ruling: deferred (narrow race).
