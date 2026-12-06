@@ -59,8 +59,11 @@ struct Sidebar: View {
                     }
                     // Grouped (a departure from 2014 Rdio): playlists you made or collaborate on
                     // show their songs; other people's and Spotify's play whole.
-                    let mine = model.playlists.filter(\.editable)
-                    let others = model.playlists.filter { !$0.editable }
+                    // Ownership needs the account ID (from Spotify's /me). Until it's known,
+                    // e.g. while Spotify's daily limit blocks /me, one plain list beats a wrong split.
+                    let known = model.userID != nil
+                    let mine = known ? model.playlists.filter(\.editable) : model.playlists
+                    let others = known ? model.playlists.filter { !$0.editable } : []
                     if !mine.isEmpty {
                         if !others.isEmpty { groupHeader("Mine", expanded: $mineExpanded) }
                         if mineExpanded || others.isEmpty { ForEach(mine) { playlistRow($0) } }

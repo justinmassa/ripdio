@@ -19,6 +19,12 @@ struct FavoritesView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: []) {
                 PageTitle(text: "Favorites")
+                // Rdio's name; everything here is the user's Spotify library, nothing RIPdio-only.
+                Text("Your Spotify Liked Songs, saved albums and followed artists.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.rdio(.textSecondary))
+                    .padding(.top, -10)
+                    .padding(.bottom, 14)
                 FavoritesToolbar(tab: $tab, filter: $filter, grid: $grid, sort: $sort)
                     .padding(.bottom, 26)
                 switch tab {

@@ -65,7 +65,8 @@ struct HeartButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(saved ? "Remove from favorites" : "Add to favorites")
+        .accessibilityLabel(saved ? "Remove from Liked Songs" : "Add to Liked Songs")
+        .help(saved ? "In your Spotify Liked Songs (albums: your Spotify Library)" : "Save to Spotify: Liked Songs for songs, your Library for albums")
     }
 }
 
