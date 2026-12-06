@@ -110,11 +110,14 @@ public actor DiscoveryService {
             ids.append(id)
         }
         let spotify = spotify
-        let pages = try await FanOut.map(Array(ids.prefix(Self.maxArtistsPolled)), limit: 4) { id in
-            (try? await spotify.artistAlbums(id: id, groups: [.album], offset: 0).items) ?? []
+        let polled = Array(ids.prefix(Self.maxArtistsPolled))
+        // One artist failing is skipped; every artist failing is an outage, not "nothing new".
+        let pages: [[Album]?] = try await FanOut.map(polled, limit: 4) { id in
+            try? await spotify.artistAlbums(id: id, groups: [.album], offset: 0).items
         }
+        if !polled.isEmpty, pages.allSatisfy({ $0 == nil }) { throw DiscoveryError.network }
         var albumIDs = Set<String>()
-        return pages.joined()
+        return pages.compactMap { $0 }.joined()
             .compactMap { a -> (Album, Date)? in
                 guard let d = DayDate.parse(a.releaseDate), d >= since, d <= now() else { return nil }
                 return (a, d)
@@ -156,20 +159,25 @@ public actor DiscoveryService {
     // MARK: New releases
 
     /// "New from your artists", "Out this week" (MusicBrainz), "Popular new albums" (Apple), each
-    /// album in only its first section. A section that fails is left empty; if all fail, this throws.
+    /// album in only its first section. A section that fails is left empty and listed in `failed`;
+    /// if all fail, this throws.
     public func newReleaseSections() async throws -> NewReleaseSections {
         let since = now().addingTimeInterval(-Self.newFromArtistsWindow)
-        var failures = 0
+        var failed: Set<NewReleaseSections.Part> = []
         var firstError: Error?
         var mine: [Album] = [], week: [Album] = [], popular: [Album] = []
-        do { mine = try await newFromYourArtists(since: since) } catch { failures += 1; firstError = error }
-        do { week = try await outThisWeek() } catch { failures += 1 }
-        do { popular = await resolver.albums(try await popularNew()).compactMap { $0 } } catch { failures += 1 }
-        if failures == 3, let firstError { throw firstError }
+        do { mine = try await newFromYourArtists(since: since) } catch { failed.insert(.fromYourArtists); firstError = error }
+        do { week = try await outThisWeek() } catch { failed.insert(.outThisWeek); firstError = firstError ?? error }
+        do { popular = await resolver.albums(try await popularNew()).compactMap { $0 } } catch {
+            failed.insert(.popular); firstError = firstError ?? error
+        }
+        if failed.count == 3, let firstError { throw firstError }
         var seen = Set(mine.map(\.id))
         let weekOnly = week.filter { seen.insert($0.id).inserted }
-        return NewReleaseSections(fromYourArtists: mine, outThisWeek: weekOnly,
-                                  popular: popular.filter { seen.insert($0.id).inserted })
+        var sections = NewReleaseSections(fromYourArtists: mine, outThisWeek: weekOnly,
+                                          popular: popular.filter { seen.insert($0.id).inserted })
+        sections.failed = failed
+        return sections
     }
 
     /// The three sections as one list: your artists first, no duplicates, unresolved dropped.

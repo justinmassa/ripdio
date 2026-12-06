@@ -9,6 +9,9 @@ actor FakeDiscoverySpotify: DiscoverySpotifyAPI {
     var recent: [PlayHistory] = []
     var albumsByArtist: [String: [Album]] = [:]
     private(set) var artistAlbumCalls: [String] = []
+    var failingAlbums = false
+
+    func setFailingAlbums(_ f: Bool) { failingAlbums = f }
 
     func set(top: [Track]) { self.top = top }
     func set(topArtists: [Artist]) { topArtistList = topArtists }
@@ -20,6 +23,7 @@ actor FakeDiscoverySpotify: DiscoverySpotifyAPI {
     func recentlyPlayed(limit: Int) async throws -> [PlayHistory] { recent }
     func artistAlbums(id: String, groups: [AlbumGroup], offset: Int) async throws -> Page<Album> {
         artistAlbumCalls.append(id)
+        if failingAlbums { throw URLError(.notConnectedToInternet) }
         return Make.page(albumsByArtist[id] ?? [])
     }
 }
@@ -190,6 +194,48 @@ enum DMake {
         let r = rig(library: library)
         _ = try await r.service.newFromYourArtists(since: Date(timeIntervalSince1970: 0))
         #expect(await r.spotify.artistAlbumCalls.sorted() == ["fol", "saved"])
+    }
+
+    @Test func newFromYourArtistsThrowsWhenEveryArtistCallFails() async {
+        let r = rig(library: LibrarySnapshot(followedArtists: [Make.artist("a", "A"), Make.artist("b", "B")]))
+        await r.spotify.setFailingAlbums(true)
+        await #expect(throws: (any Error).self) { try await r.service.newFromYourArtists(since: .distantPast) }
+    }
+
+    @Test func newFromYourArtistsWithNoArtistsIsEmptyNotAnError() async throws {
+        let r = rig()
+        #expect(try await r.service.newFromYourArtists(since: .distantPast).isEmpty)
+    }
+
+    @Test func newReleaseSectionsReportWhichSectionsFailed() async throws {
+        let pop = DMake.album("p", artist: "Pop")
+        let r = rig(resolver: FakeResolver(known: ["Pop|P": pop]),
+                    library: LibrarySnapshot(followedArtists: [Make.artist("a", "A")]),
+                    outThisWeek: { throw DiscoveryError.network },
+                    popular: { [ExternalAlbum(artist: "Pop", title: "P", releaseDate: nil, upc: nil)] })
+        let sections = try await r.service.newReleaseSections()
+        #expect(sections.failed == [.outThisWeek])
+        #expect(sections.popular == [pop])
+    }
+
+    @Test func newReleaseSectionsThrowWhenEverySourceFails() async {
+        let r = rig(library: LibrarySnapshot(followedArtists: [Make.artist("a", "A")]),
+                    outThisWeek: { throw DiscoveryError.network }, popular: { throw DiscoveryError.network })
+        await r.spotify.setFailingAlbums(true)
+        await #expect(throws: (any Error).self) { try await r.service.newReleaseSections() }
+    }
+
+    @Test func failedSectionsKeepThePreviousResults() {
+        let old = NewReleaseSections(fromYourArtists: [DMake.album("m", artist: "M")],
+                                     outThisWeek: [DMake.album("w", artist: "W")],
+                                     popular: [DMake.album("p", artist: "P")])
+        var fresh = NewReleaseSections(fromYourArtists: [], outThisWeek: [], popular: [DMake.album("q", artist: "Q")])
+        fresh.failed = [.outThisWeek]
+        let merged = fresh.keepingFailed(from: old)
+        #expect(merged.fromYourArtists.isEmpty)
+        #expect(merged.outThisWeek.map(\.id) == ["w"])
+        #expect(merged.popular.map(\.id) == ["q"])
+        #expect(merged.failed == [.outThisWeek])
     }
 
     // MARK: Keep listening

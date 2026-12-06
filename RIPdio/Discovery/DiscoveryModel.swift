@@ -82,47 +82,58 @@ final class DiscoveryModel {
 
     func loadKeepListening(force: Bool = false) async {
         await load("keep-listening", ttl: TTL.keepListening, force: force, label: "Home",
-                   apply: { self.keepListening = $0 }, persist: { self.cache.store($0, key: "keep-listening") },
+                   apply: { self.keepListening = Self.keep($0, over: self.keepListening) }, persist: { self.cache.store($0, key: "keep-listening") },
                    fetch: { [source] in try await source.keepListening() })
     }
 
     func loadTrending(_ scope: TrendingScope, force: Bool = false) async {
         let key = Self.trendingKey(scope)
         await load(key, ttl: TTL.trending, force: force, label: "Trending",
-                   apply: { self.trending[scope] = $0 }, persist: { self.cache.store($0, key: key) },
+                   apply: { self.trending[scope] = Self.keep($0, over: self.trending[scope] ?? []) }, persist: { self.cache.store($0, key: key) },
                    fetch: { [source] in try await source.trending(scope: scope) })
     }
 
     func loadNewReleases(force: Bool = false) async {
         await load("new-releases", ttl: TTL.newReleases, force: force, label: "New Releases",
-                   apply: { self.newReleases = $0 }, persist: { self.cache.store($0, key: "new-releases") },
+                   apply: { fresh in
+                       let merged = fresh.keepingFailed(from: self.newReleases)
+                       if !merged.isEmpty || self.newReleases.isEmpty { self.newReleases = merged }
+                   },
+                   persist: { self.cache.store($0, key: "new-releases") },
+                   partial: { !$0.failed.isEmpty },
                    fetch: { [source] in try await source.newReleaseSections() })
     }
 
     func loadRecommendations(force: Bool = false) async {
         await load("recommendations", ttl: TTL.recommendations, force: force, label: "Recommendations",
-                   apply: { self.recommendations = $0 }, persist: { self.cache.store($0, key: "recommendations") },
+                   apply: { self.recommendations = Self.keep($0, over: self.recommendations) }, persist: { self.cache.store($0, key: "recommendations") },
                    fetch: { [source] in try await source.recommendations() })
     }
 
     func loadTags(force: Bool = false) async {
         await load("tags", ttl: TTL.tags, force: force, label: "Browse",
-                   apply: { self.tags = $0 }, persist: { self.cache.store($0, key: "tags") },
+                   apply: { self.tags = Self.keep($0, over: self.tags) }, persist: { self.cache.store($0, key: "tags") },
                    fetch: { [source] in try await source.browseTags() })
     }
 
     func loadAlbums(forTag tag: String, force: Bool = false) async {
         let key = Self.tagKey(tag)
         await load(key, ttl: TTL.tagAlbums, force: force, label: "\u{201C}\(tag)\u{201D}",
-                   apply: { self.tagAlbums[tag] = $0 }, persist: { self.cache.store($0, key: key) },
+                   apply: { self.tagAlbums[tag] = Self.keep($0, over: self.tagAlbums[tag] ?? []) }, persist: { self.cache.store($0, key: key) },
                    fetch: { [source] in try await source.albums(forTag: tag) })
     }
 
     // MARK: Loader
 
+    /// An empty result never replaces content already on screen: the resolver reports a failed
+    /// Spotify search as "not found", so empty often means a failure rather than nothing.
+    private static func keep<T: Collection>(_ new: T, over old: T) -> T { new.isEmpty && !old.isEmpty ? old : new }
+
     /// Shows the cached value first; fetches when there is none, it is older than `ttl`, or `force`.
+    /// A `partial` result (some sources failed) is shown but not cached, and raises the error strip.
     private func load<T: Codable & Sendable>(_ key: String, ttl: TimeInterval, force: Bool, label: String,
                                              apply: @escaping (T) -> Void, persist: @escaping (T) -> Void,
+                                             partial: @escaping (T) -> Bool = { _ in false },
                                              fetch: @escaping @Sendable () async throws -> T) async {
         guard spotifyReady() else { return }
         var fresh = false
@@ -141,8 +152,12 @@ final class DiscoveryModel {
         do {
             let value = try await fetch()
             apply(value)
-            persist(value)
             states[key] = .loaded
+            if partial(value) {
+                fail(key, ttl: ttl, label: label, apply: apply, persist: persist, partial: partial, fetch: fetch)
+            } else {
+                persist(value)
+            }
         } catch DiscoveryError.lastfmMissing {
             states[key] = .needsLastFM(invalid: false)
         } catch DiscoveryError.lastfmKeyInvalid {
@@ -153,10 +168,21 @@ final class DiscoveryModel {
             if states[key] == .loading { states[key] = .idle }
         } catch {
             if states[key] != .loaded { states[key] = .failed }
-            self.error = UserFacingError(message: "Couldn't load \(label). Check your connection.",
-                                         actionTitle: "Try again")
-            retryAction = { [weak self] in
-                Task { await self?.load(key, ttl: ttl, force: true, label: label, apply: apply, persist: persist, fetch: fetch) }
+            fail(key, ttl: ttl, label: label, apply: apply, persist: persist, partial: partial, fetch: fetch)
+        }
+    }
+
+    /// Puts the failure in the error strip, with "Try again" forcing the same load.
+    private func fail<T: Codable & Sendable>(_ key: String, ttl: TimeInterval, label: String,
+                                             apply: @escaping (T) -> Void, persist: @escaping (T) -> Void,
+                                             partial: @escaping (T) -> Bool,
+                                             fetch: @escaping @Sendable () async throws -> T) {
+        error = UserFacingError(message: "Couldn't load all of \(label). Check your connection.",
+                                actionTitle: "Try again")
+        retryAction = { [weak self] in
+            Task {
+                await self?.load(key, ttl: ttl, force: true, label: label, apply: apply, persist: persist,
+                                 partial: partial, fetch: fetch)
             }
         }
     }

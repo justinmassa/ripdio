@@ -74,7 +74,11 @@ extension AppModel {
     func toggleFavorite(_ target: ActionTarget) {
         Task {
             switch target {
-            case .album(let a): await library.toggleSaved(a)
+            case .album(let a):
+                // Discovery tiles can hold a partial album (no track count, sometimes no artists);
+                // Favorites gets the full one.
+                let full = a.totalTracks == 0 ? ((try? await catalog.album(id: a.id)) ?? a) : a
+                await library.toggleSaved(full)
             case .track(let t): await library.toggleSaved(t)
             default: await library.toggleSaved(uri: target.uri)
             }

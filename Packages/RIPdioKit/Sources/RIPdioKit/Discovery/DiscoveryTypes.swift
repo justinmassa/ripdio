@@ -48,15 +48,32 @@ public struct LibrarySnapshot: Sendable {
 
 /// New Releases, in the order the page shows them.
 public struct NewReleaseSections: Codable, Sendable, Equatable {
+    public enum Part: String, Sendable, Hashable { case fromYourArtists, outThisWeek, popular }
+
     public var fromYourArtists: [Album]
     public var outThisWeek: [Album]
     public var popular: [Album]
+    /// Sections whose source failed this time (left empty). Not stored: a result with failures
+    /// is never cached.
+    public var failed: Set<Part> = []
+
+    private enum CodingKeys: String, CodingKey { case fromYourArtists, outThisWeek, popular }
 
     public init(fromYourArtists: [Album] = [], outThisWeek: [Album] = [], popular: [Album] = []) {
         self.fromYourArtists = fromYourArtists; self.outThisWeek = outThisWeek; self.popular = popular
     }
 
     public var isEmpty: Bool { fromYourArtists.isEmpty && outThisWeek.isEmpty && popular.isEmpty }
+
+    /// This result with each failed section taken from `previous`, so a source that is down
+    /// doesn't wipe what was on screen.
+    public func keepingFailed(from previous: NewReleaseSections) -> NewReleaseSections {
+        var out = self
+        if failed.contains(.fromYourArtists) { out.fromYourArtists = previous.fromYourArtists }
+        if failed.contains(.outThisWeek) { out.outThisWeek = previous.outThisWeek }
+        if failed.contains(.popular) { out.popular = previous.popular }
+        return out
+    }
 
     /// All three, each album once (its first section wins).
     public var all: [Album] {
