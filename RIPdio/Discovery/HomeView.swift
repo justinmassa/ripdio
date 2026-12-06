@@ -23,7 +23,13 @@ struct HomeView: View {
             trendingRow
             recommendationsRow
         }
-        .task { await load() }
+        .task {
+            // Before reading the scope, so a key added or removed elsewhere picks the right row.
+            discovery.refreshKeyPresence()
+            await load()
+        }
+        // The row follows the scope: a key change mid-load, or the Trending toggle.
+        .task(id: discovery.trendingScope) { await discovery.loadTrending(discovery.trendingScope) }
     }
 
     @ViewBuilder private var trendingRow: some View {
@@ -54,8 +60,7 @@ struct HomeView: View {
         let library: @MainActor @Sendable () async -> Void = { [model] in await model.awaitLibrary() }
         async let a: Void = discovery.loadKeepListening(prepare: library)
         async let b: Void = discovery.loadNewReleases(prepare: library)
-        async let c: Void = discovery.loadTrending(discovery.trendingScope)
         async let d: Void = discovery.loadRecommendations(prepare: library)
-        _ = await (a, b, c, d)
+        _ = await (a, b, d)
     }
 }

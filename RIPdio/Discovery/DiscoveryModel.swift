@@ -57,7 +57,7 @@ final class DiscoveryModel {
     @ObservationIgnored private var failures: [String: (message: String, retry: () -> Void)] = [:]
     @ObservationIgnored private var lastFailure: [String: Date] = [:]
     @ObservationIgnored private var inFlight: Set<String> = []
-    @ObservationIgnored private var knownKeyPresence: Bool
+    @ObservationIgnored private var keyTracker: LastFMKeyTracker
 
     /// - Parameter spotifyReady: false until a Spotify Client ID is stored; nothing loads before
     ///   then (the pages show "Set up Spotify" instead of errors).
@@ -68,9 +68,9 @@ final class DiscoveryModel {
         self.lastFMKeyExists = lastFMKeyExists
         self.spotifyReady = spotifyReady
         self.now = now
-        let has = lastFMKeyExists()
-        self.knownKeyPresence = has
-        self.trendingScope = has ? .everyone : .you
+        let tracker = LastFMKeyTracker(hasKey: lastFMKeyExists())
+        self.keyTracker = tracker
+        self.trendingScope = tracker.defaultScope
     }
 
     var hasLastFM: Bool { lastFMKeyExists() }
@@ -155,7 +155,7 @@ final class DiscoveryModel {
                                              fromPartial: @escaping ([Album]) -> T? = { _ in nil },
                                              fetch: @escaping @Sendable () async throws -> T) async {
         guard spotifyReady() else { return }
-        syncLastFMKey()
+        refreshKeyPresence()
         let hit = cache.load(T.self, key: key)
         if let hit, states[key] == nil {
             apply(hit.value)
@@ -234,12 +234,10 @@ final class DiscoveryModel {
     }
 
     /// A Last.fm key added or removed: pick Trending's default again and let sections that were
-    /// waiting for a key (or had it refused) load.
-    private func syncLastFMKey() {
-        let has = lastFMKeyExists()
-        guard has != knownKeyPresence else { return }
-        knownKeyPresence = has
-        trendingScope = has ? .everyone : .you
+    /// waiting for a key (or had it refused) load. Screens call this before reading `trendingScope`.
+    func refreshKeyPresence() {
+        guard let scope = keyTracker.update(hasKey: lastFMKeyExists()) else { return }
+        trendingScope = scope
         for (key, state) in states {
             if case .needsLastFM = state { states[key] = nil }
         }

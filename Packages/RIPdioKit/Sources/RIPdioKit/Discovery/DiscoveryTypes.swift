@@ -148,7 +148,7 @@ public struct DiscoveryCache: Sendable {
     }
 }
 
-/// "YYYY-MM-DD" in UTC; year- or month-only dates (Spotify's and MusicBrainz's coarse precisions) are nil.
+/// "YYYY-MM-DD" in UTC; year- or month-only dates (Spotify's coarse precisions) are nil.
 enum DayDate {
     static func parse(_ s: String) -> Date? {
         let p = s.split(separator: "-")

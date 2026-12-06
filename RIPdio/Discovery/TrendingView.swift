@@ -26,6 +26,9 @@ struct TrendingView: View {
                 AlbumGrid(model: model, albums: albums)
             }
         }
-        .task(id: scope) { await discovery.loadTrending(scope) }
+        .task(id: scope) {
+            discovery.refreshKeyPresence()
+            await discovery.loadTrending(discovery.trendingScope)
+        }
     }
 }

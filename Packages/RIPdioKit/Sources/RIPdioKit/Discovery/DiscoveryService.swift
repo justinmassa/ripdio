@@ -28,7 +28,7 @@ public actor DiscoveryService {
     /// - Parameters:
     ///   - lastFM: read on every call, so a key added in Settings takes effect without a relaunch.
     ///   - library: what the user has saved and follows; the caller should wait for it to load.
-    ///   - outThisWeek: MusicBrainz "Out this week", already ranked and resolved.
+    ///   - outThisWeek: "Out this week" (Spotify `tag:new`), already ranked.
     ///   - popularNew: Apple's most-played albums released recently.
     ///   - limiter: the Spotify request limiter, shared with the resolver.
     public init(spotify: any DiscoverySpotifyAPI,
@@ -167,7 +167,7 @@ public actor DiscoveryService {
 
     // MARK: New releases
 
-    /// "New from your artists", "Out this week" (MusicBrainz), "Popular new albums" (Apple), each
+    /// "New from your artists", "Out this week" (Spotify `tag:new`), "Popular new albums" (Apple), each
     /// album in only its first section. A section that fails is left empty and listed in `failed`;
     /// if all fail, this throws.
     public func newReleaseSections() async throws -> NewReleaseSections {

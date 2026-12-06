@@ -13,7 +13,7 @@ extension AppModel {
         // One limiter for every Spotify call discovery makes: resolver searches and artist polls.
         let limiter = RequestLimiter(permits: 4)
         let resolver = SpotifyResolver(search: api, limiter: limiter)
-        let musicBrainz = MusicBrainzNewReleases(listeners: { lastFM() }, resolver: resolver)
+        let newThisWeek = SpotifyNewReleases(search: api, limiter: limiter, listeners: { lastFM() })
         let apple = AppleNewReleases()
         let country = (Locale.current.region?.identifier ?? "US").lowercased()
         let service = DiscoveryService(
@@ -27,7 +27,7 @@ extension AppModel {
                 }
             },
             playLog: PlayLog(),
-            outThisWeek: { try await musicBrainz.outThisWeek() },
+            outThisWeek: { try await newThisWeek.albums() },
             popularNew: { try await apple.albums(country: country) },
             limiter: limiter)
         return DiscoveryModel(source: service, cache: DiscoveryCache(), lastFMKeyExists: { lastFM() != nil },
