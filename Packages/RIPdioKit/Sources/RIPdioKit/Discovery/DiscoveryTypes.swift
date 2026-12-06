@@ -17,6 +17,9 @@ public enum DiscoveryError: Error, Equatable, Sendable {
     /// Some items couldn't be checked on Spotify (rate limit, network); these are the ones that
     /// could. Show them, but don't cache them.
     case partial([Album])
+    /// Like `partial`, for a lazily resolved list: the albums found so far plus the picks still
+    /// waiting (the ones that failed stay at the front).
+    case partialLazy(LazyAlbums)
 }
 
 /// Trending's toggle: your own heavy rotation, or Last.fm's charts.
@@ -146,6 +149,11 @@ public struct DiscoveryCache: Sendable {
     }
 
     public func store<T: Codable & Collection>(_ value: T, key: String) {
+        guard !value.isEmpty else { return }
+        write(value, key: key)
+    }
+
+    public func store(_ value: LazyAlbums, key: String) {
         guard !value.isEmpty else { return }
         write(value, key: key)
     }

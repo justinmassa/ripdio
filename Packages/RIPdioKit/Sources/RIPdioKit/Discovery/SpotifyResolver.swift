@@ -15,9 +15,12 @@ extension SpotifyAPI: SpotifySearching {}
 
 /// Finds Spotify albums, tracks and artists for names that came from Last.fm or Apple.
 /// Only an exact normalized artist (and title) match counts; near misses return nil.
-/// Hits and misses are cached in memory and on disk for 7 days; failures are not cached.
+/// Hits are cached in memory and on disk for 30 days and misses for 7 (new releases reach
+/// Spotify a few days late); failures are not cached. Every lookup spent is a request against
+/// Spotify's daily quota, so a long hit life matters.
 public actor SpotifyResolver {
-    static let ttl: TimeInterval = 7 * 86_400
+    static let hitTTL: TimeInterval = 30 * 86_400
+    static let missTTL: TimeInterval = 7 * 86_400
     static let maxConcurrentSearches = 4
 
     private struct Entry: Codable {
@@ -61,7 +64,7 @@ public actor SpotifyResolver {
         await resolveAlbum(artist: artist, title: title, upc: upc, missTTL: nil).album
     }
 
-    /// Found, a genuine miss (cached for `missTTL`, default 7 days), or failed (not cached).
+    /// Found, a genuine miss (cached for `missTTL`, at most 7 days), or failed (not cached).
     public func resolveAlbum(artist: String, title: String, upc: String?, missTTL: TimeInterval?) async -> AlbumResolution {
         let upc = upc.flatMap { $0.isEmpty ? nil : $0 }
         let key = "album|\(N.n(artist))|\(N.n(title))|\(upc ?? "")"
@@ -94,7 +97,7 @@ public actor SpotifyResolver {
         await resolveTrack(artist: artist, title: title).track
     }
 
-    /// Found, a genuine miss (cached for 7 days), or failed (rate limit, network; never cached).
+    /// Found, a genuine miss (cached for 7 days, hits 30), or failed (rate limit, network; never cached).
     public func resolveTrack(artist: String, title: String) async -> TrackResolution {
         let key = "track|\(N.n(artist))|\(N.n(title))"
         if let hit = fresh(key) { return hit.track.map { .found($0) } ?? .miss }
@@ -143,9 +146,9 @@ public actor SpotifyResolver {
     private func fresh(_ key: String, missTTL: TimeInterval? = nil) -> Entry? {
         guard let e = cache[key] else { return nil }
         let isMiss = e.album == nil && e.track == nil && e.artist == nil
-        let ttl = isMiss ? min(missTTL ?? Self.ttl, Self.ttl) : Self.ttl
+        let ttl = isMiss ? min(missTTL ?? Self.missTTL, Self.missTTL) : Self.hitTTL
         guard now().timeIntervalSince(e.storedAt) < ttl else {
-            if now().timeIntervalSince(e.storedAt) >= Self.ttl { cache[key] = nil }
+            if now().timeIntervalSince(e.storedAt) >= (isMiss ? Self.missTTL : Self.hitTTL) { cache[key] = nil }
             return nil
         }
         return e
@@ -153,7 +156,10 @@ public actor SpotifyResolver {
 
     private func store(_ key: String, _ e: Entry) {
         cache[key] = e
-        let live = cache.filter { now().timeIntervalSince($0.value.storedAt) < Self.ttl }
+        let live = cache.filter { _, e in
+            let isMiss = e.album == nil && e.track == nil && e.artist == nil
+            return now().timeIntervalSince(e.storedAt) < (isMiss ? Self.missTTL : Self.hitTTL)
+        }
         cache = live
         guard let data = try? JSONEncoder().encode(live) else { return }
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),

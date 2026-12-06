@@ -213,7 +213,21 @@ final class Clock: @unchecked Sendable {
         #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("resolver.json").path))
     }
 
-    @Test func entriesExpireAfterSevenDays() async {
+    @Test func resolverHitLives30Days() async {
+        let clock = Clock()
+        let fake = FakeSearch()
+        await fake.set(#"artist:"Ghost""#, Make.artists([Make.artist("g", "Ghost")]))
+        let r = make(fake, clock: clock)
+        _ = await r.artist("Ghost")
+        clock.advance(days: 29.9)
+        _ = await r.artist("Ghost")
+        #expect(await fake.queries.count == 1)
+        clock.advance(days: 0.2)
+        _ = await r.artist("Ghost")
+        #expect(await fake.queries.count == 2)
+    }
+
+    @Test func resolverMissLives7Days() async {
         let clock = Clock()
         let fake = FakeSearch()
         let r = make(fake, clock: clock)

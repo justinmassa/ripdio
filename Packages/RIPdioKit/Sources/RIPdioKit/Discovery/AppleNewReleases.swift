@@ -1,7 +1,7 @@
 import Foundation
 
 /// An album named by an outside source (Last.fm, Apple), not yet found on Spotify.
-public struct ExternalAlbum: Sendable, Hashable {
+public struct ExternalAlbum: Codable, Sendable, Hashable {
     public let artist: String
     public let title: String
     public let releaseDate: Date?
