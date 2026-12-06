@@ -13,7 +13,7 @@ public protocol SpotifySearching: Sendable {
 }
 extension SpotifyAPI: SpotifySearching {}
 
-/// Finds Spotify albums, tracks and artists for names that came from Last.fm or Apple.
+/// Finds Spotify albums, tracks and artists for names that came from ListenBrainz or Apple.
 /// Only an exact normalized artist (and title) match counts; near misses return nil.
 /// Hits are cached in memory and on disk for 30 days and misses for 7 (new releases reach
 /// Spotify a few days late); failures are not cached. Every lookup spent is a request against

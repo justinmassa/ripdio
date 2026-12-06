@@ -32,36 +32,6 @@ actor FakeDiscoverySpotify: DiscoverySpotifyAPI {
     }
 }
 
-/// Last.fm answers by artist or tag name.
-actor FakeLastFM: LastFMDiscovering {
-    var similar: [String: [String]] = [:]
-    var topAlbum: [String: String] = [:]
-    var chart: [String] = []
-    var tags: [String] = []
-    var tagAlbums: [String: [LFAlbum]] = [:]
-    var listeners: [String: Int] = [:]
-    private(set) var listenerLookups: [String] = []
-
-    func set(similar: [String], for artist: String) { self.similar[artist] = similar }
-    func set(topAlbum: String, for artist: String) { self.topAlbum[artist] = topAlbum }
-    func set(chart: [String]) { self.chart = chart }
-    func set(listeners: [String: Int]) { self.listeners = listeners }
-
-    func chartTopArtists(limit: Int) async throws -> [LFArtist] { chart.map { LFArtist(name: $0, mbid: nil) } }
-    func similarArtists(_ name: String, limit: Int) async throws -> [LFArtist] {
-        (similar[name] ?? []).map { LFArtist(name: $0, mbid: nil) }
-    }
-    func artistTopAlbums(_ name: String, limit: Int) async throws -> [LFAlbum] {
-        topAlbum[name].map { [LFAlbum(artist: name, name: $0)] } ?? []
-    }
-    func topTags(limit: Int) async throws -> [String] { tags }
-    func topAlbums(tag: String, limit: Int) async throws -> [LFAlbum] { tagAlbums[tag] ?? [] }
-    func artistListeners(_ name: String) async throws -> Int? {
-        listenerLookups.append(name)
-        return listeners[name]
-    }
-}
-
 /// ListenBrainz sitewide stats, scripted; records every call.
 actor FakeListenBrainz: ListenBrainzDiscovering {
     var groups: [LBReleaseGroup] = []

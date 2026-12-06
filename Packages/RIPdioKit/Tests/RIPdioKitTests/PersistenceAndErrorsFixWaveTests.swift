@@ -261,14 +261,3 @@ private func files(_ dir: URL) -> [String] {
         #expect(cache.load([String].self, key: DiscoveryCache.Key.tag("jazz")) != nil)
     }
 }
-
-// MARK: - Last.fm keys never reach the disk cache
-
-@Suite struct LastFMSessionTests {
-    @Test func defaultSessionHasNoCache() {
-        let config = LastFM.defaultSession.configuration
-        #expect(config.urlCache == nil)
-        #expect(config.requestCachePolicy == .reloadIgnoringLocalCacheData)
-        #expect(config.urlCredentialStorage == nil)
-    }
-}

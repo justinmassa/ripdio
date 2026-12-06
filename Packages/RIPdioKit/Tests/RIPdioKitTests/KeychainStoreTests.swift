@@ -5,13 +5,13 @@ import Testing
 @Suite struct KeychainStoreTests {
     @Test func roundTrip() throws {
         let store = KeychainStore(service: "app.ripdio.tests.\(UUID().uuidString)")
-        #expect(store.get(.lastfmAPIKey) == nil)
-        try store.set("secret-1", for: .lastfmAPIKey)
-        #expect(store.get(.lastfmAPIKey) == "secret-1")
-        try store.set("secret-2", for: .lastfmAPIKey)
-        #expect(store.get(.lastfmAPIKey) == "secret-2")
-        store.remove(.lastfmAPIKey)
-        #expect(store.get(.lastfmAPIKey) == nil)
+        #expect(store.get(.spotifyClientID) == nil)
+        try store.set("secret-1", for: .spotifyClientID)
+        #expect(store.get(.spotifyClientID) == "secret-1")
+        try store.set("secret-2", for: .spotifyClientID)
+        #expect(store.get(.spotifyClientID) == "secret-2")
+        store.remove(.spotifyClientID)
+        #expect(store.get(.spotifyClientID) == nil)
     }
 }
 
@@ -28,13 +28,13 @@ import Testing
     @Test func removeRawDeletesLegacyEntry() throws {
         let store = KeychainStore(service: "app.ripdio.tests.\(UUID().uuidString)")
         try store.set("keep-me", for: .spotifyClientID)
-        try store.setRaw("old-key", for: "lastfmAPIKey")
-        #expect(store.get(.lastfmAPIKey) == "old-key")
-        store.removeRaw("lastfmAPIKey")
-        #expect(store.get(.lastfmAPIKey) == nil)
+        try store.setRaw("old-key", for: "listenBrainzToken")
+        #expect(store.get(.listenBrainzToken) == "old-key")
+        store.removeRaw("listenBrainzToken")
+        #expect(store.get(.listenBrainzToken) == nil)
         #expect(store.get(.spotifyClientID) == "keep-me")
         // Survives a fresh read of the single item (not just the in-memory copy).
-        store.removeRaw("lastfmAPIKey")
+        store.removeRaw("listenBrainzToken")
         #expect(store.get(.spotifyClientID) == "keep-me")
     }
 }
@@ -73,15 +73,12 @@ import Testing
         #expect(s.adventurousness == 0.5)
         #expect(s.aiProvider == .anthropic)
         #expect(s.aiModel == "")
-        #expect(s.lastfmUsername == nil)
         #expect(s.compatibleBaseURL == nil)
         s.aiProvider = .gemini
-        s.lastfmUsername = "bob"
         s.autoPlay = false
         s.compatibleBaseURL = URL(string: "http://localhost:1234/v1")
         let s2 = Settings(defaults: d)
         #expect(s2.aiProvider == .gemini)
-        #expect(s2.lastfmUsername == "bob")
         #expect(s2.autoPlay == false)
         #expect(s2.compatibleBaseURL?.absoluteString == "http://localhost:1234/v1")
     }

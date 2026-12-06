@@ -1,8 +1,6 @@
 import Foundation
 
 public enum DiscoveryError: Error, Equatable, Sendable {
-    case lastfmMissing
-    case lastfmKeyInvalid
     case network
     /// No ListenBrainz username (or token, for the calls that need one) is set up.
     case listenBrainzMissing
@@ -22,7 +20,7 @@ public enum DiscoveryError: Error, Equatable, Sendable {
     case partialLazy(LazyAlbums)
 }
 
-/// Trending's toggle: your own heavy rotation, or Last.fm's charts.
+/// Trending's toggle: your own heavy rotation, or ListenBrainz's charts.
 public enum TrendingScope: String, Codable, CaseIterable, Sendable {
     case you, everyone
 }
@@ -54,21 +52,6 @@ extension MusicBrainzLookup: GenreAlbumSearching {}
 public protocol ArtistRanking: Sendable {
     func artistRanks() async throws -> [String: Int]
 }
-
-/// An artist's Last.fm listener count, for ranking new releases.
-public protocol ListenerCounting: Sendable {
-    func artistListeners(_ name: String) async throws -> Int?
-}
-
-/// The Last.fm reads discovery needs.
-public protocol LastFMDiscovering: ListenerCounting {
-    func chartTopArtists(limit: Int) async throws -> [LFArtist]
-    func similarArtists(_ name: String, limit: Int) async throws -> [LFArtist]
-    func artistTopAlbums(_ name: String, limit: Int) async throws -> [LFAlbum]
-    func topTags(limit: Int) async throws -> [String]
-    func topAlbums(tag: String, limit: Int) async throws -> [LFAlbum]
-}
-extension LastFM: LastFMDiscovering {}
 
 /// One outside album looked up on Spotify. `failed` (rate limit, network) is not the same as
 /// `miss` (Spotify has no such album): a list with failures must not be cached.

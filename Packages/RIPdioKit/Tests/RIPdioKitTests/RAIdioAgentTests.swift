@@ -255,7 +255,6 @@ import Testing
         _ = try await Self.agent(provider, taste: "  love slow trip-hop  ").propose(prompt: "rainy sunday", targetCount: 1)
         guard case .user(let first) = provider.calls.value[0].messages[0] else { Issue.record("expected user text"); return }
         #expect(first.hasPrefix("About my taste: love slow trip-hop\n\nrainy sunday"))
-        #expect(!RAIdioPrompts.system.contains("Last.fm"))
         // Empty taste adds nothing.
         let plain = FakeProvider { _, _ in Self.picksTurn(Self.picks(2)) }
         _ = try await Self.agent(plain).propose(prompt: "rainy sunday", targetCount: 1)

@@ -132,7 +132,7 @@ final class AppModel {
 
     private static func live() -> AppModel {
         let keychain = KeychainStore(service: keychainService)
-        // Once: the Last.fm version's key, username and cached results, before any cache is read.
+        // Once: the earlier version's key, username and cached results, before any cache is read.
         LegacyCleanup.run(keychain: keychain, defaults: .standard, cacheDirectory: SpotifyResolver.defaultCacheDirectory)
         let clientID = keychain.get(.spotifyClientID) ?? ""
         let auth = clientID.isEmpty ? nil : SpotifyAuth(clientID: clientID, keychain: keychain)

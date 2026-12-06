@@ -34,7 +34,7 @@ import Testing
 
         LegacyCleanup.run(keychain: store, defaults: d, cacheDirectory: dir)
 
-        #expect(store.get(.lastfmAPIKey) == nil)
+        #expect(store.getRaw("lastfmAPIKey") == nil)
         #expect(store.get(.spotifyClientID) == "keep")
         #expect(d.object(forKey: "lastfmUsername") == nil)
         #expect(d.string(forKey: "listenBrainzUsername") == "rob")

@@ -2,7 +2,7 @@ import Foundation
 
 /// The outcome of one setup check. `problem` carries a short message and the exact fix to show.
 /// Both are fixed strings: no error description is ever interpolated, because some (a failed
-/// Last.fm URL, a provider's error body) could carry a key.
+/// request URL, a provider's error body) could carry a key.
 public enum CheckResult: Equatable, Sendable {
     case ok
     case problem(message: String, fix: String)
@@ -18,9 +18,6 @@ public actor SetupChecks {
         public static let premium = "Spotify Premium is required"
         public static let installSpotify = "Install Spotify for Mac, open it once and sign in"
         public static let connection = "Check your internet connection and try again"
-        public static let lastfmKey = "That Last.fm key didn't work. Copy the API key, not the shared secret."
-        public static let pasteLastfmKey = "Paste the API key from your Last.fm API account"
-        public static let lastfmUser = "Check the spelling of your Last.fm username, or leave it blank"
         public static let listenBrainzUser = "Check the spelling of your ListenBrainz username, or leave it blank"
         public static let listenBrainzToken = "That token doesn't match your ListenBrainz username. Copy it again from your ListenBrainz settings, or leave it blank."
         public static let listenBrainzNoListens = "Connect Spotify inside ListenBrainz so it records what you play, or import your Spotify listening history there. You can use RIPdio without it."
@@ -38,7 +35,6 @@ public actor SetupChecks {
     private let spotifyProfile: @Sendable () async throws -> SpotifyUser
     private let spotifyPremiumProbe: @Sendable () async throws -> Void
     private let spotifyApp: any SpotifyAppLaunching
-    private let lastFMSession: URLSession
     private let listenBrainzSession: URLSession
     private let listenBrainzThrottle: PoliteThrottle
     private let aiProvider: @Sendable (AIProviderKind, String) throws -> any LLMProvider
@@ -53,7 +49,6 @@ public actor SetupChecks {
                 spotifyProfile: @escaping @Sendable () async throws -> SpotifyUser,
                 spotifyPremiumProbe: @escaping @Sendable () async throws -> Void,
                 spotifyApp: any SpotifyAppLaunching,
-                lastFMSession: URLSession = LastFM.defaultSession,
                 listenBrainzSession: URLSession = ListenBrainz.defaultSession,
                 listenBrainzThrottle: PoliteThrottle = .listenBrainz,
                 aiProvider: @escaping @Sendable (AIProviderKind, String) throws -> any LLMProvider) {
@@ -61,7 +56,6 @@ public actor SetupChecks {
         self.spotifyProfile = spotifyProfile
         self.spotifyPremiumProbe = spotifyPremiumProbe
         self.spotifyApp = spotifyApp
-        self.lastFMSession = lastFMSession
         self.listenBrainzSession = listenBrainzSession
         self.listenBrainzThrottle = listenBrainzThrottle
         self.aiProvider = aiProvider
@@ -104,26 +98,6 @@ public actor SetupChecks {
             return .problem(message: "Spotify is busy", fix: Fix.tryAgain)
         default:
             return .problem(message: "Couldn't reach Spotify", fix: Fix.connection)
-        }
-    }
-
-    // MARK: - Last.fm
-
-    public func lastfm(key: String, username: String? = nil) async -> CheckResult {
-        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return .problem(message: "No Last.fm key yet", fix: Fix.pasteLastfmKey) }
-        let client = LastFM(apiKey: key, session: lastFMSession)
-        do {
-            try await client.verifyKey()
-            let user = username?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !user.isEmpty, try await !client.userExists(user) {
-                return .problem(message: "Last.fm doesn't know that username", fix: Fix.lastfmUser)
-            }
-            return .ok
-        } catch DiscoveryError.lastfmKeyInvalid {
-            return .problem(message: "Last.fm didn't accept that key", fix: Fix.lastfmKey)
-        } catch {
-            return .problem(message: "Couldn't reach Last.fm", fix: Fix.connection)
         }
     }
 

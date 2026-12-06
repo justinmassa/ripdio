@@ -20,7 +20,6 @@ public struct Settings: @unchecked Sendable {
     }
 
     private enum Key {
-        static let lastfmUsername = "lastfmUsername"
         static let listenBrainzUsername = "listenBrainzUsername"
         static let tasteDescription = "tasteDescription"
         static let aiProvider = "aiProvider"
@@ -31,11 +30,6 @@ public struct Settings: @unchecked Sendable {
         static let appearance = "appearance"
         static let raidioDisclosureAccepted = "raidioDisclosureAccepted"
         static let modernChrome = "modernChrome"
-    }
-
-    public var lastfmUsername: String? {
-        get { defaults.string(forKey: Key.lastfmUsername) }
-        set { defaults.set(newValue, forKey: Key.lastfmUsername) }
     }
 
     /// The person's ListenBrainz username. Their token is a secret and lives in `KeychainStore`.

@@ -90,22 +90,6 @@ public actor SpotifyNewReleases {
     }
 }
 
-/// Trending's default follows whether a Last.fm key is stored: Everyone with one, You without.
-public struct LastFMKeyTracker: Sendable {
-    public private(set) var hasKey: Bool
-
-    public init(hasKey: Bool) { self.hasKey = hasKey }
-
-    public var defaultScope: TrendingScope { hasKey ? .everyone : .you }
-
-    /// The new default scope when presence changed, else nil.
-    public mutating func update(hasKey now: Bool) -> TrendingScope? {
-        guard now != hasKey else { return nil }
-        hasKey = now
-        return defaultScope
-    }
-}
-
 /// ListenBrainz's most-listened artists of the month (top 1000), as name to rank. Kept 24 hours in
 /// memory and in `lb-cache/sitewide-artists.json`; a failed refresh falls back to the stale copy.
 public actor SitewideArtistRanks: ArtistRanking {

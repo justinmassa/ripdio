@@ -239,27 +239,11 @@ actor FakeRanks: ArtistRanking {
     }
 }
 
-@Suite struct LastFMKeyTrackerTests {
-    @Test func defaultScopeFollowsKeyPresence() {
-        var t = LastFMKeyTracker(hasKey: false)
-        #expect(t.defaultScope == .you)
-        #expect(t.update(hasKey: false) == nil)
-        #expect(t.update(hasKey: true) == .everyone)
-        #expect(t.update(hasKey: true) == nil)
-        #expect(t.update(hasKey: false) == .you)
-    }
-}
-
 @Suite struct CancellationTests {
     func cancelledSession() -> Stub {
         let stub = Stub()
         stub.handler = { _ in throw URLError(.cancelled) }
         return stub
-    }
-
-    @Test func cancelledLastFMCallThrowsCancellation() async {
-        let lfm = LastFM(apiKey: "K", session: cancelledSession().session)
-        await #expect(throws: CancellationError.self) { try await lfm.topTags(limit: 1) }
     }
 
     @Test func cancelledAppleCallThrowsCancellation() async {
@@ -302,21 +286,5 @@ actor FakeRanks: ArtistRanking {
         clock.advance(days: 2)
         _ = await r.resolve([Self.ghost], missTTL: nil)
         #expect(await fake.queries.count == 2)
-    }
-}
-
-@Suite struct LastFMListenerTests {
-    @Test func artistInfoListenersAcceptStringOrNumber() async throws {
-        let stub = Stub()
-        stub.handler = { req in
-            let artist = SpotifyAPITests.query(req)["artist"] ?? ""
-            let listeners = artist == "Str" ? #""12345""# : "678"
-            let body = #"{"artist":{"name":"\#(artist)","stats":{"listeners":\#(listeners),"playcount":"1"}}}"#
-            return (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
-        }
-        let lfm = LastFM(apiKey: "K", session: stub.session)
-        #expect(try await lfm.artistListeners("Str") == 12_345)
-        #expect(try await lfm.artistListeners("Num") == 678)
-        #expect(SpotifyAPITests.query(stub.requests[0])["method"] == "artist.getinfo")
     }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// An album named by an outside source (Last.fm, Apple), not yet found on Spotify.
+/// An album named by an outside source (ListenBrainz, Apple), not yet found on Spotify.
 public struct ExternalAlbum: Codable, Sendable, Hashable {
     public let artist: String
     public let title: String

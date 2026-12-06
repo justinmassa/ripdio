@@ -4,6 +4,10 @@ import Foundation
 /// Keychain item, the saved username, and cached Last.fm results. Runs once (a flag in
 /// UserDefaults), leaves everything else alone, and never throws: a file that won't delete is
 /// harmless.
+///
+/// The raw strings below ("lastfmAPIKey", "lastfmUsername", "lastfm-listeners.json") name things an
+/// old install may still hold. The app no longer has a type or key for them, so they stay as literals.
+/// This file and its test are the only places the old service is named.
 public enum LegacyCleanup {
     static let doneKey = "legacyLastFMCleanupDone"
 

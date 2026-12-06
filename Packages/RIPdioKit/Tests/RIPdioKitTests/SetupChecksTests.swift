@@ -26,13 +26,12 @@ private func checks(clientID: String? = "cid",
                     me: @escaping @Sendable () async throws -> SpotifyUser = { user() },
                     premiumProbe: @escaping @Sendable () async throws -> Void = {},
                     installed: Bool = true,
-                    lastFMSession: URLSession = .shared,
                     listenBrainzSession: URLSession = .shared,
                     ai: @escaping @Sendable (AIProviderKind, String) throws -> any LLMProvider = { _, _ in
                         FakeProvider { .text("OK") }
                     }) -> SetupChecks {
     SetupChecks(spotifyClientID: { clientID }, spotifyProfile: me, spotifyPremiumProbe: premiumProbe,
-                spotifyApp: FakeApp(installed: installed), lastFMSession: lastFMSession, listenBrainzSession: listenBrainzSession,
+                spotifyApp: FakeApp(installed: installed), listenBrainzSession: listenBrainzSession,
                 listenBrainzThrottle: PoliteThrottle(sleep: { _ in }),
                 aiProvider: ai)
 }
@@ -89,68 +88,6 @@ private func fix(_ r: CheckResult) -> String? {
     @Test func networkFailureIsItsOwnMessage() async {
         let r = await checks(me: { throw URLError(.notConnectedToInternet) }).spotify()
         #expect(fix(r) == "Check your internet connection and try again")
-    }
-}
-
-@Suite struct SetupChecksLastFMTests {
-    private func stubbed(_ body: String, status: Int = 200) -> Stub {
-        let stub = Stub()
-        stub.handler = { req in
-            (HTTPURLResponse(url: req.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
-        }
-        return stub
-    }
-
-    @Test func goodKeyIsOK() async {
-        let stub = stubbed(#"{"artists":{"artist":[{"name":"A","mbid":""}]}}"#)
-        #expect(await checks(lastFMSession: stub.session).lastfm(key: "good") == .ok)
-    }
-
-    @Test func invalidKeySaysCopyTheAPIKey() async {
-        let stub = stubbed(#"{"error":10,"message":"Invalid API key - You must be granted a valid key by last.fm"}"#,
-                           status: 403)
-        let r = await checks(lastFMSession: stub.session).lastfm(key: "bad")
-        #expect(fix(r) == "That Last.fm key didn't work. Copy the API key, not the shared secret.")
-    }
-
-    @Test func emptyKeyAsksForOneWithoutCalling() async {
-        let stub = stubbed("{}")
-        let r = await checks(lastFMSession: stub.session).lastfm(key: "  ")
-        #expect(fix(r) == "Paste the API key from your Last.fm API account")
-        #expect(stub.requests.isEmpty)
-    }
-
-    @Test func networkFailureNeverBlamesTheKey() async {
-        let stub = Stub()
-        stub.handler = { _ in throw URLError(.notConnectedToInternet) }
-        let r = await checks(lastFMSession: stub.session).lastfm(key: "secretkey123")
-        #expect(fix(r) == "Check your internet connection and try again")
-        // The key rides in Last.fm's query string; no message may carry it.
-        if case .problem(let m, let f) = r {
-            #expect(!m.contains("secretkey123") && !f.contains("secretkey123"))
-        }
-    }
-
-    @Test func unknownUsername() async {
-        let stub = Stub()
-        stub.handler = { req in
-            let isUser = req.url!.query!.contains("user.getinfo")
-            let body = isUser ? #"{"error":6,"message":"User not found"}"# : #"{"artists":{"artist":[]}}"#
-            return (HTTPURLResponse(url: req.url!, statusCode: isUser ? 404 : 200, httpVersion: nil, headerFields: nil)!,
-                    Data(body.utf8))
-        }
-        let r = await checks(lastFMSession: stub.session).lastfm(key: "good", username: "nobody-here")
-        #expect(fix(r) == "Check the spelling of your Last.fm username, or leave it blank")
-    }
-
-    @Test func knownUsername() async {
-        let stub = Stub()
-        stub.handler = { req in
-            let isUser = req.url!.query!.contains("user.getinfo")
-            let body = isUser ? #"{"user":{"name":"bob"}}"# : #"{"artists":{"artist":[]}}"#
-            return (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
-        }
-        #expect(await checks(lastFMSession: stub.session).lastfm(key: "good", username: "bob") == .ok)
     }
 }
 
