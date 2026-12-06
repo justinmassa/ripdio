@@ -1,0 +1,78 @@
+import AppKit
+import SwiftUI
+
+/// Rdio's keyboard (spec 5.10): Space play/pause, `[` `]` and the arrow keys for previous/next,
+/// Cmd-U now playing, Cmd-F search. Plain keys pass through while a text field is being edited.
+@MainActor
+final class KeyboardShortcuts {
+    private weak var model: AppModel?
+    private var monitor: Any?
+
+    private enum Key {
+        static let space: UInt16 = 49
+        static let leftBracket: UInt16 = 33
+        static let rightBracket: UInt16 = 30
+        static let left: UInt16 = 123
+        static let right: UInt16 = 124
+        static let u: UInt16 = 32
+        static let f: UInt16 = 3
+    }
+
+    init(model: AppModel) {
+        self.model = model
+    }
+
+    func install() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let keyCode = event.keyCode
+            let flags = event.modifierFlags
+            let windowNumber = event.windowNumber
+            let used = MainActor.assumeIsolated {
+                self?.handle(keyCode: keyCode, flags: flags, windowNumber: windowNumber) ?? false
+            }
+            return used ? nil : event
+        }
+    }
+
+    /// True when the event was used.
+    private func handle(keyCode: UInt16, flags: NSEvent.ModifierFlags, windowNumber: Int) -> Bool {
+        guard let model, let window = NSApp.keyWindow, window.windowNumber == windowNumber else { return false }
+        let mods = flags.intersection([.command, .option, .control, .shift])
+
+        if mods == .command {
+            switch keyCode {
+            case Key.u: model.toggleNowPlaying(); return true
+            case Key.f: model.focusSearch(); return true
+            default: return false
+            }
+        }
+        guard mods.isEmpty, !(window.firstResponder is NSText) else { return false }
+        let c = model.coordinator
+        switch keyCode {
+        case Key.space: c.togglePlay()
+        case Key.leftBracket, Key.left: c.previous()
+        case Key.rightBracket, Key.right: c.next()
+        default: return false
+        }
+        return true
+    }
+}
+
+/// Menu items for the same actions, so they're discoverable from the menu bar.
+struct ShellCommands: Commands {
+    let model: AppModel
+
+    var body: some Commands {
+        CommandMenu("Controls") {
+            Button("Play/Pause") { model.coordinator.togglePlay() }
+            Button("Next") { model.coordinator.next() }
+            Button("Previous") { model.coordinator.previous() }
+            Divider()
+            Button("Now Playing") { model.toggleNowPlaying() }
+                .keyboardShortcut("u", modifiers: .command)
+            Button("Search") { model.focusSearch() }
+                .keyboardShortcut("f", modifiers: .command)
+        }
+    }
+}

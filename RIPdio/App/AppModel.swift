@@ -1,0 +1,318 @@
+import AppKit
+import CoreGraphics
+import ImageIO
+import Observation
+import RIPdioKit
+
+/// Every place the main content area can show. Later tasks add a view for each.
+enum Route: Hashable {
+    case home, trending, newReleases, recommendations, browse, stations
+    case favorites, playlist(id: String), playlists
+    case album(id: String), artist(id: String), search(String)
+    case raidio, settings
+
+    var title: String {
+        switch self {
+        case .home: "Home"
+        case .trending: "Trending"
+        case .newReleases: "New Releases"
+        case .recommendations: "Recommendations"
+        case .browse: "Browse"
+        case .stations: "Stations"
+        case .favorites: "Favorites"
+        case .playlist: "Playlist"
+        case .playlists: "Playlists"
+        case .album: "Album"
+        case .artist: "Artist"
+        case .search(let q): q.isEmpty ? "Search" : "Search for \u{201C}\(q)\u{201D}"
+        case .raidio: "RAIdio"
+        case .settings: "Settings"
+        }
+    }
+}
+
+/// A playlist as the sidebar lists it.
+struct SidebarPlaylist: Identifiable, Hashable {
+    let id: String
+    let name: String
+}
+
+/// Loads cached art bytes; handed to views through the environment.
+struct ArtDataLoader: Sendable {
+    let load: @Sendable (URL) async throws -> Data
+}
+
+/// Stands in for Spotify sign-in until onboarding stores a Client ID.
+private struct UnconfiguredTokens: SpotifyTokenProviding {
+    func accessToken() async throws -> String { throw SpotifyError.unauthorized }
+    func invalidateAccessToken() async {}
+}
+
+@MainActor @Observable
+final class AppModel {
+    /// Keychain service for every RIPdio secret (Spotify Client ID, refresh token, keys).
+    static let keychainService = "app.ripdio.RIPdio"
+
+    let api: SpotifyAPI
+    let coordinator: PlaybackCoordinator
+    var route: Route = .home
+    private(set) var backStack: [Route] = []
+    private(set) var forwardStack: [Route] = []
+
+    /// False until a Spotify Client ID is in the Keychain.
+    private(set) var isSpotifyConfigured: Bool
+    var userName: String?
+    var playlists: [SidebarPlaylist] = []
+    /// Where the player bar's blurred background comes from; nil when nothing is playing.
+    private(set) var blurSource: BlurSource?
+    var showNowPlaying = false
+    var searchText = ""
+    /// Bumped to ask the toolbar to focus the search field (Cmd-F).
+    private(set) var searchFocusRequest = 0
+    /// Last volume set from the player bar, 0...1.
+    var volume: Double = 0.7
+
+    @ObservationIgnored let artLoader: ArtDataLoader
+    @ObservationIgnored private let engine: any PlaybackEngine
+    @ObservationIgnored private let auth: SpotifyAuth?
+    @ObservationIgnored private let artCache: ArtCache
+    @ObservationIgnored private let blurArt: BlurArtSource
+    @ObservationIgnored private let isPreview: Bool
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var bridge: NowPlayingBridge?
+    @ObservationIgnored private var keyboard: KeyboardShortcuts?
+    @ObservationIgnored private var blurKey: String?
+    @ObservationIgnored private var previewSetup: (@MainActor (AppModel) -> Void)?
+
+    private init(api: SpotifyAPI, engine: any PlaybackEngine, coordinator: PlaybackCoordinator,
+                 auth: SpotifyAuth?, configured: Bool, preview: Bool) {
+        self.api = api
+        self.engine = engine
+        self.coordinator = coordinator
+        self.auth = auth
+        self.isSpotifyConfigured = configured
+        self.isPreview = preview
+        let cache = ArtCache()
+        self.artCache = cache
+        self.blurArt = BlurArtSource(cache: cache)
+        self.artLoader = ArtDataLoader { try await cache.data(for: $0) }
+    }
+
+    /// The real app, or the DEBUG-only preview when launched with `-RIPdioPreview`.
+    static func make() -> AppModel {
+        #if DEBUG
+        if CommandLine.arguments.contains("-RIPdioPreview") { return preview() }
+        #endif
+        return live()
+    }
+
+    private static func live() -> AppModel {
+        let keychain = KeychainStore(service: keychainService)
+        let clientID = keychain.get(.spotifyClientID) ?? ""
+        let auth = clientID.isEmpty ? nil : SpotifyAuth(clientID: clientID, keychain: keychain)
+        let api = SpotifyAPI(tokens: auth.map { $0 as SpotifyTokenProviding } ?? UnconfiguredTokens())
+        let deviceName = Host.current().localizedName ?? ""
+        let engine = ConnectEngine(api: api, localDeviceName: deviceName)
+        let coordinator = PlaybackCoordinator(engine: engine, localDeviceName: deviceName)
+        return AppModel(api: api, engine: engine, coordinator: coordinator,
+                        auth: auth, configured: auth != nil, preview: false)
+    }
+
+    // MARK: - Lifecycle
+
+    func start() {
+        guard !started else { return }
+        started = true
+        let bridge = NowPlayingBridge(coordinator: coordinator)
+        bridge.start()
+        self.bridge = bridge
+        let keyboard = KeyboardShortcuts(model: self)
+        keyboard.install()
+        self.keyboard = keyboard
+
+        if let previewSetup {
+            previewSetup(self)
+            return
+        }
+        // Without a Client ID there is nothing to poll; onboarding (later) restarts this.
+        guard isSpotifyConfigured else { return }
+        coordinator.start()
+        Task { await loadProfile() }
+    }
+
+    func willTerminate() {
+        coordinator.flush()
+    }
+
+    private func loadProfile() async {
+        if let me = try? await api.me() { userName = me.displayName ?? me.id }
+        var found: [SidebarPlaylist] = []
+        var offset = 0
+        while let page = try? await api.myPlaylists(offset: offset), offset < 1_000 {
+            found += page.items.map { SidebarPlaylist(id: $0.id, name: $0.name) }
+            offset += page.items.count
+            if page.next == nil || page.items.isEmpty { break }
+        }
+        playlists = found
+    }
+
+    func signOut() {
+        guard let auth else { return }
+        Task { await auth.signOut() }
+        userName = nil
+        playlists = []
+    }
+
+    // MARK: - Navigation
+
+    func navigate(_ r: Route) {
+        showNowPlaying = false
+        guard r != route else { return }
+        backStack.append(route)
+        forwardStack.removeAll()
+        route = r
+    }
+
+    var canGoBack: Bool { !backStack.isEmpty }
+    var canGoForward: Bool { !forwardStack.isEmpty }
+
+    func goBack() {
+        guard let r = backStack.popLast() else { return }
+        forwardStack.append(route)
+        route = r
+    }
+
+    func goForward() {
+        guard let r = forwardStack.popLast() else { return }
+        backStack.append(route)
+        route = r
+    }
+
+    func toggleNowPlaying() { showNowPlaying.toggle() }
+    func focusSearch() { searchFocusRequest += 1 }
+
+    func submitSearch() {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        navigate(.search(q))
+    }
+
+    // MARK: - Player bar support
+
+    /// The coordinator has no volume call yet, so this goes straight to the engine.
+    func setVolume(_ value: Double) {
+        volume = value
+        guard isSpotifyConfigured || isPreview else { return }
+        let engine = engine
+        let percent = Int((value * 100).rounded())
+        Task { try? await engine.setVolume(percent) }
+    }
+
+    /// Finds the blurred-background source for the playing track's album. Never blurs Spotify's
+    /// cover: the cover is loaded only so `BlurArtSource` can pick mesh colors from it.
+    func refreshBlur(for track: Track?) async {
+        guard !isPreview else { return }
+        guard let track, let album = track.album else {
+            blurKey = nil
+            blurSource = nil
+            return
+        }
+        guard blurKey != album.id else { return }
+        blurKey = album.id
+        let coverURL = album.images.first.flatMap { URL(string: $0.url) }
+        let cache = artCache
+        let source = await blurArt.blurSource(upc: nil,
+                                              artist: track.artists.first?.name ?? "",
+                                              album: album.name) {
+            guard let coverURL, let data = try? await cache.data(for: coverURL),
+                  let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+            return CGImageSourceCreateImageAtIndex(src, 0, nil)
+        }
+        if blurKey == album.id { blurSource = source }
+    }
+}
+
+#if DEBUG
+// MARK: - Preview (DEBUG only): a fake engine and sample queue for screenshots without Spotify.
+
+extension AppModel {
+    static let previewColors = [KitColor(hex: "#8c5a3c"), KitColor(hex: "#3f5f78"), KitColor(hex: "#b89466")]
+
+    fileprivate static func preview() -> AppModel {
+        let remote = CommandLine.arguments.contains("-RIPdioPreviewRemote")
+        let localName = "RIPdio Preview Mac"
+        let engine = PreviewEngine(deviceName: remote ? "Living Room Speaker" : localName)
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("RIPdioPreview-\(UUID().uuidString)", isDirectory: true)
+        let coordinator = PlaybackCoordinator(engine: engine,
+                                              queueStore: QueueStore(directory: dir),
+                                              playLog: PlayLog(directory: dir),
+                                              localDeviceName: localName)
+        let tokens = UnconfiguredTokens()
+        let model = AppModel(api: SpotifyAPI(tokens: tokens), engine: engine, coordinator: coordinator,
+                             auth: nil, configured: true, preview: true)
+        model.userName = "Preview User"
+        model.playlists = (1...4).map { SidebarPlaylist(id: "preview-\($0)", name: "Preview playlist \($0)") }
+        model.blurSource = .mesh(previewColors)
+        model.route = .trending
+        model.previewSetup = { m in
+            let item = QueueItem(kind: .album(id: "preview-album"), title: "Preview album",
+                                 subtitle: "Preview artist", trackURIs: PreviewEngine.trackURIs)
+            m.coordinator.play(item, gesture: .plain)
+            m.coordinator.start()
+        }
+        return model
+    }
+}
+
+/// Pretends to be Spotify: remembers what it was told to play and reports it back.
+private actor PreviewEngine: PlaybackEngine {
+    static let trackURIs = (1...3).map { "spotify:track:preview\($0)" }
+
+    private let deviceName: String
+    private var uri: String?
+    private var startMs = 0
+    private var startedAt = Date()
+    private var playing = false
+
+    init(deviceName: String) { self.deviceName = deviceName }
+
+    func prepare() async throws -> Device { try Self.decode(Self.deviceJSON(deviceName)) }
+    func play(trackURIs: [String], startMs: Int) async throws {
+        uri = trackURIs.first; self.startMs = startMs; startedAt = Date(); playing = true
+    }
+    func pause() async throws { startMs = elapsed(); playing = false }
+    func resume() async throws { startedAt = Date(); playing = true }
+    func seek(ms: Int) async throws { startMs = ms; startedAt = Date() }
+    func setVolume(_ percent: Int) async throws {}
+    func devices() async throws -> [Device] { [try await prepare()] }
+    func transferHere() async throws {}
+
+    func state() async throws -> PlaybackState? {
+        // The remote variant shows a track even though RIPdio never sent one.
+        let current = uri ?? (deviceName == "RIPdio Preview Mac" ? nil : Self.trackURIs[0])
+        guard let current, let n = Self.trackURIs.firstIndex(of: current) else { return nil }
+        let json = """
+        {"device": \(Self.deviceJSON(deviceName)), "is_playing": \(uri == nil ? true : playing),
+         "progress_ms": \(uri == nil ? 83_000 : elapsed()), "shuffle_state": false, "repeat_state": "off",
+         "item": {"id": "preview\(n + 1)", "name": "Preview track \(n + 1)", "uri": "\(current)",
+                  "duration_ms": 245000, "track_number": \(n + 1), "explicit": false,
+                  "artists": [{"id": "preview-artist", "name": "Preview artist", "uri": "spotify:artist:preview"}],
+                  "album": {"id": "preview-album", "name": "Preview album", "uri": "spotify:album:preview", "images": []}}}
+        """
+        return try Self.decode(json)
+    }
+
+    private func elapsed() -> Int {
+        playing ? startMs + Int(Date().timeIntervalSince(startedAt) * 1000) : startMs
+    }
+
+    private static func deviceJSON(_ name: String) -> String {
+        #"{"id": "preview-device", "name": "\#(name)", "type": "Computer", "is_active": true, "volume_percent": 70}"#
+    }
+
+    private static func decode<T: Decodable>(_ json: String) throws -> T {
+        try SpotifyAPI.decoder.decode(T.self, from: Data(json.utf8))
+    }
+}
+#endif
