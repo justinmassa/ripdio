@@ -16,12 +16,12 @@ public enum PlayGesture: Sendable, Equatable {
 /// Owns RIPdio's queue and drives Spotify one track at a time, noticing track ends by polling.
 @MainActor @Observable
 public final class PlaybackCoordinator {
-    public private(set) var queue: QueueModel
-    public private(set) var nowPlaying: Track?
-    public private(set) var progressMs: Int = 0
-    public private(set) var isPlaying = false
-    public private(set) var mode: PlaybackMode = .local
-    public private(set) var lastError: UserFacingError?
+    public internal(set) var queue: QueueModel
+    public internal(set) var nowPlaying: Track?
+    public internal(set) var progressMs: Int = 0
+    public internal(set) var isPlaying = false
+    public internal(set) var mode: PlaybackMode = .local
+    public internal(set) var lastError: UserFacingError?
     @ObservationIgnored public var autoPlayProvider: (@Sendable () async -> QueueItem?)?
     /// Fetches more tracks for a station item (its seed, and every URI the item already has).
     @ObservationIgnored public var stationRefiller: (@Sendable (StationSeed, Set<String>) async throws -> [String])?
@@ -30,46 +30,46 @@ public final class PlaybackCoordinator {
     /// A station is topped up when this many of its tracks (or fewer) are left to play.
     static let stationRefillThreshold = 3
 
-    @ObservationIgnored private let engine: any PlaybackEngine
-    @ObservationIgnored private let queueStore: QueueStore
-    @ObservationIgnored private let playLog: PlayLog
-    @ObservationIgnored private let settings: Settings
-    @ObservationIgnored private let localDeviceName: String
-    @ObservationIgnored private let sleep: @Sendable (Duration) async -> Void
-    @ObservationIgnored private let now: @Sendable () -> Date
-    @ObservationIgnored private var rng: any RandomNumberGenerator
+    @ObservationIgnored let engine: any PlaybackEngine
+    @ObservationIgnored let queueStore: QueueStore
+    @ObservationIgnored let playLog: PlayLog
+    @ObservationIgnored let settings: Settings
+    @ObservationIgnored let localDeviceName: String
+    @ObservationIgnored let sleep: @Sendable (Duration) async -> Void
+    @ObservationIgnored let now: @Sendable () -> Date
+    @ObservationIgnored var rng: any RandomNumberGenerator
 
     /// URI RIPdio last asked Spotify to play. Nil until RIPdio plays something.
-    @ObservationIgnored private var sentURI: String?
+    @ObservationIgnored var sentURI: String?
     /// The user picked something else in the Spotify app; leave the queue alone until they act here.
-    @ObservationIgnored private var suspended = false
-    @ObservationIgnored private var lastProgress = 0
-    @ObservationIgnored private var lastDuration = 0
-    @ObservationIgnored private var remoteProgress = 0
-    @ObservationIgnored private var pollErrorActive = false
+    @ObservationIgnored var suspended = false
+    @ObservationIgnored var lastProgress = 0
+    @ObservationIgnored var lastDuration = 0
+    @ObservationIgnored var remoteProgress = 0
+    @ObservationIgnored var pollErrorActive = false
     /// Bumped on every engine.play; a state fetched before the latest play is dropped.
-    @ObservationIgnored private var playGeneration = 0
+    @ObservationIgnored var playGeneration = 0
     /// After a play, Spotify's API may keep reporting whatever it showed before (our last track,
     /// an Autoplay track, anything) until it shows the new one. Ignore all of it during the grace window.
-    @ObservationIgnored private var awaitingSentURI = false
-    @ObservationIgnored private var graceStart = Date.distantPast
-    @ObservationIgnored private var transferring = false
+    @ObservationIgnored var awaitingSentURI = false
+    @ObservationIgnored var graceStart = Date.distantPast
+    @ObservationIgnored var transferring = false
     /// A failed play: no track-end trigger until the user (or a successful play) restarts things.
-    @ObservationIgnored private var stopped = false
-    @ObservationIgnored private var retryPending = false
-    @ObservationIgnored private var retryCount = 0
-    @ObservationIgnored private var retryStartMs = 0
+    @ObservationIgnored var stopped = false
+    @ObservationIgnored var retryPending = false
+    @ObservationIgnored var retryCount = 0
+    @ObservationIgnored var retryStartMs = 0
     static let graceSeconds: TimeInterval = 5
     static let maxRateLimitRetries = 3
-    @ObservationIgnored private var loggedItemID: UUID?
-    @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored var loggedItemID: UUID?
+    @ObservationIgnored var pollTask: Task<Void, Never>?
     @ObservationIgnored var actionTask: Task<Void, Never>?
     @ObservationIgnored var saveTask: Task<Void, Never>?
     /// Station items being refilled right now, so none is fetched for twice at once.
     @ObservationIgnored var refillTasks: [UUID: Task<Void, Never>] = [:]
     /// The AutoPlay build in progress. It runs outside the action chain; any user action cancels it.
     @ObservationIgnored var autoPlayTask: Task<Void, Never>?
-    @ObservationIgnored private var autoPlayGeneration = 0
+    @ObservationIgnored var autoPlayGeneration = 0
 
     public init(engine: any PlaybackEngine,
                 queueStore: QueueStore = QueueStore(),
@@ -88,112 +88,6 @@ public final class PlaybackCoordinator {
         self.now = now
         self.rng = rng
         self.queue = (try? queueStore.load()) ?? QueueModel()
-    }
-
-    // MARK: - Polling
-
-    var pollInterval: Duration { isPlaying ? .seconds(1) : .seconds(5) }
-
-    public func start() {
-        guard pollTask == nil else { return }
-        pollTask = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self else { return }
-                await self.tick()
-                let interval = self.pollInterval
-                await self.sleep(interval)
-            }
-        }
-    }
-
-    public func stop() {
-        pollTask?.cancel()
-        pollTask = nil
-    }
-
-    /// One poll plus the reaction to it. Runs in the same serial chain as user actions.
-    func tick() async {
-        let task = enqueue { await $0.pollOnce() }
-        await task.value
-    }
-
-    private func pollOnce() async {
-        if retryPending {
-            await retryRateLimitedPlay()
-            return
-        }
-        let generation = playGeneration
-        let state: PlaybackState?
-        do {
-            state = try await engine.state()
-            if pollErrorActive { lastError = nil; pollErrorActive = false }
-        } catch {
-            lastError = UserFacingError(error)
-            pollErrorActive = true
-            return
-        }
-        guard generation == playGeneration else { return }   // fetched before the latest play
-        guard let state else { isPlaying = false; return }
-
-        let inGrace = now().timeIntervalSince(graceStart) < Self.graceSeconds
-        let local = state.device.map { $0.name == localDeviceName } ?? true
-
-        // Right after "play here", Spotify may still report the old device.
-        if transferring {
-            if local || !inGrace { transferring = false } else { return }
-        }
-        // Another device is in charge: mirror it and never send play commands.
-        if !local, let device = state.device {
-            mode = .remote(deviceName: device.name)
-            isPlaying = state.isPlaying
-            progressMs = state.progressMs ?? progressMs
-            remoteProgress = progressMs
-            if let item = state.item { nowPlaying = item }
-            return
-        }
-        mode = .local
-
-        let uri = state.item?.uri
-        // Within the grace window after a play, ignore every state that isn't the track we sent.
-        if awaitingSentURI {
-            if uri == sentURI || !inGrace { awaitingSentURI = false } else { return }
-        }
-        if suspended || sentURI == nil || stopped {
-            reflect(state)
-            return
-        }
-
-        let progress = state.progressMs ?? 0
-        let atEnd = lastDuration > 0 && lastProgress >= lastDuration - 2_000
-        if let uri, uri != sentURI {
-            // A different track appeared. Natural end (Spotify Autoplay, or its own next) if our
-            // track was at its end on the last poll; otherwise the user took over in Spotify.
-            reflect(state)
-            if atEnd { await advanceAndPlay() } else { suspended = true }
-            return
-        }
-        if !state.isPlaying && progress == 0 && atEnd {
-            await advanceAndPlay()
-            return
-        }
-        reflect(state)
-    }
-
-    private func retryRateLimitedPlay() async {
-        retryPending = false
-        await playCurrent(startMs: retryStartMs)
-    }
-
-    private func reflect(_ state: PlaybackState) {
-        isPlaying = state.isPlaying
-        progressMs = state.progressMs ?? 0
-        if let item = state.item {
-            nowPlaying = item
-            if item.uri == sentURI, !stopped {
-                lastProgress = progressMs
-                lastDuration = item.durationMs
-            }
-        }
     }
 
     // MARK: - User actions
@@ -289,7 +183,7 @@ public final class PlaybackCoordinator {
 
     /// Actions and polls share one serial chain so a poll never interleaves with a play.
     @discardableResult
-    private func enqueue(_ body: @escaping @MainActor (PlaybackCoordinator) async -> Void) -> Task<Void, Never> {
+    func enqueue(_ body: @escaping @MainActor (PlaybackCoordinator) async -> Void) -> Task<Void, Never> {
         let previous = actionTask
         let task = Task { [self] in
             await previous?.value
@@ -330,7 +224,7 @@ public final class PlaybackCoordinator {
 
     // MARK: - Driving Spotify
 
-    private func advanceAndPlay() async {
+    func advanceAndPlay() async {
         let uri = queue.advance(using: &rng)
         scheduleSave()
         refillStationsIfNeeded()
@@ -375,61 +269,8 @@ public final class PlaybackCoordinator {
         Set(queue.history.first?.trackURIs ?? [])
     }
 
-    // MARK: - Stations
-
-    /// Starts a refill for the current or queued station that is down to its last few tracks.
-    /// The fetch runs on its own task, so playback never waits for it; only the append joins the
-    /// serial action chain. Called after every change to the queue or the playing track.
-    func refillStationsIfNeeded() {
-        guard let refiller = stationRefiller else { return }
-        for item in [queue.current].compactMap({ $0 }) + queue.upNext {
-            guard case .station(let seed) = item.kind, refillTasks[item.id] == nil,
-                  let remaining = queue.remainingTracks(inItem: item.id),
-                  remaining <= Self.stationRefillThreshold else { continue }
-            let id = item.id
-            let exclude = Set(item.trackURIs)
-            refillTasks[id] = Task { [weak self] in
-                let uris = (try? await refiller(seed, exclude)) ?? []
-                guard let self else { return }
-                let append = self.enqueue { c in
-                    c.refillTasks[id] = nil
-                    guard !uris.isEmpty else { return }
-                    c.queue.appendTracks(uris, toItem: id, using: &c.rng)
-                    c.scheduleSave()
-                }
-                await append.value
-            }
-        }
-    }
-
-    /// The artist of the last song played, for AutoPlay's seed.
-    public var lastPlayedArtist: String? {
-        if let name = nowPlaying?.artists.first?.name { return name }
-        switch queue.history.first?.kind {
-        case .album, .playlist, .track: return nil
-        case .station(let seed): return seed.kind.seedArtist
-        case nil: return nil
-        }
-    }
-
-    /// Stations started lately, most recent first, one per seed (an AutoPlay run counts as its
-    /// artist's station). From the play log, which keeps the last 500 starts.
-    public func recentStations(limit: Int) -> [StationSeed] {
-        var seen = Set<StationKind>()
-        var out: [StationSeed] = []
-        for played in playLog.recentPlayed(limit: Self.playLogScan) {
-            guard case .station(var seed) = played.item.kind else { continue }
-            if case .autoPlay(let name) = seed.kind { seed.kind = .artist(name: name) }
-            guard seen.insert(seed.kind).inserted else { continue }
-            out.append(seed)
-            if out.count == limit { break }
-        }
-        return out
-    }
-    private static let playLogScan = 500
-
     /// Plays the queue's current track, skipping unplayable ones (bounded).
-    private func playCurrent(startMs: Int = 0) async {
+    func playCurrent(startMs: Int = 0) async {
         var skips = 0
         var start = startMs
         while let uri = queue.currentTrackURI {
@@ -497,7 +338,7 @@ public final class PlaybackCoordinator {
     // MARK: - Saving
 
     /// Debounced 1s: every mutation reschedules, only the last one writes.
-    private func scheduleSave() {
+    func scheduleSave() {
         saveTask?.cancel()
         saveTask = Task { [weak self] in
             guard let self else { return }
