@@ -66,7 +66,23 @@ func album(_ name: String, _ n: Int) -> QueueItem {
     QueueItem(kind: .album(id: name), title: name, trackURIs: (1...n).map { "spotify:track:\(name)\($0)" })
 }
 
+final class NowBox: @unchecked Sendable {
+    private let lock = NSLock(); private var t = Date(timeIntervalSince1970: 1_000)
+    var value: Date { lock.lock(); defer { lock.unlock() }; return t }
+    func advance(_ s: Double) { lock.lock(); t = t.addingTimeInterval(s); lock.unlock() }
+}
+
+/// Fires the fake clock until the pending debounced save has finished, however late its sleep registers.
+@MainActor
+func settleSave(_ rig: Rig, _ c: PlaybackCoordinator) async {
+    guard let task = c.saveTask else { return }
+    var finished = false
+    Task { @MainActor in await task.value; finished = true }
+    while !finished { await rig.clock.fire(); await Task.yield() }
+}
+
 struct Rig {
+    let nowBox = NowBox()
     let engine = FakeEngine()
     let clock = ManualClock()
     let dir: URL
@@ -80,12 +96,12 @@ struct Rig {
     }
 
     @MainActor func make() -> PlaybackCoordinator {
-        let clock = self.clock
+        let clock = self.clock, nowBox = self.nowBox
         return PlaybackCoordinator(
             engine: engine, queueStore: QueueStore(directory: dir), playLog: PlayLog(directory: dir),
             settings: settings, localDeviceName: "RIPdio Mac",
             sleep: { await clock.sleep($0) },
-            now: { Date(timeIntervalSince1970: 1_000) },
+            now: { nowBox.value },
             rng: SeededRNG(1))
     }
 }
@@ -113,11 +129,11 @@ struct Rig {
         c.play(album("A", 2), gesture: .plain)
         await c.actionTask?.value
         c.start()
-        for _ in 0..<200 where await rig.clock.durations.isEmpty { await Task.yield() }
+        for _ in 0..<5000 where await rig.clock.durations.isEmpty { await Task.yield() }
         #expect(await rig.clock.durations.first == .seconds(1))
         try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: false, progress: 1_000)])
         await rig.clock.fire()
-        for _ in 0..<200 where await rig.clock.durations.count < 2 { await Task.yield() }
+        for _ in 0..<5000 where await rig.clock.durations.count < 2 { await Task.yield() }
         #expect(await rig.clock.durations.last == .seconds(5))
         c.stop()
     }
@@ -146,10 +162,12 @@ struct Rig {
         #expect(await rig.engine.plays.count == 1)
     }
 
-    @Test func differentTrackFromCurrentItemAdvancesQueue() async throws {
+    @Test func differentTrackFromCurrentItemAtTrackEndAdvancesQueue() async throws {
         let rig = Rig(); let c = rig.make()
         c.play(album("A", 3), gesture: .plain)
         await c.actionTask?.value
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true, progress: 199_000)])
+        await c.tick()
         try await rig.engine.setStates([state(uri: "spotify:track:A2", playing: true, progress: 100)])
         await c.tick()
         #expect(await rig.engine.plays.last?.uris == ["spotify:track:A2"])
@@ -275,7 +293,7 @@ struct Rig {
     @Test func repeatItemWithUnplayableTrackDoesNotLoopForever() async throws {
         let rig = Rig(); let c = rig.make()
         await rig.engine.setPlayErrors(Array(repeating: SpotifyError.notFound, count: 50))
-        c.queue.repeatMode = .item
+        c.setRepeat(.item)
         c.play(album("A", 1), gesture: .plain)
         await c.actionTask?.value
         #expect(await rig.engine.plays.count <= 6)
@@ -323,8 +341,7 @@ struct Rig {
         await c.actionTask?.value
         for _ in 0..<50 { await Task.yield() }
         #expect(!FileManager.default.fileExists(atPath: store.fileURL.path))
-        await rig.clock.fire()
-        await c.saveTask?.value
+        await settleSave(rig, c)
         let saved = try store.load()
         #expect(saved == c.queue)
         #expect(saved.upNext.count == 1)
@@ -368,6 +385,152 @@ struct Rig {
         try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true, progress: 1_000)])
         await c.tick()
         #expect(c.lastError == nil)
+    }
+
+    // MARK: fix round 1
+
+    @Test func spotifyAutoplayTrackAfterNearEndLetsRIPdioPlayItsNext() async throws {
+        let rig = Rig(); let c = rig.make()
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true, progress: 199_000)])
+        await c.tick()
+        try await rig.engine.setStates([state(uri: "spotify:track:RADIO1", playing: true, progress: 500)])
+        await c.tick()
+        #expect(await rig.engine.plays.last?.uris == ["spotify:track:A2"])
+        // and it keeps going: A2 ends, A3 is next (not suspended)
+        try await rig.engine.setStates([state(uri: "spotify:track:A2", playing: true, progress: 199_000)])
+        await c.tick()
+        try await rig.engine.setStates([state(uri: "spotify:track:A2", playing: false, progress: 0)])
+        await c.tick()
+        #expect(await rig.engine.plays.last?.uris == ["spotify:track:A3"])
+    }
+
+    @Test func midTrackForeignURISuspends() async throws {
+        let rig = Rig(); let c = rig.make()
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true, progress: 30_000)])
+        await c.tick()
+        try await rig.engine.setStates([state(uri: "spotify:track:Z9", playing: true, progress: 100)])
+        await c.tick()
+        #expect(await rig.engine.plays.count == 1)
+        try await rig.engine.setStates([state(uri: "spotify:track:Z9", playing: false, progress: 0)])
+        await c.tick()
+        #expect(await rig.engine.plays.count == 1)
+    }
+
+    @Test func inItemJumpMidTrackSuspendsInsteadOfOverriding() async throws {
+        let rig = Rig(); let c = rig.make()
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true, progress: 30_000)])
+        await c.tick()
+        try await rig.engine.setStates([state(uri: "spotify:track:A3", playing: true, progress: 100)])
+        await c.tick()
+        #expect(await rig.engine.plays.count == 1)
+        #expect(c.queue.currentTrackURI == "spotify:track:A1")
+    }
+
+    @Test func staleStateShowingPreviousURIRightAfterPlayDoesNotDoubleAdvanceOrSuspend() async throws {
+        let rig = Rig(); let c = rig.make()
+        c.play(album("A", 4), gesture: .plain); await c.actionTask?.value
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true, progress: 199_000)])
+        await c.tick()
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: false, progress: 0)])
+        await c.tick()                                   // advances to A2
+        #expect(await rig.engine.plays.count == 2)
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: false, progress: 0)])
+        await c.tick()                                   // stale: Spotify still shows A1
+        #expect(await rig.engine.plays.count == 2)
+        try await rig.engine.setStates([state(uri: "spotify:track:A2", playing: true, progress: 199_000)])
+        await c.tick()
+        try await rig.engine.setStates([state(uri: "spotify:track:A2", playing: false, progress: 0)])
+        await c.tick()                                   // not suspended: A3 plays
+        #expect(await rig.engine.plays.last?.uris == ["spotify:track:A3"])
+    }
+
+    @Test func staleStatePastGraceWindowIsNoLongerIgnored() async throws {
+        let rig = Rig(); let c = rig.make()
+        c.play(album("A", 4), gesture: .plain); await c.actionTask?.value
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true, progress: 199_000)])
+        await c.tick()
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: false, progress: 0)])
+        await c.tick()                                   // A2 sent
+        rig.nowBox.advance(6)
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true, progress: 10)])
+        await c.tick()                                   // now treated as a real takeover
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: false, progress: 0)])
+        await c.tick()
+        #expect(await rig.engine.plays.count == 2)
+    }
+
+    @Test func failedPlayAtTrackEndDoesNotAdvanceAgainOnNextPoll() async throws {
+        let rig = Rig(); let c = rig.make()
+        c.play(album("A", 4), gesture: .plain); await c.actionTask?.value
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true, progress: 199_000)])
+        await c.tick()
+        await rig.engine.setPlayErrors([SpotifyError.server(500)])
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: false, progress: 0)])
+        await c.tick()
+        #expect(c.lastError != nil)
+        let before = await rig.engine.plays.count
+        let current = c.queue.currentTrackURI
+        for _ in 0..<3 { await c.tick() }
+        #expect(await rig.engine.plays.count == before)
+        #expect(c.queue.currentTrackURI == current)
+    }
+
+    @Test func rateLimitedAtTrackEndRetriesSameTrackThenGivesUpAfterThree() async throws {
+        let rig = Rig(); let c = rig.make()
+        c.play(album("A", 4), gesture: .plain); await c.actionTask?.value
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true, progress: 199_000)])
+        await c.tick()
+        await rig.engine.setPlayErrors(Array(repeating: SpotifyError.rateLimited(retryAfter: 1, quotaExceeded: false), count: 10))
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: false, progress: 0)])
+        await c.tick()                                   // A2 fails (429)
+        for _ in 0..<6 { await c.tick() }
+        let plays = await rig.engine.plays.map(\.uris)
+        #expect(plays == [["spotify:track:A1"]] + Array(repeating: ["spotify:track:A2"], count: 4))
+        #expect(c.queue.currentTrackURI == "spotify:track:A2")
+        #expect(c.lastError?.message == "Spotify is busy. Trying again in a moment.")
+        #expect(!c.isPlaying)
+    }
+
+    @Test func rateLimitedThenRecoversPlaysSameTrack() async throws {
+        let rig = Rig(); let c = rig.make()
+        await rig.engine.setPlayErrors([SpotifyError.rateLimited(retryAfter: 1, quotaExceeded: false)])
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        await c.tick()
+        #expect(await rig.engine.plays.map(\.uris) == [["spotify:track:A1"], ["spotify:track:A1"]])
+        #expect(c.isPlaying)
+        #expect(c.lastError == nil)
+    }
+
+    @Test func queueMutationViaCoordinatorIsSavedAfterDebounce() async throws {
+        let rig = Rig(); let c = rig.make()
+        let store = QueueStore(directory: rig.dir)
+        let a = album("A", 2), b = album("B", 2), l = album("L", 2)
+        c.play(a, gesture: .plain); c.play(b, gesture: .later); c.play(l, gesture: .later)
+        await c.actionTask?.value
+        await settleSave(rig, c)
+        c.moveToTop(id: l.id)
+        c.remove(id: b.id)
+        c.setRepeat(.item)
+        c.setShuffle(true)
+        await settleSave(rig, c)
+        let saved = try store.load()
+        #expect(saved.upNext == [l])
+        #expect(saved.repeatMode == .item)
+        #expect(saved.shuffle)
+        #expect(saved == c.queue)
+    }
+
+    @Test func flushSavesImmediately() async throws {
+        let rig = Rig(); let c = rig.make()
+        let store = QueueStore(directory: rig.dir)
+        c.play(album("A", 2), gesture: .plain)
+        await c.actionTask?.value
+        #expect(!FileManager.default.fileExists(atPath: store.fileURL.path))
+        c.flush()
+        #expect(try store.load() == c.queue)
     }
 }
 

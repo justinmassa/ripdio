@@ -16,7 +16,7 @@ public enum PlayGesture: Sendable, Equatable {
 /// Owns RIPdio's queue and drives Spotify one track at a time, noticing track ends by polling.
 @MainActor @Observable
 public final class PlaybackCoordinator {
-    public var queue: QueueModel
+    public private(set) var queue: QueueModel
     public private(set) var nowPlaying: Track?
     public private(set) var progressMs: Int = 0
     public private(set) var isPlaying = false
@@ -43,6 +43,19 @@ public final class PlaybackCoordinator {
     @ObservationIgnored private var lastDuration = 0
     @ObservationIgnored private var remoteProgress = 0
     @ObservationIgnored private var pollErrorActive = false
+    /// Bumped on every engine.play; a state fetched before the latest play is dropped.
+    @ObservationIgnored private var playGeneration = 0
+    /// Spotify's API often still reports the previous track for a moment after a play.
+    @ObservationIgnored private var stalePrevURI: String?
+    @ObservationIgnored private var graceStart = Date.distantPast
+    @ObservationIgnored private var transferring = false
+    /// A failed play: no track-end trigger until the user (or a successful play) restarts things.
+    @ObservationIgnored private var stopped = false
+    @ObservationIgnored private var retryPending = false
+    @ObservationIgnored private var retryCount = 0
+    @ObservationIgnored private var retryStartMs = 0
+    static let graceSeconds: TimeInterval = 5
+    static let maxRateLimitRetries = 3
     @ObservationIgnored private var loggedItemID: UUID?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored var actionTask: Task<Void, Never>?
@@ -88,8 +101,18 @@ public final class PlaybackCoordinator {
         pollTask = nil
     }
 
-    /// One poll plus the reaction to it.
+    /// One poll plus the reaction to it. Runs in the same serial chain as user actions.
     func tick() async {
+        let task = enqueue { await $0.pollOnce() }
+        await task.value
+    }
+
+    private func pollOnce() async {
+        if retryPending {
+            await retryRateLimitedPlay()
+            return
+        }
+        let generation = playGeneration
         let state: PlaybackState?
         do {
             state = try await engine.state()
@@ -99,10 +122,18 @@ public final class PlaybackCoordinator {
             pollErrorActive = true
             return
         }
+        guard generation == playGeneration else { return }   // fetched before the latest play
         guard let state else { isPlaying = false; return }
 
+        let inGrace = now().timeIntervalSince(graceStart) < Self.graceSeconds
+        let local = state.device.map { $0.name == localDeviceName } ?? true
+
+        // Right after "play here", Spotify may still report the old device.
+        if transferring {
+            if local || !inGrace { transferring = false } else { return }
+        }
         // Another device is in charge: mirror it and never send play commands.
-        if let device = state.device, device.name != localDeviceName {
+        if !local, let device = state.device {
             mode = .remote(deviceName: device.name)
             isPlaying = state.isPlaying
             progressMs = state.progressMs ?? progressMs
@@ -113,30 +144,35 @@ public final class PlaybackCoordinator {
         mode = .local
 
         let uri = state.item?.uri
-        let progress = state.progressMs ?? 0
-        if suspended {
+        // Stale: still showing the track we replaced, within the grace window.
+        if let stale = stalePrevURI {
+            if uri == sentURI || !inGrace { stalePrevURI = nil }
+            else if uri == stale { return }
+        }
+        if suspended || sentURI == nil || stopped {
             reflect(state)
             return
         }
-        guard let sent = sentURI else { reflect(state); return }
 
-        if let uri, uri != sent {
-            if queue.current?.trackURIs.contains(uri) == true {
-                reflect(state)
-                await advanceAndPlay()          // Spotify moved on inside our item
-            } else {
-                suspended = true                // picked in the Spotify app; hands off
-                reflect(state)
-            }
+        let progress = state.progressMs ?? 0
+        let atEnd = lastDuration > 0 && lastProgress >= lastDuration - 2_000
+        if let uri, uri != sentURI {
+            // A different track appeared. Natural end (Spotify Autoplay, or its own next) if our
+            // track was at its end on the last poll; otherwise the user took over in Spotify.
+            reflect(state)
+            if atEnd { await advanceAndPlay() } else { suspended = true }
             return
         }
-
-        let ended = !state.isPlaying && progress == 0 && lastDuration > 0 && lastProgress >= lastDuration - 2_000
-        if ended {
+        if !state.isPlaying && progress == 0 && atEnd {
             await advanceAndPlay()
             return
         }
         reflect(state)
+    }
+
+    private func retryRateLimitedPlay() async {
+        retryPending = false
+        await playCurrent(startMs: retryStartMs)
     }
 
     private func reflect(_ state: PlaybackState) {
@@ -144,7 +180,7 @@ public final class PlaybackCoordinator {
         progressMs = state.progressMs ?? 0
         if let item = state.item {
             nowPlaying = item
-            if item.uri == sentURI {
+            if item.uri == sentURI, !stopped {
                 lastProgress = progressMs
                 lastDuration = item.durationMs
             }
@@ -218,24 +254,53 @@ public final class PlaybackCoordinator {
             return
         }
         mode = .local
+        transferring = true
+        graceStart = now()
         await playCurrent(startMs: remoteProgress)
     }
 
     private func runAction(_ body: @escaping @MainActor (PlaybackCoordinator) async -> Void) {
+        _ = enqueue(body)
+    }
+
+    /// Actions and polls share one serial chain so a poll never interleaves with a play.
+    @discardableResult
+    private func enqueue(_ body: @escaping @MainActor (PlaybackCoordinator) async -> Void) -> Task<Void, Never> {
         let previous = actionTask
-        actionTask = Task { [self] in
-            await previous?.value      // keep rapid clicks in order
+        let task = Task { [self] in
+            await previous?.value
             await body(self)
         }
+        actionTask = task
+        return task
     }
 
     private func userActed() {
         suspended = false
         lastError = nil
+        retryPending = false
+        retryCount = 0
     }
 
     private func send(_ call: () async throws -> Void) async {
         do { try await call() } catch { lastError = UserFacingError(error) }
+    }
+
+    // MARK: - Queue editing (each schedules a save)
+
+    public func move(fromOffsets: IndexSet, toOffset: Int) {
+        queue.move(fromOffsets: fromOffsets, toOffset: toOffset); scheduleSave()
+    }
+    public func remove(id: UUID) { queue.remove(id: id); scheduleSave() }
+    public func moveToTop(id: UUID) { queue.moveToTop(id: id); scheduleSave() }
+    public func setShuffle(_ on: Bool) { queue.setShuffle(on, using: &rng); scheduleSave() }
+    public func setRepeat(_ mode: QueueRepeatMode) { queue.repeatMode = mode; scheduleSave() }
+
+    /// Saves now, skipping the debounce. Call when the app quits.
+    public func flush() {
+        saveTask?.cancel()
+        saveTask = nil
+        try? queueStore.save(queue)
     }
 
     // MARK: - Driving Spotify
@@ -261,34 +326,59 @@ public final class PlaybackCoordinator {
         var skips = 0
         var start = startMs
         while let uri = queue.currentTrackURI {
+            let previous = sentURI
+            playGeneration += 1
             do {
                 try await engine.play(trackURIs: [uri], startMs: start)
+                stalePrevURI = previous == uri ? nil : previous
+                graceStart = now()
                 sentURI = uri
                 isPlaying = true
                 progressMs = start
                 lastProgress = start
                 lastDuration = 0
                 suspended = false
+                stopped = false
+                retryCount = 0
                 lastError = nil
                 logCurrentItem()
                 return
             } catch SpotifyError.notFound {
                 guard skips < Self.maxConsecutiveSkips else {
-                    lastError = .unplayableRun
-                    isPlaying = false
+                    failPlay(.unplayableRun)
                     return
                 }
                 skips += 1
                 start = 0
                 queue.skipUnplayable(using: &rng)
                 scheduleSave()
+            } catch let error as SpotifyError {
+                if case .rateLimited = error, retryCount < Self.maxRateLimitRetries {
+                    retryCount += 1
+                    retryPending = true
+                    retryStartMs = start
+                    failPlay(UserFacingError(error), keepRetry: true)
+                } else {
+                    failPlay(UserFacingError(error))
+                }
+                return
             } catch {
-                lastError = UserFacingError(error)
-                isPlaying = false
+                failPlay(UserFacingError(error))
                 return
             }
         }
         isPlaying = false
+        stopped = true
+    }
+
+    /// After any failed play: clear the track-end trigger so later polls don't advance again.
+    private func failPlay(_ error: UserFacingError, keepRetry: Bool = false) {
+        lastError = error
+        isPlaying = false
+        stopped = true
+        lastDuration = 0
+        lastProgress = 0
+        if !keepRetry { retryPending = false }
     }
 
     private func logCurrentItem() {
