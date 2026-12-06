@@ -36,8 +36,7 @@ struct PlusMenuButton: View {
                 .onAppear {
                     frame = g.frame(in: .global)
                     #if DEBUG
-                    if PreviewCatalog.forceHover, overArt, model.actionMenu == nil,
-                       target == .album(PreviewCatalog.albums[0]) {
+                    if PreviewCatalog.forceHover, model.actionMenu == nil, PreviewCatalog.opensMenu(target, overArt: overArt) {
                         let f = frame
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                             model.actionMenu = ActionMenuRequest(target: target, anchor: f)
@@ -62,15 +61,17 @@ struct ActionMenuHost: View {
             let size = geo.size
             ZStack(alignment: .topLeading) {
                 if let req = model.actionMenu {
-                    // Right edge under the "+", kept inside the window with room for the submenu.
-                    let x = min(max(8, req.anchor.maxX - origin.x - ActionMenu.width),
-                                size.width - ActionMenu.width * 2 - 8)
+                    // Right edge under the "+", inside the window. The playlist submenu opens to
+                    // the right, or to the left when the right has no room.
+                    let w = ActionMenu.width
+                    let x = min(max(8, req.anchor.maxX - origin.x - w), size.width - w - 8)
+                    let flip = x + 2 * w + 8 > size.width
                     let y = req.anchor.maxY - origin.y + 3
                     Color.black.opacity(0.001)
                         .onTapGesture { model.actionMenu = nil }
-                    ActionMenu(model: model, target: req.target)
+                    ActionMenu(model: model, target: req.target, submenuLeft: flip)
                         .fixedSize()
-                        .offset(x: x, y: y)
+                        .offset(x: flip ? x - w + 1 : x, y: y)
                         .transition(.opacity)
                         .id(req.id)
                 }
@@ -87,10 +88,25 @@ struct ActionMenu: View {
     static let width: CGFloat = 190
     let model: AppModel
     let target: ActionTarget
+    var submenuLeft = false
     @State private var showPlaylists = false
 
     var body: some View {
+        // Both columns are always laid out so the main menu never moves when the submenu
+        // appears; the submenu column is invisible and click-through until shown.
         HStack(alignment: .top, spacing: -1) {
+            if submenuLeft { playlistColumn }
+            mainColumn
+            if !submenuLeft { playlistColumn }
+        }
+        .onAppear {
+            #if DEBUG
+            if PreviewCatalog.forceHover { showPlaylists = true }
+            #endif
+        }
+    }
+
+    private var mainColumn: some View {
             VStack(alignment: .leading, spacing: 0) {
                 if target.canQueue {
                     row("Play later") { model.play(target, gesture: .later) }
@@ -113,7 +129,9 @@ struct ActionMenu: View {
             .padding(.vertical, 5)
             .frame(width: Self.width)
             .menuCard()
-            if showPlaylists {
+    }
+
+    private var playlistColumn: some View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(model.editablePlaylists) { p in
@@ -127,8 +145,8 @@ struct ActionMenu: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .menuCard()
                 .padding(.top, rowOffsetOfPlaylistRow)
-            }
-        }
+                .opacity(showPlaylists ? 1 : 0)
+                .allowsHitTesting(showPlaylists)
     }
 
     private var rowOffsetOfPlaylistRow: CGFloat {

@@ -43,6 +43,7 @@ public final class LibraryStore {
     @ObservationIgnored private var addedAt: [String: String] = [:]
     @ObservationIgnored private var searchKey: [String: String] = [:]
     @ObservationIgnored private var artistKey: [String: String] = [:]
+    @ObservationIgnored private var nameKey: [String: String] = [:]
     @ObservationIgnored private let api: any LibraryAPI
 
     public init(api: any LibraryAPI) {
@@ -148,11 +149,11 @@ public final class LibraryStore {
         let matches = q.isEmpty ? albums : albums.filter { (searchKey[$0.id] ?? "").contains(q) }
         switch sort {
         case .album:
-            return matches.sorted { Self.ordered(Self.fold($0.name), Self.fold($1.name)) }
+            return matches.sorted { Self.ordered(nameKey[$0.id] ?? "", nameKey[$1.id] ?? "") }
         case .artist:
             return matches.sorted {
                 let a = artistKey[$0.id] ?? "", b = artistKey[$1.id] ?? ""
-                return a == b ? Self.ordered(Self.fold($0.name), Self.fold($1.name)) : Self.ordered(a, b)
+                return a == b ? Self.ordered(nameKey[$0.id] ?? "", nameKey[$1.id] ?? "") : Self.ordered(a, b)
             }
         case .dateAdded:
             // ISO 8601 strings sort as dates; newest first, ties keep Spotify's order.
@@ -167,6 +168,7 @@ public final class LibraryStore {
         let artistNames = album.artists.map(\.name).joined(separator: " ")
         searchKey[album.id] = Self.fold(album.name + " " + artistNames)
         artistKey[album.id] = Self.artistSortKey(album.artists.first?.name ?? "")
+        nameKey[album.id] = Self.fold(album.name)
     }
 
     /// Lowercased, accents removed.

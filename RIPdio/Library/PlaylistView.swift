@@ -105,7 +105,9 @@ struct PlaylistView: View {
     private func load() async {
         do {
             items = try await model.catalog.allPlaylistItems(id: id)
-            snapshot = playlist?.snapshotID
+            // The library's snapshot goes stale after songs are added; reorder without one
+            // until a reorder hands back a fresh snapshot.
+            snapshot = nil
             state = .loaded
             await model.library.checkSaved(rows.map(\.track.uri))
         } catch SpotifyError.forbidden {

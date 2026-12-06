@@ -22,6 +22,12 @@ actor PreviewCatalog: CatalogAPI {
     /// Paints a 300x300 PNG of the URL's color; any other URL fails.
     static let artLoader = ArtDataLoader { url in
         guard url.host == host else { throw URLError(.unsupportedURL) }
+        if large {
+            await MainActor.run {
+                artLoads += 1
+                if artLoads % 8 == 0 { NSLog("RIPdioPreview art loads: %d", artLoads) }
+            }
+        }
         let c = KitColor(hex: url.lastPathComponent)
         let size = 300
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
@@ -52,6 +58,20 @@ actor PreviewCatalog: CatalogAPI {
     /// `-RIPdioPreviewHover`: the first album tile draws its hover controls and its "+" menu opens,
     /// so the overlay and menu can be screenshotted without a mouse.
     static let forceHover = CommandLine.arguments.contains("-RIPdioPreviewHover")
+
+    /// Which "+" opens under `-RIPdioPreviewHover`: the first album tile, or the first song row.
+    static func opensMenu(_ target: ActionTarget, overArt: Bool) -> Bool {
+        switch target {
+        case .album(let a): overArt && a.id == "preview-album"
+        case .track(let t): t.id == "preview1"
+        default: false
+        }
+    }
+
+    /// `-RIPdioPreviewLarge`: 2,000 saved albums, 50 a page, to check scrolling and lazy art loads.
+    static let large = CommandLine.arguments.contains("-RIPdioPreviewLarge")
+    /// Art loads so far; logged every 8 under `-RIPdioPreviewLarge`.
+    nonisolated(unsafe) static var artLoads = 0
 
     private static func argument(_ name: String) -> String? {
         let args = CommandLine.arguments
@@ -110,6 +130,13 @@ actor PreviewCatalog: CatalogAPI {
     // MARK: LibraryAPI
 
     func savedAlbums(offset: Int) async throws -> Page<SavedAlbum> {
+        if Self.large {
+            let end = min(offset + 50, 2_000)
+            let items: [SavedAlbum] = (offset..<end).map { n in
+                Self.decode(#"{"added_at": "2014-09-01T00:00:00Z", "album": \#(Self.albumJSON(n))}"#)
+            }
+            return Page(items: items, next: end < 2_000 ? URL(string: "https://\(Self.host)/next") : nil, total: 2_000)
+        }
         let items: [SavedAlbum] = (0..<14).map { n in
             Self.decode(#"{"added_at": "2014-09-\#(String(format: "%02d", 20 - n))T00:00:00Z", "album": \#(Self.albumJSON(n))}"#)
         }

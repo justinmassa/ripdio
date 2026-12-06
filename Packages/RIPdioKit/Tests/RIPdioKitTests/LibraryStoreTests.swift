@@ -139,6 +139,23 @@ actor FakeLibraryAPI: LibraryAPI {
         #expect(s.filter("", sort: .dateAdded).map(\.id) == ["5", "3", "1", "4", "2"])
     }
 
+    @Test func twoThousandAlbumsPageInAndFilterQuickly() async {
+        let many = (0..<2_000).map { n in
+            saved(makeAlbum("m\(n)", "Album \(n)", artist: n % 2 == 0 ? "The Band \(n % 50)" : "Ånother \(n % 50)"),
+                  "2014-09-01T00:00:00Z")
+        }
+        let s = LibraryStore(api: FakeLibraryAPI(albums: many))
+        await s.refresh()
+        #expect(s.albums.count == 2_000)
+        let start = ContinuousClock.now
+        for sort in LibrarySort.allCases {
+            #expect(s.filter("anoth", sort: sort).count == 1_000)
+            #expect(s.filter("", sort: sort).count == 2_000)
+        }
+        // Six filter+sort passes; generous bound so it only trips on a real regression.
+        #expect(ContinuousClock.now - start < .seconds(2))
+    }
+
     @Test func toggleSavedIsOptimistic() async {
         let (s, api) = await store()
         await api.holdNextSave()
