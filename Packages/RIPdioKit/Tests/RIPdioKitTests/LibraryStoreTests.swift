@@ -1,0 +1,213 @@
+import Foundation
+import Testing
+@testable import RIPdioKit
+
+// MARK: - Fixtures
+
+private func decode<T: Decodable>(_ json: String) -> T {
+    try! SpotifyAPI.decoder.decode(T.self, from: Data(json.utf8))
+}
+
+func makeAlbum(_ id: String, _ name: String, artist: String, art: String? = nil) -> Album {
+    let images = art.map { #"[{"url": "\#($0)", "width": 640, "height": 640}]"# } ?? "[]"
+    return decode("""
+    {"id": "\(id)", "name": "\(name)", "uri": "spotify:album:\(id)", "release_date": "2014-09-01",
+     "total_tracks": 2, "album_type": "album", "images": \(images),
+     "artists": [{"id": "a-\(id)", "name": "\(artist)", "uri": "spotify:artist:a-\(id)"}]}
+    """)
+}
+
+func makeTrack(_ id: String, _ name: String, artist: String = "Artist", album: String = "Album",
+               art: String? = nil) -> Track {
+    let images = art.map { #"[{"url": "\#($0)", "width": 640, "height": 640}]"# } ?? "[]"
+    return decode("""
+    {"id": "\(id)", "name": "\(name)", "uri": "spotify:track:\(id)", "duration_ms": 200000,
+     "track_number": 1, "explicit": false,
+     "artists": [{"id": "ar", "name": "\(artist)", "uri": "spotify:artist:ar"}],
+     "album": {"id": "al", "name": "\(album)", "uri": "spotify:album:al", "images": \(images)}}
+    """)
+}
+
+func makePlaylist(_ id: String, _ name: String, owner: String = "me", art: String? = nil) -> Playlist {
+    let images = art.map { #"[{"url": "\#($0)", "width": 300, "height": 300}]"# } ?? "null"
+    return decode("""
+    {"id": "\(id)", "name": "\(name)", "uri": "spotify:playlist:\(id)", "collaborative": false,
+     "images": \(images), "snapshot_id": "s1", "owner": {"id": "\(owner)", "display_name": "\(owner)"},
+     "items": {"total": 2}}
+    """)
+}
+
+private func playlistItem(_ track: Track?) -> PlaylistItem {
+    guard let track else { return decode(#"{"added_at": "2014-01-01T00:00:00Z", "item": null}"#) }
+    let data = try! JSONEncoder().encode(track)
+    return decode(#"{"added_at": "2014-01-01T00:00:00Z", "track": \#(String(data: data, encoding: .utf8)!)}"#)
+}
+
+private func saved(_ album: Album, _ addedAt: String) -> SavedAlbum {
+    let data = try! JSONEncoder().encode(album)
+    return decode(#"{"added_at": "\#(addedAt)", "album": \#(String(data: data, encoding: .utf8)!)}"#)
+}
+
+/// In-memory stand-in for the Spotify library calls.
+actor FakeLibraryAPI: LibraryAPI {
+    var albums: [SavedAlbum] = []
+    var failSave = false
+    private(set) var saveCalls: [([String], Bool)] = []
+    private var hold: AsyncStream<Void>?
+    private var release: AsyncStream<Void>.Continuation?
+
+    init(albums: [SavedAlbum] = []) { self.albums = albums }
+    func setFailSave(_ v: Bool) { failSave = v }
+    /// The next `setSaved` waits until `releaseSave()`.
+    func holdNextSave() { let (s, c) = AsyncStream<Void>.makeStream(); hold = s; release = c }
+    func releaseSave() { release?.yield(); release?.finish() }
+
+    func savedAlbums(offset: Int) async throws -> Page<SavedAlbum> {
+        let slice = Array(albums.dropFirst(offset).prefix(2))
+        let more = offset + slice.count < albums.count
+        return Page(items: slice, next: more ? URL(string: "https://x/next") : nil, total: albums.count)
+    }
+    func savedTracks(offset: Int) async throws -> Page<SavedTrack> { Page(items: [], next: nil, total: 0) }
+    func followedArtists(after: String?) async throws -> Page<Artist> { Page(items: [], next: nil, total: 0) }
+    func myPlaylists(offset: Int) async throws -> Page<Playlist> { Page(items: [], next: nil, total: 0) }
+    func setSaved(_ uris: [String], saved: Bool) async throws {
+        saveCalls.append((uris, saved))
+        if let h = hold { hold = nil; for await _ in h { break } }
+        if failSave { throw SpotifyError.server(500) }
+    }
+    func isSaved(_ uris: [String]) async throws -> [Bool] { uris.map { _ in false } }
+}
+
+// MARK: - LibraryStore
+
+@MainActor @Suite struct LibraryStoreTests {
+    private func store() async -> (LibraryStore, FakeLibraryAPI) {
+        let api = FakeLibraryAPI(albums: [
+            saved(makeAlbum("1", "Random Access Memories", artist: "Daft Punk"), "2014-09-03T00:00:00Z"),
+            saved(makeAlbum("2", "Hunky Dory", artist: "The Beatles"), "2014-09-01T00:00:00Z"),
+            saved(makeAlbum("3", "Björk Greatest", artist: "Björk"), "2014-09-04T00:00:00Z"),
+            saved(makeAlbum("4", "Abbey Road", artist: "Beck"), "2014-09-02T00:00:00Z"),
+            saved(makeAlbum("5", "Codes and Keys", artist: "Death Cab for Cutie"), "2014-09-05T00:00:00Z"),
+        ])
+        let s = LibraryStore(api: api)
+        await s.refresh()
+        return (s, api)
+    }
+
+    @Test func refreshLoadsEveryPage() async {
+        let (s, _) = await store()
+        #expect(s.albums.count == 5)
+        #expect(s.isSaved("spotify:album:3"))
+    }
+
+    @Test func filterIsCaseInsensitive() async {
+        let (s, _) = await store()
+        #expect(s.filter("DAFT", sort: .album).map(\.id) == ["1"])
+        #expect(s.filter("hunky", sort: .album).map(\.id) == ["2"])
+    }
+
+    @Test func filterIsDiacriticInsensitive() async {
+        let (s, _) = await store()
+        #expect(s.filter("bjork", sort: .album).map(\.id) == ["3"])
+    }
+
+    @Test func filterMatchesAlbumOrArtist() async {
+        let (s, _) = await store()
+        // "be" hits The Beatles and Beck (artists); "keys" hits an album title.
+        #expect(Set(s.filter("be", sort: .album).map(\.id)) == ["2", "4"])
+        #expect(s.filter("keys", sort: .album).map(\.id) == ["5"])
+    }
+
+    @Test func emptyFilterReturnsEverything() async {
+        let (s, _) = await store()
+        #expect(s.filter("  ", sort: .album).count == 5)
+    }
+
+    @Test func sortByArtistIgnoresLeadingThe() async {
+        let (s, _) = await store()
+        // "The Beatles" files under B (just before Beck), not under T after Death Cab.
+        #expect(s.filter("", sort: .artist).map(\.id) == ["2", "4", "3", "1", "5"])
+    }
+
+    @Test func sortByAlbumTitle() async {
+        let (s, _) = await store()
+        #expect(s.filter("", sort: .album).map(\.id) == ["4", "3", "5", "2", "1"])
+    }
+
+    @Test func sortByDateAddedIsNewestFirst() async {
+        let (s, _) = await store()
+        #expect(s.filter("", sort: .dateAdded).map(\.id) == ["5", "3", "1", "4", "2"])
+    }
+
+    @Test func toggleSavedIsOptimistic() async {
+        let (s, api) = await store()
+        await api.holdNextSave()
+        let task = Task { await s.toggleSaved(uri: "spotify:album:1") }
+        while await api.saveCalls.isEmpty { await Task.yield() }
+        // Flipped while the request is still in flight.
+        #expect(!s.isSaved("spotify:album:1"))
+        await api.releaseSave()
+        await task.value
+        #expect(!s.isSaved("spotify:album:1"))
+        let calls = await api.saveCalls
+        #expect(calls.count == 1)
+        #expect(calls.first?.0 == ["spotify:album:1"])
+        #expect(calls.first?.1 == false)
+        #expect(s.lastError == nil)
+    }
+
+    @Test func toggleSavedSavesAnUnsavedItem() async {
+        let (s, api) = await store()
+        await s.toggleSaved(uri: "spotify:track:new")
+        #expect(s.isSaved("spotify:track:new"))
+        #expect(await api.saveCalls.first?.1 == true)
+    }
+
+    @Test func toggleSavedRevertsOnErrorAndReports() async {
+        let (s, api) = await store()
+        await api.setFailSave(true)
+        await s.toggleSaved(uri: "spotify:album:1")
+        #expect(s.isSaved("spotify:album:1"))
+        #expect(s.lastError != nil)
+    }
+}
+
+// MARK: - QueueItem factories
+
+@Suite struct QueueItemFactoryTests {
+    @Test func fromAlbum() {
+        let album = makeAlbum("x", "Discovery", artist: "Daft Punk", art: "https://i/x.jpg")
+        let tracks = [makeTrack("t1", "One"), makeTrack("t2", "Two")]
+        let item = QueueItem.from(album: album, tracks: tracks)
+        #expect(item.kind == .album(id: "x"))
+        #expect(item.title == "Discovery")
+        #expect(item.subtitle == "Daft Punk")
+        #expect(item.artURL == URL(string: "https://i/x.jpg"))
+        #expect(item.trackURIs == ["spotify:track:t1", "spotify:track:t2"])
+    }
+
+    @Test func fromPlaylistSkipsMissingAndLocalTracks() {
+        let pl = makePlaylist("p", "Road trip", owner: "fede", art: "https://i/p.jpg")
+        let local: Track = try! SpotifyAPI.decoder.decode(Track.self, from: Data("""
+        {"id": null, "name": "Home demo", "uri": "spotify:local:a:b:c:1", "duration_ms": 1}
+        """.utf8))
+        let items = [playlistItem(makeTrack("t1", "One")), playlistItem(nil), playlistItem(local),
+                     playlistItem(makeTrack("t2", "Two"))]
+        let item = QueueItem.from(playlist: pl, items: items)
+        #expect(item.kind == .playlist(id: "p"))
+        #expect(item.title == "Road trip")
+        #expect(item.subtitle == "by fede")
+        #expect(item.artURL == URL(string: "https://i/p.jpg"))
+        #expect(item.trackURIs == ["spotify:track:t1", "spotify:track:t2"])
+    }
+
+    @Test func fromTrack() {
+        let t = makeTrack("t1", "Get Lucky", artist: "Daft Punk", album: "RAM", art: "https://i/t.jpg")
+        let item = QueueItem.from(track: t)
+        #expect(item.kind == .track(id: "t1"))
+        #expect(item.title == "Get Lucky")
+        #expect(item.subtitle == "Daft Punk \u{2013} RAM")
+        #expect(item.artURL == URL(string: "https://i/t.jpg"))
+        #expect(item.trackURIs == ["spotify:track:t1"])
+    }
+}

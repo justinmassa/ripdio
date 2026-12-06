@@ -1,0 +1,185 @@
+import Foundation
+import Observation
+
+/// The Spotify calls `LibraryStore` needs, so tests can supply a fake.
+public protocol LibraryAPI: Sendable {
+    func savedAlbums(offset: Int) async throws -> Page<SavedAlbum>
+    func savedTracks(offset: Int) async throws -> Page<SavedTrack>
+    func followedArtists(after: String?) async throws -> Page<Artist>
+    func myPlaylists(offset: Int) async throws -> Page<Playlist>
+    func setSaved(_ uris: [String], saved: Bool) async throws
+    func isSaved(_ uris: [String]) async throws -> [Bool]
+}
+
+extension SpotifyAPI: LibraryAPI {}
+
+public enum LibrarySort: String, CaseIterable, Sendable {
+    case artist, album, dateAdded
+
+    public var title: String {
+        switch self {
+        case .artist: "Artist"
+        case .album: "Album"
+        case .dateAdded: "Date added"
+        }
+    }
+}
+
+/// Favorites (saved albums, songs, followed artists) and the user's playlists. Pages are appended
+/// as they arrive so a large library shows its first albums at once.
+@MainActor @Observable
+public final class LibraryStore {
+    public private(set) var albums: [Album] = []
+    public private(set) var tracks: [Track] = []
+    public private(set) var artists: [Artist] = []
+    public private(set) var playlists: [Playlist] = []
+    public private(set) var isLoading = false
+    /// Set when a save or unsave fails (after the heart is put back). The UI clears it.
+    public var lastError: UserFacingError?
+
+    /// Every URI known to be in the library (albums, tracks), for hearts.
+    private var saved: Set<String> = []
+    @ObservationIgnored private var addedAt: [String: String] = [:]
+    @ObservationIgnored private var searchKey: [String: String] = [:]
+    @ObservationIgnored private var artistKey: [String: String] = [:]
+    @ObservationIgnored private let api: any LibraryAPI
+
+    public init(api: any LibraryAPI) {
+        self.api = api
+    }
+
+    // MARK: Loading
+
+    public func refresh() async {
+        isLoading = true
+        defer { isLoading = false }
+        async let a: Void = loadAlbums()
+        async let t: Void = loadTracks()
+        async let r: Void = loadArtists()
+        async let p: Void = loadPlaylists()
+        _ = await (a, t, r, p)
+    }
+
+    private func loadAlbums() async {
+        var fresh: [Album] = []
+        var offset = 0
+        while let page = try? await api.savedAlbums(offset: offset) {
+            for s in page.items {
+                addedAt[s.album.id] = s.addedAt
+                index(s.album)
+                saved.insert(s.album.uri)
+            }
+            fresh += page.items.map(\.album)
+            albums = fresh
+            offset += page.items.count
+            if page.next == nil || page.items.isEmpty { break }
+        }
+    }
+
+    private func loadTracks() async {
+        var fresh: [Track] = []
+        var offset = 0
+        while let page = try? await api.savedTracks(offset: offset) {
+            page.items.forEach { saved.insert($0.track.uri) }
+            fresh += page.items.map(\.track)
+            tracks = fresh
+            offset += page.items.count
+            if page.next == nil || page.items.isEmpty { break }
+        }
+    }
+
+    private func loadArtists() async {
+        var fresh: [Artist] = []
+        var after: String?
+        while let page = try? await api.followedArtists(after: after) {
+            fresh += page.items
+            artists = fresh
+            after = page.cursorAfter
+            if after == nil || page.items.isEmpty { break }
+        }
+    }
+
+    private func loadPlaylists() async {
+        var fresh: [Playlist] = []
+        var offset = 0
+        while let page = try? await api.myPlaylists(offset: offset) {
+            fresh += page.items
+            playlists = fresh
+            offset += page.items.count
+            if page.next == nil || page.items.isEmpty { break }
+        }
+    }
+
+    /// Looks up hearts for URIs not seen in the library yet (an album page's tracks).
+    public func checkSaved(_ uris: [String]) async {
+        guard !uris.isEmpty, let flags = try? await api.isSaved(uris) else { return }
+        for (uri, on) in zip(uris, flags) {
+            if on { saved.insert(uri) } else { saved.remove(uri) }
+        }
+    }
+
+    // MARK: Hearts
+
+    public func isSaved(_ uri: String) -> Bool { saved.contains(uri) }
+
+    /// Flips the heart at once, then tells Spotify; puts it back and reports if Spotify refuses.
+    public func toggleSaved(uri: String) async {
+        let wasSaved = saved.contains(uri)
+        setSavedLocally(uri, !wasSaved)
+        do {
+            try await api.setSaved([uri], saved: !wasSaved)
+        } catch {
+            setSavedLocally(uri, wasSaved)
+            lastError = UserFacingError(message: wasSaved
+                ? "Couldn't remove that from your favorites. Try again."
+                : "Couldn't add that to your favorites. Try again.")
+        }
+    }
+
+    private func setSavedLocally(_ uri: String, _ on: Bool) {
+        if on { saved.insert(uri) } else { saved.remove(uri) }
+    }
+
+    // MARK: Filter and sort
+
+    public func filter(_ text: String, sort: LibrarySort) -> [Album] {
+        let q = Self.fold(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        let matches = q.isEmpty ? albums : albums.filter { (searchKey[$0.id] ?? "").contains(q) }
+        switch sort {
+        case .album:
+            return matches.sorted { Self.ordered(Self.fold($0.name), Self.fold($1.name)) }
+        case .artist:
+            return matches.sorted {
+                let a = artistKey[$0.id] ?? "", b = artistKey[$1.id] ?? ""
+                return a == b ? Self.ordered(Self.fold($0.name), Self.fold($1.name)) : Self.ordered(a, b)
+            }
+        case .dateAdded:
+            // ISO 8601 strings sort as dates; newest first, ties keep Spotify's order.
+            return matches.enumerated().sorted {
+                let a = addedAt[$0.element.id] ?? "", b = addedAt[$1.element.id] ?? ""
+                return a == b ? $0.offset < $1.offset : a > b
+            }.map(\.element)
+        }
+    }
+
+    private func index(_ album: Album) {
+        let artistNames = album.artists.map(\.name).joined(separator: " ")
+        searchKey[album.id] = Self.fold(album.name + " " + artistNames)
+        artistKey[album.id] = Self.artistSortKey(album.artists.first?.name ?? "")
+    }
+
+    /// Lowercased, accents removed.
+    static func fold(_ s: String) -> String {
+        s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+
+    /// "The Beatles" files under B.
+    static func artistSortKey(_ name: String) -> String {
+        let f = fold(name)
+        return f.hasPrefix("the ") ? String(f.dropFirst(4)) : f
+    }
+
+    private static func ordered(_ a: String, _ b: String) -> Bool {
+        a.compare(b, options: [.numeric]) == .orderedAscending
+    }
+}
