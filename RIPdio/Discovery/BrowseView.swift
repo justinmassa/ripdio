@@ -1,31 +1,26 @@
 import SwiftUI
 import RIPdioKit
 
-/// Browse (spec 5.6): genre and mood tiles from Last.fm's top tags. Each opens that tag's top
-/// albums on Spotify (`TagView`). Needs a Last.fm key.
+/// Browse (spec 5.6): genre tiles (a fixed list of MusicBrainz genres; no request, no account).
+/// Each opens that genre's best-known albums on Spotify (`TagView`).
 struct BrowseView: View {
     let model: AppModel
     private var discovery: DiscoveryModel { model.discovery }
 
     var body: some View {
         DiscoveryPage(model: model, title: "Browse") {
-            if discovery.tags.isEmpty {
-                DiscoveryStatusNote(model: model, state: discovery.state(DiscoveryCache.Key.tags))
-            } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: RdioTheme.Metric.gridTile, maximum: RdioTheme.Metric.gridTile),
-                                             spacing: RdioTheme.Metric.gridGutter, alignment: .topLeading)],
-                          alignment: .leading, spacing: 16) {
-                    ForEach(discovery.tags, id: \.self) { tag in
-                        TagTile(name: tag) { model.navigate(.tag(tag)) }
-                    }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: RdioTheme.Metric.gridTile, maximum: RdioTheme.Metric.gridTile),
+                                         spacing: RdioTheme.Metric.gridGutter, alignment: .topLeading)],
+                      alignment: .leading, spacing: 16) {
+                ForEach(discovery.genres, id: \.self) { genre in
+                    TagTile(name: genre) { model.navigate(.tag(genre)) }
                 }
             }
         }
-        .task { await discovery.loadTags() }
     }
 }
 
-/// A genre or mood: the name on a bordered tile. No art, so no color of its own.
+/// A genre: the name on a bordered tile. No art, so no color of its own.
 private struct TagTile: View {
     let name: String
     let open: () -> Void
@@ -47,22 +42,29 @@ private struct TagTile: View {
     }
 }
 
-/// One tag's top albums, resolved to Spotify.
+/// A genre page: the genre's best-known albums (MusicBrainz, ranked by ListenBrainz plays), looked
+/// up on Spotify 20 at a time with "More".
 struct TagView: View {
     let model: AppModel
     let tag: String
     private var discovery: DiscoveryModel { model.discovery }
 
     var body: some View {
-        let albums = discovery.tagAlbums[tag] ?? []
+        let albums = discovery.genreAlbums(tag)
+        let key = DiscoveryModel.genreKey(tag)
         DiscoveryPage(model: model, title: tag.prefix(1).uppercased() + tag.dropFirst()) {
             if albums.isEmpty {
-                DiscoveryStatusNote(model: model, state: discovery.state(DiscoveryModel.tagKey(tag)),
-                                    empty: "No albums found for this tag.")
+                DiscoveryStatusNote(model: model, state: discovery.state(key),
+                                    empty: "No albums found for this genre.")
             } else {
                 AlbumGrid(model: model, albums: albums)
+                if discovery.canLoadMore(key) {
+                    MoreButton(loading: discovery.loadingMore.contains(key)) {
+                        Task { await discovery.loadMore(key) }
+                    }
+                }
             }
         }
-        .task(id: tag) { await discovery.loadAlbums(forTag: tag) }
+        .task(id: tag) { await discovery.loadGenre(tag) }
     }
 }

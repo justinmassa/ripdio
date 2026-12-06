@@ -38,7 +38,6 @@ struct LastFMControls: View {
         VStack(alignment: .leading, spacing: 10) {
             SecretInput(placeholder: "API key", text: $key, isSaved: saved, remove: {
                 model.secrets.remove(.lastfmAPIKey)
-                model.discovery.refreshKeyPresence()
                 saved = false
                 result = nil
             }, onSubmit: save)

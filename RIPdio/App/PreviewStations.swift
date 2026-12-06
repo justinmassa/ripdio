@@ -2,18 +2,18 @@
 import Foundation
 import RIPdioKit
 
-/// A fake station builder for `-RIPdioPreview`: no Spotify, no Last.fm. Songs are
-/// "<artist> / Song n" with URIs the preview engine can read back.
+/// A fake station builder for `-RIPdioPreview`: no Spotify, no ListenBrainz. Songs are
+/// "<artist> / Song n" with URIs the preview engine can read back. Similar artists come from a
+/// fake ListenBrainz whatever the preview's account flags: stations need no account.
 ///
 /// Launch arguments: `-RIPdioPreviewStation` starts "Preview artist station" at launch;
-/// `-RIPdioPreviewRecentStations` fills the recent stations list; `-RIPdioPreviewNoLastFM`
-/// (shared with discovery) builds stations without Last.fm.
+/// `-RIPdioPreviewRecentStations` fills the recent stations list.
 enum PreviewStations {
     static let startsStation = CommandLine.arguments.contains("-RIPdioPreviewStation")
     static let seedsRecents = CommandLine.arguments.contains("-RIPdioPreviewRecentStations")
 
     static func builder() -> StationBuilder {
-        StationBuilder(lastFM: { PreviewDiscovery.noLastFM ? nil : PreviewLastFM() },
+        StationBuilder(similarity: { PreviewSimilarity() },
                        resolver: PreviewResolver(), catalog: PreviewStationCatalog(),
                        library: {
                            StationLibrary(artists: ["Preview artist", "Preview artist 1", "Preview artist 2"],
@@ -43,7 +43,7 @@ enum PreviewStations {
         }
     }
 
-    private struct PreviewLastFM: StationLastFM {
+    private struct PreviewSimilarity: StationSimilarity {
         func similarArtistNames(_ artist: String, limit: Int) async throws -> [String] {
             (1...8).map { "Preview similar \($0)" }
         }

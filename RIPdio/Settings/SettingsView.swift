@@ -42,10 +42,7 @@ struct SettingsView: View {
                     }
                     .toggleStyle(.switch)
                     .fixedSize()
-                    AdventurousnessSlider(value: $model.adventurousness, enabled: model.discovery.hasLastFM)
-                    if !model.discovery.hasLastFM {
-                        SetupNote(text: "Adventurousness needs Last.fm.")
-                    }
+                    AdventurousnessSlider(value: $model.adventurousness)
                 }
                 section("Appearance") {
                     Picker("Theme", selection: $appearance) {

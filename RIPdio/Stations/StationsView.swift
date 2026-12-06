@@ -32,9 +32,7 @@ struct StationsView: View {
                 }
                 .toggleStyle(.switch)
                 .fixedSize()
-                let hasLastFM = model.discovery.hasLastFM
-                AdventurousnessSlider(value: $model.adventurousness, enabled: hasLastFM)
-                if !hasLastFM { NeedsLastFMState(model: model) }
+                AdventurousnessSlider(value: $model.adventurousness)
             }
             if !recents.isEmpty {
                 DiscoveryHeading(title: "Recent stations")

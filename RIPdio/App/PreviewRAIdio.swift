@@ -2,7 +2,7 @@
 import Foundation
 import RIPdioKit
 
-/// A fake rAIdio for `-RIPdioPreview`: no AI provider, no Last.fm, no Spotify. The "model" picks
+/// A fake rAIdio for `-RIPdioPreview`: no AI provider, no ListenBrainz, no Spotify. The "model" picks
 /// "Preview song n" by "Preview artist n" and every pick is found.
 ///
 /// `-RIPdioPreviewRoute raidio` opens the panel; `-RIPdioPreviewRAIdio results|disclosure|nokey`
@@ -10,10 +10,11 @@ import RIPdioKit
 enum PreviewRAIdio {
     static let mode = argument("-RIPdioPreviewRAIdio")
 
-    @MainActor static func panel() -> RAIdioPanelModel {
+    @MainActor static func panel(requestGuard: RAIdioRequestGuard) -> RAIdioPanelModel {
         let accepted = LockedFlag(mode != "disclosure")
-        let agent = RAIdioAgent(makeProvider: { _ in FakeProvider() }, lastFM: { nil }, lastfmUsername: { nil },
-                                resolver: FakeResolver(), playlists: FakeWriter(), spotifyNames: { [] })
+        let agent = RAIdioAgent(makeProvider: { _ in FakeProvider() }, listenBrainz: { nil }, listenBrainzUsername: { nil },
+                                tasteDescription: { "" }, resolver: FakeResolver(), playlists: FakeWriter(),
+                                spotifyNames: { [] }, requestGuard: requestGuard)
         let panel = RAIdioPanelModel(agent: agent, hasKey: { mode != "nokey" },
                                      disclosureAccepted: { accepted.value }, acceptDisclosure: { accepted.value = true })
         if mode == "results" || mode == "disclosure" {

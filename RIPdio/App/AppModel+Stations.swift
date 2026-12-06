@@ -2,19 +2,15 @@ import Foundation
 import RIPdioKit
 
 extension AppModel {
-    /// Stations over the real services. The Last.fm key is read on each use, so adding one in
-    /// Settings turns similar-artist mixing on without a relaunch; without one, stations are built
-    /// from the artist's own Spotify albums and the library.
+    /// Stations over the real services: similar artists and top songs from ListenBrainz (no account
+    /// needed for similar artists; top songs use the token when one is saved). Whatever ListenBrainz
+    /// can't answer falls back to the artist's own Spotify songs and the library.
     static func liveStations(api: SpotifyAPI, library: LibraryStore, limiter: RequestLimiter,
-                             resolver: SpotifyResolver) -> StationBuilder {
-        let keychain = KeychainStore(service: keychainService)
+                             resolver: SpotifyResolver, listenBrainz hub: ListenBrainzHub) -> StationBuilder {
         let catalog = SpotifyStationCatalog(spotify: api, artistID: { await resolver.artist($0)?.id },
                                             limiter: limiter)
         return StationBuilder(
-            lastFM: {
-                guard let key = keychain.get(.lastfmAPIKey), !key.isEmpty else { return nil }
-                return LastFM(apiKey: key)
-            },
+            similarity: { hub.stations },
             resolver: resolver,
             catalog: catalog,
             library: {

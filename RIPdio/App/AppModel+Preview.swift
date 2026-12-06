@@ -34,13 +34,14 @@ extension AppModel {
                                               queueStore: QueueStore(directory: dir),
                                               playLog: PlayLog(directory: dir),
                                               localDeviceName: localName)
+        let requestGuard = RAIdioRequestGuard()
         let model = AppModel(api: SpotifyAPI(tokens: UnconfiguredTokens()), catalog: PreviewCatalog(), engine: engine,
                              coordinator: coordinator, tokens: SpotifyTokenSwitch(nil),
                              secrets: SecretStore(keychain: nil), configured: true, preview: true,
-                             artLoader: PreviewCatalog.artLoader,
+                             artLoader: PreviewCatalog.artLoader, requestGuard: requestGuard,
                              discovery: { _ in PreviewDiscovery.model(directory: dir) },
                              stations: { _ in PreviewStations.builder() },
-                             raidio: { _ in PreviewRAIdio.panel() })
+                             raidio: { _ in PreviewRAIdio.panel(requestGuard: requestGuard) })
         model.userName = "Preview User"
         model.userID = PreviewCatalog.userID
         model.blurSource = .mesh(previewColors)

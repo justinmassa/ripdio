@@ -82,14 +82,20 @@ extension AppModel {
     }
 
     /// Drops everything that belonged to the signed-in account (profile, library, sidebar
-    /// playlists, the queue and play log on disk) and stops polling Spotify until the next
-    /// sign-in (`spotifyDidConnect`).
+    /// playlists, the queue and play log on disk, the Recommendations feed and the ListenBrainz
+    /// taste profile) and stops polling Spotify until the next sign-in (`spotifyDidConnect`).
     func forgetAccount() {
         coordinator.forgetAccount()
         libraryLoad?.cancel()
         libraryLoad = nil
         library.reset()
+        // Deletes the feed's file and clears the feed (`RecommendationFeed.clear()`).
         discovery.reset()
+        // The preview never touches the real cache directory.
+        if !isPreview {
+            let taste = SpotifyResolver.defaultCacheDirectory.appendingPathComponent(TasteProfileBuilder.fileName)
+            try? FileManager.default.removeItem(at: taste)
+        }
         userName = nil
         UserDefaults.standard.removeObject(forKey: "profileName")
         UserDefaults.standard.removeObject(forKey: "profileID")

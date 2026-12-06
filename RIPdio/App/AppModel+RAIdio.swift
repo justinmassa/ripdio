@@ -2,10 +2,12 @@ import Foundation
 import RIPdioKit
 
 extension AppModel {
-    /// rAIdio over the real services. The provider, model, key and Last.fm details are read on
-    /// each request, so changes in Settings apply without a relaunch. Spotify lookups share the
-    /// discovery resolver (and its four-request limiter).
-    static func liveRAIdio(api: SpotifyAPI, corpus: SpotifyNameCorpus, resolver: SpotifyResolver) -> RAIdioPanelModel {
+    /// rAIdio over the real services. The provider, model, key, ListenBrainz username and typed
+    /// taste are read on each request, so changes in Settings apply without a relaunch. Spotify
+    /// lookups share the discovery resolver (and its four-request limiter). `requestGuard` is the
+    /// app's one guard, shared with Recommendations.
+    static func liveRAIdio(api: SpotifyAPI, corpus: SpotifyNameCorpus, resolver: SpotifyResolver,
+                           listenBrainz hub: ListenBrainzHub, requestGuard: RAIdioRequestGuard) -> RAIdioPanelModel {
         let keychain = KeychainStore(service: keychainService)
         let key: @Sendable (SecretKey) -> String? = { keychain.get($0) }
         let agent = RAIdioAgent(
@@ -14,18 +16,16 @@ extension AppModel {
                 return try LLMProviders.make(kind: s.aiProvider, model: s.aiModel,
                                              compatibleBaseURL: s.compatibleBaseURL, key: key, checker: checker)
             },
-            lastFM: {
-                guard let k = keychain.get(.lastfmAPIKey), !k.isEmpty else { return nil }
-                return LastFM(apiKey: k)
-            },
-            lastfmUsername: { Settings().lastfmUsername },
+            listenBrainz: { hub.raidio },
+            listenBrainzUsername: { Settings().listenBrainzUsername },
+            tasteDescription: { Settings().tasteDescription },
             resolver: resolver,
             playlists: api,
             // Every name decoded from any Spotify response this session (library, search, albums,
             // playback): the guard blocks any that reach a request without also coming from the
-            // user, Last.fm or the model.
+            // user, ListenBrainz or the model.
             spotifyNames: { corpus.names },
-            requestGuard: RAIdioRequestGuard(observer: requestLog))
+            requestGuard: requestGuard)
         return RAIdioPanelModel(agent: agent, hasKey: {
             isAIProviderSetUp(settings: Settings()) { keychain.get($0) }
         })
@@ -42,7 +42,7 @@ extension AppModel {
 
     /// DEBUG `-RIPdioRAIdioLog`: prints each outbound AI request body (never a key: keys travel in
     /// headers) so a tester can confirm nothing from Spotify is sent.
-    private static var requestLog: (@Sendable (Data) -> Void)? {
+    static var requestLog: (@Sendable (Data) -> Void)? {
         #if DEBUG
         guard CommandLine.arguments.contains("-RIPdioRAIdioLog") else { return nil }
         return { body in

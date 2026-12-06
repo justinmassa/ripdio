@@ -2,7 +2,8 @@ import SwiftUI
 import RIPdioKit
 
 /// Home (spec 5.2): "Keep listening", "New from your artists", then a row each from Trending and
-/// Recommendations. Rows that come back empty are left out.
+/// Recommendations. Rows that come back empty are left out. Home never asks an AI or looks
+/// anything up for Recommendations: it shows the last batch, or a link to the page.
 struct HomeView: View {
     let model: AppModel
     private var discovery: DiscoveryModel { model.discovery }
@@ -23,34 +24,39 @@ struct HomeView: View {
             trendingRow
             recommendationsRow
         }
-        .task {
-            // Before reading the scope, so a key added or removed elsewhere picks the right row.
-            discovery.refreshKeyPresence()
-            await load()
-        }
-        // The row follows the scope: a key change mid-load, or the Trending toggle.
+        .task { await load() }
+        // The row follows the Trending toggle.
         .task(id: discovery.trendingScope) { await discovery.loadTrending(discovery.trendingScope) }
     }
 
     @ViewBuilder private var trendingRow: some View {
         let scope = discovery.trendingScope
-        let albums = discovery.trending[scope] ?? []
+        let albums = discovery.trendingAlbums(scope)
         DiscoveryHeading(title: "Trending") { model.navigate(.trending) }
         if albums.isEmpty {
             DiscoveryStatusNote(model: model, state: discovery.state(DiscoveryModel.trendingKey(scope)),
-                                empty: "Play some music and your heavy rotation shows up here.")
+                                empty: scope == .you ? "Play some music and your heavy rotation shows up here."
+                                                     : "Nothing is charting right now.")
         } else {
             TileRow(items: albums) { AlbumTile.album($0, model: model) }
         }
     }
 
     @ViewBuilder private var recommendationsRow: some View {
+        let albums = discovery.recommendations?.list.albums ?? []
         DiscoveryHeading(title: "Recommendations",
-                         seeAll: discovery.recommendations.isEmpty ? nil : { model.navigate(.recommendations) })
-        if discovery.recommendations.isEmpty {
-            DiscoveryStatusNote(model: model, state: discovery.state(DiscoveryCache.Key.recommendations))
+                         seeAll: albums.isEmpty ? nil : { model.navigate(.recommendations) })
+        if albums.isEmpty {
+            Button("See recommendations") { model.navigate(.recommendations) }
+                .buttonStyle(.plain)
+                .font(.system(size: 13))
+                .foregroundStyle(Color.rdio(.accent))
+                .padding(.vertical, 24)
         } else {
-            TileRow(items: discovery.recommendations) { AlbumTile.album($0, model: model) }
+            TileRow(items: albums) { album in
+                let tile = AlbumTile.album(album, model: model)
+                if let reason = discovery.recommendations?.reason(for: album) { tile.help(reason) } else { tile }
+            }
         }
     }
 
@@ -60,7 +66,7 @@ struct HomeView: View {
         let library: @MainActor @Sendable () async -> Void = { [model] in await model.awaitLibrary() }
         async let a: Void = discovery.loadKeepListening(prepare: library)
         async let b: Void = discovery.loadNewReleases(prepare: library)
-        async let d: Void = discovery.loadRecommendations(prepare: library)
+        async let d: Void = discovery.loadRecommendations(generate: false)
         _ = await (a, b, d)
     }
 }

@@ -132,7 +132,6 @@ extension AppModel {
             var s = Settings()
             s.lastfmUsername = user.isEmpty ? nil : user
         }
-        discovery.refreshKeyPresence()
     }
 
     func saveAIKey(_ key: String, for kind: AIProviderKind) throws {
@@ -173,6 +172,9 @@ extension AppModel {
             spotifyApp: SpotifyAppLauncher(),
             aiProvider: { kind, key in
                 let s = Settings()
+                // The connection test sends only fixed text ("Reply with OK."), so it gets a guard of
+                // its own: it still blocks any Spotify link, and no Spotify name in the shared guard
+                // (a song called "OK") can fail the test.
                 return try LLMProviders.make(kind: kind, model: s.aiModel, compatibleBaseURL: s.compatibleBaseURL,
                                              key: { _ in key }, checker: RAIdioRequestGuard())
             })

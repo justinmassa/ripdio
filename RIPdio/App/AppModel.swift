@@ -20,6 +20,9 @@ final class AppModel {
     let stationBuilder: StationBuilder
     /// The rAIdio panel: its agent, the current list and the first-use disclosure.
     let raidio: RAIdioPanelModel
+    /// The one check every AI request passes (spec 6), shared by rAIdio and Recommendations, so a
+    /// Spotify name either has seen is blocked for both.
+    let requestGuard: RAIdioRequestGuard
     var route: Route = .home
     private(set) var backStack: [Route] = []
     private(set) var forwardStack: [Route] = []
@@ -82,7 +85,8 @@ final class AppModel {
     init(api: SpotifyAPI, catalog: (any CatalogAPI)? = nil, engine: any PlaybackEngine,
                  coordinator: PlaybackCoordinator, tokens: SpotifyTokenSwitch, secrets: SecretStore,
                  configured: Bool, preview: Bool,
-                 artLoader: ArtDataLoader? = nil, discovery: (LibraryStore) -> DiscoveryModel,
+                 artLoader: ArtDataLoader? = nil, requestGuard: RAIdioRequestGuard = RAIdioRequestGuard(),
+                 discovery: (LibraryStore) -> DiscoveryModel,
                  stations: (LibraryStore) -> StationBuilder,
                  raidio: (LibraryStore) -> RAIdioPanelModel) {
         self.api = api
@@ -90,6 +94,7 @@ final class AppModel {
         self.catalog = catalog
         let library = LibraryStore(api: catalog)
         self.library = library
+        self.requestGuard = requestGuard
         self.discovery = discovery(library)
         let builder = stations(library)
         self.stationBuilder = builder
@@ -113,6 +118,8 @@ final class AppModel {
         self.blurArt = BlurArtSource(cache: cache)
         self.artLoader = artLoader ?? ArtDataLoader { try await cache.data(for: $0) }
         wireStations(builder)
+        // Recommendations skip albums you saved without a lookup, so they wait for the library.
+        self.discovery.prepareRecommendations = { [weak self] in await self?.awaitLibrary() }
     }
 
     /// The real app, or the DEBUG-only preview when launched with `-RIPdioPreview`.
@@ -125,6 +132,8 @@ final class AppModel {
 
     private static func live() -> AppModel {
         let keychain = KeychainStore(service: keychainService)
+        // Once: the Last.fm version's key, username and cached results, before any cache is read.
+        LegacyCleanup.run(keychain: keychain, defaults: .standard, cacheDirectory: SpotifyResolver.defaultCacheDirectory)
         let clientID = keychain.get(.spotifyClientID) ?? ""
         let auth = clientID.isEmpty ? nil : SpotifyAuth(clientID: clientID, keychain: keychain)
         let tokens = SpotifyTokenSwitch(auth)
@@ -137,16 +146,24 @@ final class AppModel {
         // One limiter for every Spotify call discovery and stations make.
         let limiter = RequestLimiter(permits: 4)
         let resolver = SpotifyResolver(search: api, limiter: limiter)
+        let listenBrainz = ListenBrainzHub(token: { keychain.get(.listenBrainzToken) })
+        let requestGuard = RAIdioRequestGuard(observer: requestLog)
         let model = AppModel(api: api, engine: engine, coordinator: coordinator,
                         tokens: tokens, secrets: SecretStore(keychain: keychain),
-                        configured: auth != nil, preview: false,
+                        configured: auth != nil, preview: false, requestGuard: requestGuard,
                         discovery: { library in
-                            liveDiscovery(api: api, library: library, limiter: limiter, resolver: resolver)
+                            liveDiscovery(api: api, library: library, limiter: limiter, resolver: resolver,
+                                          listenBrainz: listenBrainz, corpus: corpus, requestGuard: requestGuard)
                         },
                         stations: { library in
-                            liveStations(api: api, library: library, limiter: limiter, resolver: resolver)
+                            liveStations(api: api, library: library, limiter: limiter, resolver: resolver,
+                                         listenBrainz: listenBrainz)
                         },
-                        raidio: { library in liveRAIdio(api: api, corpus: corpus, resolver: resolver) })
+                        raidio: { library in
+                            liveRAIdio(api: api, corpus: corpus, resolver: resolver, listenBrainz: listenBrainz,
+                                       requestGuard: requestGuard)
+                        })
+
         // First launch (no Client ID), or setup left before sign-in finished: open the wizard.
         model.showOnboarding = auth == nil || keychain.get(.spotifyRefreshToken) == nil
         return model

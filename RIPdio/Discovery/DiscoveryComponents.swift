@@ -87,19 +87,49 @@ struct TileRow<Item, Tile: View>: View {
     }
 }
 
-/// A grid of albums in the standard tile metrics.
+/// A grid of albums in the standard tile metrics. `help` gives a tile hover text (the AI's
+/// reason on Recommendations).
 struct AlbumGrid: View {
     let model: AppModel
     let albums: [Album]
+    var help: ((Album) -> String?)?
 
     var body: some View {
-        TileGrid { ForEach(albums, id: \.id) { AlbumTile.album($0, model: model) } }
+        TileGrid {
+            ForEach(albums, id: \.id) { album in
+                if let text = help?(album) {
+                    AlbumTile.album(album, model: model).help(text)
+                } else {
+                    AlbumTile.album(album, model: model)
+                }
+            }
+        }
+    }
+}
+
+/// "More" under a list that is looked up on Spotify a page at a time. Shows "Loading…" while a
+/// page is being found; hidden when nothing more is waiting.
+struct MoreButton: View {
+    var title = "More"
+    let loading: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Group {
+            if loading {
+                PageNote(text: "Loading\u{2026}")
+            } else {
+                RdioButton(title: title, action: action)
+                    .padding(.vertical, 24)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 /// Shown in place of a section's tiles while it has none: loading, empty, failed (the error strip
-/// has the retry), or waiting for a Last.fm key. Every state is handled here so no screen can
-/// leave a Last.fm section on "Loading…".
+/// has the retry), or waiting on setup. Every state is handled here so no screen can be left on
+/// "Loading…".
 struct DiscoveryStatusNote: View {
     let model: AppModel
     let state: LoadState
@@ -107,7 +137,8 @@ struct DiscoveryStatusNote: View {
 
     var body: some View {
         switch state {
-        case .needsLastFM(let invalid): NeedsLastFMState(model: model, invalidKey: invalid)
+        case .needsListenBrainz(let reason): NeedsListenBrainzState(model: model, reason: reason)
+        case .needsAIConsent: PageNote(text: "Open Recommendations to choose whether your AI picks albums for you.")
         case .failed: PageNote(text: "Couldn't load this. Try again from the bar above.")
         case .loaded: PageNote(text: empty)
         case .idle, .loading: PageNote(text: "Loading\u{2026}")

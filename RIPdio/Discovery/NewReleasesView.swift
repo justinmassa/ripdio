@@ -2,8 +2,8 @@ import SwiftUI
 import RIPdioKit
 
 /// New Releases (spec 5.4): "New from your artists" (Spotify, last 28 days), "Out this week"
-/// (Spotify's `tag:new` search, ranked by Last.fm listeners when a key exists) and "Popular new albums" (Apple's
-/// most-played chart, last 90 days). Empty sections are hidden.
+/// (Spotify's `tag:new` search, ranked by how much each artist is played on ListenBrainz) and
+/// "Popular new albums" (Apple's most-played chart, last 90 days). Empty sections are hidden.
 struct NewReleasesView: View {
     let model: AppModel
     private var discovery: DiscoveryModel { model.discovery }

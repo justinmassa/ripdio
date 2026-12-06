@@ -3,23 +3,37 @@ import os
 import Observation
 import RIPdioKit
 
-/// What the discovery screens read; `DiscoveryService`, or the preview's fake.
+/// What the discovery screens read; `DiscoveryService`, or the preview's fake. Recommendations
+/// come from `RecommendationFeed`, not from here.
 protocol DiscoverySource: Sendable {
     func keepListening() async throws -> [QueueItem]
+    /// Trending "You" (Spotify top tracks). "Everyone" is `trendingEveryone()`.
     func trending(scope: TrendingScope) async throws -> [Album]
+    func trendingEveryone() async throws -> LazyAlbums
     func newReleaseSections() async throws -> NewReleaseSections
-    func recommendations() async throws -> [Album]
-    func browseTags() async throws -> [String]
-    func albums(forTag tag: String) async throws -> [Album]
+    func browseGenres() -> [String]
+    func albums(forGenre genre: String) async throws -> LazyAlbums
+    func more(_ list: LazyAlbums) async throws -> LazyAlbums
 }
 
 extension DiscoveryService: DiscoverySource {}
 
+/// Why Recommendations can't run yet. Each is a calm note with "Open settings", never an error.
+enum NeedsListenBrainz: Equatable {
+    /// Nothing to go on: no ListenBrainz username, and no AI key with typed taste.
+    case missing
+    /// ListenBrainz has no user with the saved name.
+    case unknownUser
+    /// ListenBrainz hasn't worked the account out yet (HTTP 204).
+    case notReady
+}
+
 /// Where a section stands. Content already on screen stays there whatever the state.
 enum LoadState: Equatable {
     case idle, loading, loaded, failed
-    /// No Last.fm key, or Last.fm refused the one stored.
-    case needsLastFM(invalid: Bool)
+    case needsListenBrainz(NeedsListenBrainz)
+    /// An AI key is set up but the note about what goes to the AI hasn't been accepted.
+    case needsAIConsent
 }
 
 /// Discovery data for the screens: paints cached results at once (`DiscoveryCache`), refreshes
@@ -31,76 +45,103 @@ private let discoveryLog = Logger(subsystem: "app.ripdio", category: "discovery"
 final class DiscoveryModel {
     enum TTL {
         static let keepListening: TimeInterval = 5 * 60
-        static let trending: TimeInterval = 6 * 3_600
-        static let recommendations: TimeInterval = 24 * 3_600
+        static let trendingYou: TimeInterval = 6 * 3_600
+        static let trendingEveryone: TimeInterval = 24 * 3_600
         static let newReleases: TimeInterval = 24 * 3_600
-        static let tags: TimeInterval = 7 * 86_400
-        static let tagAlbums: TimeInterval = 24 * 3_600
+        static let genre: TimeInterval = 7 * 86_400
+        // Recommendations: `RecommendationFeed.ttl`, kept by the feed itself.
     }
 
+    /// The Recommendations page's state key (also its error strip entry).
+    static let recommendationsKey = DiscoveryCache.Key.recommendationsFeed
+
     private(set) var keepListening: [QueueItem] = []
+    /// Trending "You". "Everyone" is a lazy list in `lazy`.
     private(set) var trending: [TrendingScope: [Album]] = [:]
     private(set) var newReleases = NewReleaseSections()
-    private(set) var recommendations: [Album] = []
-    private(set) var tags: [String] = []
-    private(set) var tagAlbums: [String: [Album]] = [:]
+    /// Lists looked up on Spotify a page at a time (Trending Everyone, genre pages), by cache key.
+    private(set) var lazy: [String: LazyAlbums] = [:]
+    /// The Recommendations batch shown, or nil before there is one.
+    private(set) var recommendations: RecommendationFeedState?
     private(set) var states: [String: LoadState] = [:]
-    /// Trending's toggle; Everyone when a Last.fm key exists, else You. Reset when a key is added
-    /// or removed.
-    var trendingScope: TrendingScope
+    /// Lists with a "More" lookup running (the button shows "Loading…").
+    private(set) var loadingMore: Set<String> = []
+    /// Trending's toggle. Opens on Everyone, which needs no account.
+    var trendingScope: TrendingScope = .everyone
     /// Failed refreshes, shown in the error strip with "Try again". Dismissing hides the strip.
     var error: UserFacingError?
 
     @ObservationIgnored private let source: any DiscoverySource
+    @ObservationIgnored private let feed: RecommendationFeed?
+    @ObservationIgnored let recommendationInputs: () -> RecommendationInputs
+    @ObservationIgnored private let acceptAIConsent: () -> Void
     @ObservationIgnored private let cache: DiscoveryCache
-    @ObservationIgnored private let lastFMKeyExists: () -> Bool
     @ObservationIgnored private let spotifyReady: () -> Bool
     @ObservationIgnored private let policy = RefreshPolicy()
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var failures: [String: (error: UserFacingError, retry: () -> Void)] = [:]
     @ObservationIgnored private var lastFailure: [String: Date] = [:]
     @ObservationIgnored private var inFlight: Set<String> = []
-    @ObservationIgnored private var keyTracker: LastFMKeyTracker
     /// Bumped by `reset()`; a load started before it applies nothing.
     @ObservationIgnored private var generation = 0
 
-    /// - Parameter spotifyReady: false until a Spotify Client ID is stored; nothing loads before
-    ///   then (the pages show "Set up Spotify" instead of errors).
-    init(source: any DiscoverySource, cache: DiscoveryCache, lastFMKeyExists: @escaping () -> Bool,
+    /// - Parameters:
+    ///   - recommendations: the Recommendations feed; nil shows the page's "needs" state.
+    ///   - recommendationInputs: what the feed decides on (username, typed taste, AI set up,
+    ///     consent), read again on each call; the page's copy follows it.
+    ///   - acceptAIConsent: records that the note about what goes to the AI was accepted.
+    ///   - spotifyReady: false until a Spotify Client ID is stored; nothing loads before then (the
+    ///     pages show "Set up Spotify" instead of errors).
+    init(source: any DiscoverySource, recommendations: RecommendationFeed?, cache: DiscoveryCache,
+         recommendationInputs: @escaping () -> RecommendationInputs = {
+             RecommendationInputs(username: nil, taste: "", aiConfigured: false, aiIdentity: "", disclosureAccepted: false)
+         },
+         acceptAIConsent: @escaping () -> Void = { var s = Settings(); s.raidioDisclosureAccepted = true },
          spotifyReady: @escaping () -> Bool = { true }, now: @escaping () -> Date = { Date() }) {
         self.source = source
+        self.feed = recommendations
+        self.recommendationInputs = recommendationInputs
+        self.acceptAIConsent = acceptAIConsent
         self.cache = cache
-        self.lastFMKeyExists = lastFMKeyExists
         self.spotifyReady = spotifyReady
         self.now = now
-        let tracker = LastFMKeyTracker(hasKey: lastFMKeyExists())
-        self.keyTracker = tracker
-        self.trendingScope = tracker.defaultScope
     }
-
-    var hasLastFM: Bool { lastFMKeyExists() }
 
     func state(_ key: String) -> LoadState { states[key] ?? .idle }
 
-    /// Sign-out: forgets every section, failure and back-off in memory, and deletes the cached
-    /// sections built from the account (Home's Keep listening, Trending You, Recommendations,
-    /// New Releases). Generic caches (Trending Everyone, Browse, tag pages) stay.
+    /// Browse's genres (a fixed list; no request).
+    var genres: [String] { source.browseGenres() }
+
+    /// The albums Trending shows for a scope.
+    func trendingAlbums(_ scope: TrendingScope) -> [Album] {
+        scope == .you ? trending[.you] ?? [] : lazy[Self.trendingKey(.everyone)]?.albums ?? []
+    }
+
+    func genreAlbums(_ genre: String) -> [Album] { lazy[Self.genreKey(genre)]?.albums ?? [] }
+
+    /// Sign-out: forgets every section, failure and back-off in memory, deletes the cached
+    /// sections built from the account (Home's Keep listening, Trending You, the Recommendations
+    /// feed, New Releases) and clears the feed. Generic caches (Trending Everyone, genre pages) stay.
     func reset() {
         generation += 1
         keepListening = []
         trending = [:]
         newReleases = NewReleaseSections()
-        recommendations = []
-        tags = []
-        tagAlbums = [:]
+        lazy = [:]
+        recommendations = nil
         states = [:]
+        loadingMore = []
         failures = [:]
         lastFailure = [:]
         inFlight = []
         error = nil
-        trendingScope = keyTracker.defaultScope
+        trendingScope = .everyone
         cache.removeAccountData()
+        if let feed { clearing = Task { await feed.clear() } }
     }
+
+    /// The feed's sign-out clear; loads wait for it so they never read the old account's batch.
+    @ObservationIgnored private var clearing: Task<Void, Never>?
 
     /// Retries every section that failed, ignoring the back-off.
     func retry() {
@@ -114,7 +155,7 @@ final class DiscoveryModel {
     /// The cache keys live in the Kit (`DiscoveryCache.Key`), so sign-out's `accountKeys` always
     /// name the files these sections write.
     static func trendingKey(_ scope: TrendingScope) -> String { DiscoveryCache.Key.trending(scope) }
-    static func tagKey(_ tag: String) -> String { DiscoveryCache.Key.tag(tag) }
+    static func genreKey(_ genre: String) -> String { DiscoveryCache.Key.genre(genre) }
 
     /// - Parameter prepare: awaited after the cached copy is painted and before the network fetch
     ///   (the library load, for sections that exclude or include what you saved).
@@ -127,10 +168,16 @@ final class DiscoveryModel {
 
     func loadTrending(_ scope: TrendingScope) async {
         let key = Self.trendingKey(scope)
-        await load(key, ttl: TTL.trending, label: "Trending",
-                   apply: { self.trending[scope] = Self.keep($0, over: self.trending[scope] ?? []) },
-                   persist: { self.cache.store($0, key: key) }, fromPartial: { $0 },
-                   fetch: { [source] in try await source.trending(scope: scope) })
+        switch scope {
+        case .you:
+            await load(key, ttl: TTL.trendingYou, label: "Trending",
+                       apply: { self.trending[.you] = Self.keep($0, over: self.trending[.you] ?? []) },
+                       persist: { self.cache.store($0, key: key) }, fromPartial: { $0 },
+                       fetch: { [source] in try await source.trending(scope: .you) })
+        case .everyone:
+            await loadLazy(key, ttl: TTL.trendingEveryone, label: "Trending",
+                           fetch: { [source] in try await source.trendingEveryone() })
+        }
     }
 
     func loadNewReleases(prepare: @escaping @MainActor @Sendable () async -> Void = {}) async {
@@ -144,26 +191,167 @@ final class DiscoveryModel {
                    fetch: { [source] in try await source.newReleaseSections() })
     }
 
-    func loadRecommendations(prepare: @escaping @MainActor @Sendable () async -> Void = {}) async {
-        await load(DiscoveryCache.Key.recommendations, ttl: TTL.recommendations, label: "Recommendations", prepare: prepare,
-                   apply: { self.recommendations = Self.keep($0, over: self.recommendations) },
-                   persist: { self.cache.store($0, key: DiscoveryCache.Key.recommendations) }, fromPartial: { $0 },
-                   fetch: { [source] in try await source.recommendations() })
+    /// A genre's albums, 20 at a time.
+    func loadGenre(_ genre: String) async {
+        await loadLazy(Self.genreKey(genre), ttl: TTL.genre, label: "\u{201C}\(genre)\u{201D}",
+                       fetch: { [source] in try await source.albums(forGenre: genre) })
     }
 
-    func loadTags() async {
-        await load(DiscoveryCache.Key.tags, ttl: TTL.tags, label: "Browse",
-                   apply: { self.tags = Self.keep($0, over: self.tags) },
-                   persist: { self.cache.store($0, key: DiscoveryCache.Key.tags) },
-                   fetch: { [source] in try await source.browseTags() })
+    // MARK: More
+
+    func canLoadMore(_ key: String) -> Bool {
+        if key == Self.recommendationsKey { return recommendations?.canLoadMore ?? false }
+        return lazy[key]?.canLoadMore ?? false
     }
 
-    func loadAlbums(forTag tag: String) async {
-        let key = Self.tagKey(tag)
-        await load(key, ttl: TTL.tagAlbums, label: "\u{201C}\(tag)\u{201D}",
-                   apply: { self.tagAlbums[tag] = Self.keep($0, over: self.tagAlbums[tag] ?? []) },
-                   persist: { self.cache.store($0, key: key) }, fromPartial: { $0 },
-                   fetch: { [source] in try await source.albums(forTag: tag) })
+    /// The next 20 of a lazy list (Trending Everyone, a genre). Saved with the list's original
+    /// date, so "More" never extends how long the list is kept.
+    func loadMore(_ key: String) async {
+        guard let list = lazy[key], list.canLoadMore, !loadingMore.contains(key) else { return }
+        let gen = generation
+        loadingMore.insert(key)
+        defer { if gen == generation { loadingMore.remove(key) } }
+        let label = key == Self.trendingKey(.everyone) ? "Trending" : "more albums"
+        let retry = { [weak self] in
+            guard let self else { return }
+            Task { await self.loadMore(key) }
+        }
+        do {
+            let next = try await source.more(list)
+            guard gen == generation else { return }
+            lazy[key] = next
+            cache.replace(next, key: key)
+            clearFailure(key)
+        } catch DiscoveryError.partialLazy(let next) {
+            guard gen == generation else { return }
+            lazy[key] = next
+            recordFailure(key, Self.partialError(label), retry: retry)
+        } catch {
+            guard gen == generation, !Self.isCancellation(error) else { return }
+            recordFailure(key, Self.failure(error, label: label), retry: retry)
+        }
+    }
+
+    // MARK: Recommendations
+
+    /// Home (`generate: false`): only the batch already on disk, never a request of any kind.
+    /// The page (`generate: true`): the current batch, or a new one (24 hours, or settings
+    /// changed), with its first 20 albums.
+    ///
+    /// Every call ends in a visible state, even one that joins a load already running in the
+    /// feed (the feed runs one at a time and hands both callers the same result).
+    func loadRecommendations(generate: Bool) async {
+        guard spotifyReady(), let feed else {
+            if spotifyReady() { states[Self.recommendationsKey] = .needsListenBrainz(.missing) }
+            return
+        }
+        let key = Self.recommendationsKey
+        let gen = generation
+        await clearing?.value
+        if let cached = await feed.cached(), gen == generation {
+            recommendations = cached
+            if !cached.list.albums.isEmpty { states[key] = .loaded }
+        }
+        guard generate, gen == generation else { return }
+        if recommendations == nil || recommendations?.list.albums.isEmpty == true, states[key] != .loaded {
+            states[key] = .loading
+        }
+        await prepareRecommendations()
+        await runFeed(gen, label: "Recommendations") { try await feed.load(force: false) }
+    }
+
+    /// The next 20; when none are waiting, the next batch (an AI request, or ListenBrainz's next page).
+    func moreRecommendations() async {
+        let key = Self.recommendationsKey
+        guard let feed, !loadingMore.contains(key) else { return }
+        let gen = generation
+        loadingMore.insert(key)
+        defer { if gen == generation { loadingMore.remove(key) } }
+        await clearing?.value
+        await prepareRecommendations()
+        await runFeed(gen, label: "more recommendations", retry: { [weak self] in
+            Task { await self?.moreRecommendations() }
+        }) { try await feed.more() }
+    }
+
+    /// The person accepted the note about what goes to their AI: remember it and load.
+    func acceptAIConsentAndLoad() async {
+        acceptAIConsent()
+        states[Self.recommendationsKey] = nil
+        await loadRecommendations(generate: true)
+    }
+
+    /// Set by the app: waits for the library, so albums you already saved are skipped for free.
+    @ObservationIgnored var prepareRecommendations: @MainActor () async -> Void = {}
+
+    /// Applies a feed result even when the page that asked has gone (the feed finished the
+    /// work anyway), unless the account changed meanwhile.
+    private func runFeed(_ gen: Int, label: String, retry: (() -> Void)? = nil,
+                         _ op: @escaping @Sendable () async throws -> RecommendationFeedState) async {
+        let key = Self.recommendationsKey
+        let retry = retry ?? { [weak self] in
+            guard let self else { return }
+            Task { await self.loadRecommendations(generate: true) }
+        }
+        do {
+            let s = try await op()
+            guard gen == generation else { return }
+            recommendations = s
+            states[key] = .loaded
+            clearFailure(key)
+        } catch {
+            guard gen == generation else { return }
+            switch error {
+            case DiscoveryError.listenBrainzMissing:
+                settleNeeds(.needsListenBrainz(.missing))
+            case DiscoveryError.listenBrainzUnknownUser:
+                settleNeeds(.needsListenBrainz(.unknownUser))
+            case DiscoveryError.listenBrainzNotReady:
+                settleNeeds(.needsListenBrainz(.notReady))
+            case DiscoveryError.aiNotAccepted:
+                settleNeeds(.needsAIConsent)
+            case DiscoveryError.partialLazy:
+                // The feed saved what it found; show it, and offer to look up the rest again.
+                if let s = await feed?.cached(), gen == generation { recommendations = s }
+                states[key] = .loaded
+                recordFailure(key, Self.partialError(label), retry: retry)
+            case DiscoveryError.ai(let e):
+                if recommendations?.list.albums.isEmpty ?? true { states[key] = .failed } else { states[key] = .loaded }
+                recordFailure(key, Self.aiFailure(e), retry: retry)
+            default:
+                if Self.isCancellation(error) {
+                    if states[key] == .loading { states[key] = recommendations == nil ? .idle : .loaded }
+                    return
+                }
+                if recommendations?.list.albums.isEmpty ?? true { states[key] = .failed } else { states[key] = .loaded }
+                recordFailure(key, Self.failure(error, label: "Recommendations"), retry: retry)
+            }
+        }
+    }
+
+    /// A setup state replaces the page (the old batch belonged to other settings).
+    private func settleNeeds(_ state: LoadState) {
+        recommendations = nil
+        states[Self.recommendationsKey] = state
+        clearFailure(Self.recommendationsKey)
+    }
+
+    /// Recommendations' own words for an AI failure; settings problems open Settings.
+    static func aiFailure(_ error: RAIdioError) -> UserFacingError {
+        let settings = { (m: String) in UserFacingError(message: m, actionTitle: "Open settings", action: .ai) }
+        let retry = { (m: String) in UserFacingError(message: m, actionTitle: "Try again") }
+        switch error {
+        case .noKey: return settings("Add an AI key in Settings for recommendations from your AI.")
+        case .noModel: return settings("Choose a model for your AI provider in Settings.")
+        case .noBaseURL: return settings("Add your AI server\u{2019}s address in Settings.")
+        case .keyRejected: return settings("Your AI provider didn\u{2019}t accept the key. Check it in Settings.")
+        case .rateLimited: return retry("Your AI provider is busy or over its limit. Try again in a moment.")
+        case .network: return retry("Couldn\u{2019}t reach your AI provider. Check your connection.")
+        case .noMatches: return retry("Your AI had no new albums this time. Try again.")
+        case .spotifyBusy: return retry("Spotify is busy. Try again in a moment.")
+        case .blockedSpotifyData, .tooManySteps, .providerFailed, .badResponse, .nothingToSave:
+            return retry("Your AI provider couldn\u{2019}t answer. Try again.")
+        }
     }
 
     // MARK: Loader
@@ -180,9 +368,9 @@ final class DiscoveryModel {
                                              apply: @escaping (T) -> Void, persist: @escaping (T) -> Void,
                                              partial: @escaping (T) -> Bool = { _ in false },
                                              fromPartial: @escaping ([Album]) -> T? = { _ in nil },
+                                             fromPartialLazy: @escaping (LazyAlbums) -> T? = { _ in nil },
                                              fetch: @escaping @Sendable () async throws -> T) async {
         guard spotifyReady() else { return }
-        refreshKeyPresence()
         let hit = cache.load(T.self, key: key)
         if let hit, states[key] == nil {
             apply(hit.value)
@@ -197,7 +385,8 @@ final class DiscoveryModel {
             guard let self else { return }
             Task {
                 await self.load(key, ttl: ttl, label: label, force: true, prepare: prepare, apply: apply,
-                                persist: persist, partial: partial, fromPartial: fromPartial, fetch: fetch)
+                                persist: persist, partial: partial, fromPartial: fromPartial,
+                                fromPartialLazy: fromPartialLazy, fetch: fetch)
             }
         }
         discoveryLog.debug("\(key, privacy: .public): preparing")
@@ -215,8 +404,7 @@ final class DiscoveryModel {
             apply(value)
             states[key] = .loaded
             if partial(value) {
-                recordFailure(key, UserFacingError(message: "Couldn't load all of \(label). Check your connection.",
-                                                   actionTitle: "Try again"), retry: retry)
+                recordFailure(key, Self.partialError(label), retry: retry)
             } else {
                 persist(value)
                 clearFailure(key)
@@ -225,22 +413,37 @@ final class DiscoveryModel {
             guard gen == generation else { return }
             if Task.isCancelled { settleCancelled(key); return }
             if let value = fromPartial(found) { apply(value); states[key] = .loaded }
-            recordFailure(key, UserFacingError(message: "Couldn't load all of \(label). Check your connection.",
-                                               actionTitle: "Try again"), retry: retry)
-        } catch DiscoveryError.lastfmMissing {
+            recordFailure(key, Self.partialError(label), retry: retry)
+        } catch DiscoveryError.partialLazy(let found) {
+            // Show what was found (not cached); "Try again" looks up the rest.
             guard gen == generation else { return }
-            states[key] = .needsLastFM(invalid: false)
-            clearFailure(key)
-        } catch DiscoveryError.lastfmKeyInvalid {
-            guard gen == generation else { return }
-            states[key] = .needsLastFM(invalid: true)
-            clearFailure(key)
+            if Task.isCancelled { settleCancelled(key); return }
+            if let value = fromPartialLazy(found) { apply(value) }
+            states[key] = .loaded
+            recordFailure(key, Self.partialError(label), retry: retry)
         } catch {
             guard gen == generation else { return }
             if Self.isCancellation(error) { settleCancelled(key); return }
             if states[key] != .loaded { states[key] = .failed }
             recordFailure(key, Self.failure(error, label: label), retry: retry)
         }
+    }
+
+    /// A lazy list (Trending Everyone, a genre page): cached as a whole, its pending picks
+    /// included, so "More" works after a relaunch without asking ListenBrainz again.
+    private func loadLazy(_ key: String, ttl: TimeInterval, label: String,
+                          fetch: @escaping @Sendable () async throws -> LazyAlbums) async {
+        await load(key, ttl: ttl, label: label,
+                   apply: { (list: LazyAlbums) in
+                       if !list.isEmpty || self.lazy[key] == nil { self.lazy[key] = list }
+                   },
+                   persist: { self.cache.store($0, key: key) },
+                   fromPartialLazy: { $0 },
+                   fetch: fetch)
+    }
+
+    static func partialError(_ label: String) -> UserFacingError {
+        UserFacingError(message: "Couldn't load all of \(label). Check your connection.", actionTitle: "Try again")
     }
 
     private static func isCancellation(_ error: Error) -> Bool {
@@ -282,15 +485,5 @@ final class DiscoveryModel {
         let distinct = Set(all.map(\.message))
         if distinct.count == 1 { error = all[0]; return }
         error = UserFacingError(message: "Couldn't load some sections. Check your connection.", actionTitle: "Try again")
-    }
-
-    /// A Last.fm key added or removed: pick Trending's default again and let sections that were
-    /// waiting for a key (or had it refused) load. Screens call this before reading `trendingScope`.
-    func refreshKeyPresence() {
-        guard let scope = keyTracker.update(hasKey: lastFMKeyExists()) else { return }
-        trendingScope = scope
-        for (key, state) in states {
-            if case .needsLastFM = state { states[key] = nil }
-        }
     }
 }
