@@ -381,6 +381,28 @@ enum DMake {
         #expect(cache.load([Album].self, key: "missing") == nil)
     }
 
+    @Test func removingAccountDataKeepsGenericSections() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dcache-\(UUID().uuidString)")
+        let cache = DiscoveryCache(directory: dir)
+        let albums = [DMake.album("1", artist: "A")]
+        let item = QueueItem(kind: .album(id: "1"), title: "T", subtitle: "S", artURL: nil, trackURIs: ["spotify:track:1"])
+        cache.store([item], key: "keep-listening")
+        cache.store(albums, key: "trending-you")
+        cache.store(albums, key: "trending-everyone")
+        cache.store(albums, key: "recommendations")
+        cache.store(NewReleaseSections(fromYourArtists: albums, outThisWeek: [], popular: []), key: "new-releases")
+        cache.store(["rock"], key: "tags")
+        cache.store(albums, key: "tag-rock")
+        cache.removeAccountData()
+        #expect(cache.load([QueueItem].self, key: "keep-listening") == nil)
+        #expect(cache.load([Album].self, key: "trending-you") == nil)
+        #expect(cache.load([Album].self, key: "recommendations") == nil)
+        #expect(cache.load(NewReleaseSections.self, key: "new-releases") == nil)
+        #expect(cache.load([Album].self, key: "trending-everyone") != nil)
+        #expect(cache.load([String].self, key: "tags") != nil)
+        #expect(cache.load([Album].self, key: "tag-rock") != nil)
+    }
+
     @Test func discoveryCacheNeverStoresEmptyResults() {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dcache-\(UUID().uuidString)")
         let cache = DiscoveryCache(directory: dir)

@@ -78,6 +78,7 @@ extension AppModel {
         libraryLoad?.cancel()
         libraryLoad = nil
         library.reset()
+        discovery.reset()
         userName = nil
         userID = nil
         playlists = []

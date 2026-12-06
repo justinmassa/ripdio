@@ -58,6 +58,8 @@ final class DiscoveryModel {
     @ObservationIgnored private var lastFailure: [String: Date] = [:]
     @ObservationIgnored private var inFlight: Set<String> = []
     @ObservationIgnored private var keyTracker: LastFMKeyTracker
+    /// Bumped by `reset()`; a load started before it applies nothing.
+    @ObservationIgnored private var generation = 0
 
     /// - Parameter spotifyReady: false until a Spotify Client ID is stored; nothing loads before
     ///   then (the pages show "Set up Spotify" instead of errors).
@@ -76,6 +78,26 @@ final class DiscoveryModel {
     var hasLastFM: Bool { lastFMKeyExists() }
 
     func state(_ key: String) -> LoadState { states[key] ?? .idle }
+
+    /// Sign-out: forgets every section, failure and back-off in memory, and deletes the cached
+    /// sections built from the account (Home's Keep listening, Trending You, Recommendations,
+    /// New Releases). Generic caches (Trending Everyone, Browse, tag pages) stay.
+    func reset() {
+        generation += 1
+        keepListening = []
+        trending = [:]
+        newReleases = NewReleaseSections()
+        recommendations = []
+        tags = []
+        tagAlbums = [:]
+        states = [:]
+        failures = [:]
+        lastFailure = [:]
+        inFlight = []
+        error = nil
+        trendingScope = keyTracker.defaultScope
+        cache.removeAccountData()
+    }
 
     /// Retries every section that failed, ignoring the back-off.
     func retry() {
@@ -163,8 +185,9 @@ final class DiscoveryModel {
         }
         guard policy.shouldFetch(cacheAge: hit?.age, ttl: ttl, lastFailure: lastFailure[key], force: force, now: now()),
               !inFlight.contains(key) else { return }
+        let gen = generation
         inFlight.insert(key)
-        defer { inFlight.remove(key) }
+        defer { if gen == generation { inFlight.remove(key) } }
         let retry = { [weak self] in
             guard let self else { return }
             Task {
@@ -173,10 +196,12 @@ final class DiscoveryModel {
             }
         }
         await prepare()
-        if Task.isCancelled { return }
+        if Task.isCancelled || gen != generation { return }
         if states[key] != .loaded { states[key] = .loading }
         do {
             let value = try await fetch()
+            // Signed out meanwhile: the result belongs to the old account.
+            guard gen == generation else { return }
             // A cancelled fetch can return a truncated list; never show or keep it.
             if Task.isCancelled { settleCancelled(key); return }
             apply(value)
@@ -188,16 +213,20 @@ final class DiscoveryModel {
                 clearFailure(key)
             }
         } catch DiscoveryError.partial(let found) {
+            guard gen == generation else { return }
             if Task.isCancelled { settleCancelled(key); return }
             if let value = fromPartial(found) { apply(value); states[key] = .loaded }
             recordFailure(key, "Couldn't load all of \(label). Check your connection.", retry: retry)
         } catch DiscoveryError.lastfmMissing {
+            guard gen == generation else { return }
             states[key] = .needsLastFM(invalid: false)
             clearFailure(key)
         } catch DiscoveryError.lastfmKeyInvalid {
+            guard gen == generation else { return }
             states[key] = .needsLastFM(invalid: true)
             clearFailure(key)
         } catch {
+            guard gen == generation else { return }
             if Self.isCancellation(error) { settleCancelled(key); return }
             if states[key] != .loaded { states[key] = .failed }
             recordFailure(key, "Couldn't load \(label). Check your connection.", retry: retry)

@@ -48,11 +48,13 @@ The update key proves an update really came from you.
    ```
 
    It stores the private key in your keychain and prints the public key. Paste the public key between the quotes of `SUPublicEDKey` in `project.yml`, then run `xcodegen generate`.
-3. Back up the private key to a private folder outside this project, and never commit it. Don't use Documents or Desktop: iCloud Drive often syncs them. This makes a folder only you can open, then writes the backup there:
+3. Back up the private key to a private folder outside this project, and never commit it. Don't use Documents or Desktop: iCloud Drive often syncs them. This makes a folder only you can open (`chmod 700` also fixes one that already existed), writes the backup there and makes the file readable only by you:
 
    ```
    mkdir -p -m 700 ~/.config/ripdio
+   chmod 700 ~/.config/ripdio
    build/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys -x ~/.config/ripdio/ripdio-sparkle-backup.key
+   chmod 600 ~/.config/ripdio/ripdio-sparkle-backup.key
    ```
 
    Keep a second copy somewhere offline, such as an encrypted USB drive. If you lose the key, existing installs can never be updated.

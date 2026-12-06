@@ -9,13 +9,11 @@ extension EnvironmentValues {
     @Entry var artDataLoader: ArtDataLoader?
 }
 
-/// Blur and darkening for the player bar and now playing.
+/// Blur radius for the player bar and now playing. The black over the art is per album:
+/// `OverlayOpacity` (Kit) starts at 0.42, the light 2014 look, and raises it for light art so
+/// white text keeps 4.5:1 and icons 3:1, up to 0.65.
 enum BlurStyle {
     static let radius: Double = 40
-    /// Black over the blurred art. The 2014 app darkened far less than 2013 (task 18 sampled the
-    /// references), so this was lowered from 0.55. Don't go below 0.42: over pure white art the
-    /// white title is then 3:1 (the 85% time labels 2.6:1, the 50% icons 1.8:1). Owner call.
-    static let overlayOpacity: Double = 0.42
 }
 
 /// Blurred, darkened album art behind the player bar and now playing (spec 5.9).
@@ -28,6 +26,17 @@ struct BlurredArtBackground: View {
 
     init(source: BlurSource) {
         self.source = source
+    }
+
+    /// Measured once per album: the cached blur's luminance, or the mesh's lightest color.
+    private var overlay: Double {
+        switch source {
+        case .image(let url):
+            BlurredImageCache.shared.luminance(url).map { OverlayOpacity.required(forBackgroundLuminance: $0) }
+                ?? OverlayOpacity.base
+        case .mesh(let colors):
+            OverlayOpacity.required(forBackgroundLuminance: OverlayOpacity.backgroundLuminance(colors: colors))
+        }
     }
 
     var body: some View {
@@ -44,7 +53,7 @@ struct BlurredArtBackground: View {
             case .mesh(let colors):
                 ColorMesh(colors: colors)
             }
-            Color.black.opacity(BlurStyle.overlayOpacity)
+            Color.black.opacity(overlay)
         }
         .clipped()
         .task(id: source) {
@@ -80,15 +89,34 @@ private struct ColorMesh: View {
 final class BlurredImageCache {
     static let shared = BlurredImageCache()
     private var images: [URL: CGImage] = [:]
+    /// Upper-percentile luminance of each blurred image, for the overlay's darkness.
+    private var luminances: [URL: Double] = [:]
 
     func cached(_ url: URL) -> CGImage? { images[url] }
+    func luminance(_ url: URL) -> Double? { luminances[url] }
 
     func blurred(_ url: URL, loader: ArtDataLoader) async -> CGImage? {
         if let hit = images[url] { return hit }
         guard let data = try? await loader.load(url),
               let image = await Self.blur(data) else { return nil }
+        luminances[url] = await Self.luminance(image)
         images[url] = image
         return image
+    }
+
+    /// Draws the image at 32x32 and takes the 90th-percentile luminance.
+    @concurrent
+    private static func luminance(_ image: CGImage) async -> Double {
+        let side = 32
+        var bytes = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn = bytes.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: side, height: side, bitsPerComponent: 8,
+                                      bytesPerRow: side * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        return drawn ? OverlayOpacity.backgroundLuminance(rgba: bytes, percentile: 0.9) : 0
     }
 
     @concurrent

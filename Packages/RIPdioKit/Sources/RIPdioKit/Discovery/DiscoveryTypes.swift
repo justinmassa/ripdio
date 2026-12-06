@@ -136,6 +136,15 @@ public struct DiscoveryCache: Sendable {
         write(value, key: key)
     }
 
+    /// Sections built from the signed-in account (recently played, top tracks and artists,
+    /// followed artists). Trending Everyone, Browse and tag pages hold no account data.
+    public static let accountKeys = ["keep-listening", "trending-you", "recommendations", "new-releases"]
+
+    /// Deletes the account's sections (sign-out), so the next account never sees them.
+    public func removeAccountData() {
+        for key in Self.accountKeys { try? FileManager.default.removeItem(at: url(key)) }
+    }
+
     private func write<T: Codable>(_ value: T, key: String) {
         guard let data = try? JSONEncoder().encode(Box(storedAt: now(), value: value)) else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

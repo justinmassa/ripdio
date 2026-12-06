@@ -12,7 +12,17 @@ private struct UnconfiguredTokens: SpotifyTokenProviding {
 
 
 extension AppModel {
-    static let previewColors = [KitColor(hex: "#8c5a3c"), KitColor(hex: "#3f5f78"), KitColor(hex: "#b89466")]
+    /// The mesh behind the player bar. `-RIPdioPreviewArt light|dark` swaps in a near-white or a
+    /// near-black cover's colors, to check the overlay's darkening.
+    static var previewColors: [KitColor] {
+        let i = CommandLine.arguments.firstIndex(of: "-RIPdioPreviewArt")
+        let kind = i.flatMap { CommandLine.arguments.indices.contains($0 + 1) ? CommandLine.arguments[$0 + 1] : nil }
+        switch kind {
+        case "light": return [KitColor(hex: "#f4f1ea"), KitColor(hex: "#e6e9ee"), KitColor(hex: "#fafafa")]
+        case "dark": return [KitColor(hex: "#1c1c1e"), KitColor(hex: "#2a2622"), KitColor(hex: "#14181c")]
+        default: return [KitColor(hex: "#8c5a3c"), KitColor(hex: "#3f5f78"), KitColor(hex: "#b89466")]
+        }
+    }
 
     static func preview() -> AppModel {
         let remote = CommandLine.arguments.contains("-RIPdioPreviewRemote")
