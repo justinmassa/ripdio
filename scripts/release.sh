@@ -90,6 +90,19 @@ if (( ${#PROBLEMS[@]} > 0 )); then
   exit 1
 fi
 
+# Release download base, derived from SUFeedURL (preflight guarantees it has no placeholder).
+FEED_URL="$(sed -n 's/^ *SUFeedURL: *"\{0,1\}\([^"]*\)"\{0,1\} *$/\1/p' project.yml | head -n1)"
+RELEASE_BASE="${FEED_URL%/releases/latest/download/appcast.xml}"
+if [[ -z "$FEED_URL" || "$RELEASE_BASE" == "$FEED_URL" ]]; then
+  echo "SUFeedURL in project.yml must end in /releases/latest/download/appcast.xml (found: ${FEED_URL:-nothing})." >&2
+  exit 1
+fi
+DOWNLOAD_URL="${RELEASE_BASE}/releases/download/v${VERSION}/RIPdio-${VERSION}.zip"
+
+xml_escape() {
+  printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'
+}
+
 # ---------------------------------------------------------------- plan
 SIGN_ARGS=()
 if [[ -n "$KEY_ACCOUNT" ]]; then SIGN_ARGS=(--account "$KEY_ACCOUNT"); fi
@@ -172,9 +185,9 @@ Done. Upload ${ZIP} to the GitHub release, and add this item to appcast.xml
       <sparkle:version>${BUILD_NUMBER}</sparkle:version>
       <sparkle:shortVersionString>${VERSION}</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/<owner>/ripdio/releases/download/v${VERSION}/RIPdio-${VERSION}.zip"
-                 sparkle:edSignature="${ED_SIGNATURE}"
-                 length="${LENGTH}"
+      <enclosure url="$(xml_escape "$DOWNLOAD_URL")"
+                 sparkle:edSignature="$(xml_escape "$ED_SIGNATURE")"
+                 length="$(xml_escape "$LENGTH")"
                  type="application/octet-stream"/>
     </item>
 

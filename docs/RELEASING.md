@@ -34,13 +34,27 @@ If you pick another profile name, set `RIPDIO_NOTARY_PROFILE` to match.
 
 ## 4. Generate the Sparkle update key
 
-The update key proves an update really came from you. Run the tool Sparkle ships (it exists after the first build):
+The update key proves an update really came from you.
 
-```
-build/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys
-```
+1. Download Sparkle's tools by resolving the project's packages once:
 
-It stores the private key in your keychain and prints the public key. Paste the public key between the quotes of `SUPublicEDKey` in `project.yml`, then run `xcodegen generate`. Back up the private key (`generate_keys -x backup.key`) somewhere safe and private. If you lose it, existing installs can never be updated.
+   ```
+   xcodegen generate && xcodebuild -resolvePackageDependencies -project RIPdio.xcodeproj -scheme RIPdio -derivedDataPath build
+   ```
+2. Generate the key:
+
+   ```
+   build/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys
+   ```
+
+   It stores the private key in your keychain and prints the public key. Paste the public key between the quotes of `SUPublicEDKey` in `project.yml`, then run `xcodegen generate`.
+3. Back up the private key to a place outside this project folder, and never commit it:
+
+   ```
+   build/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys -x ~/Documents/ripdio-sparkle-backup.key
+   ```
+
+   Keep that file somewhere private. If you lose the key, existing installs can never be updated.
 
 Until this key is set, the app's "Check for updates" menu item stays disabled ("Updates turn on with the first signed release").
 
