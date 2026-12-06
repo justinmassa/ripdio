@@ -11,6 +11,7 @@ import Testing
         let store = KeychainStore(service: "app.ripdio.tests.\(UUID().uuidString)")
         return (store, d, dir, {
             d.removePersistentDomain(forName: name)
+            store.deleteItem()
             try? FileManager.default.removeItem(at: dir)
         })
     }

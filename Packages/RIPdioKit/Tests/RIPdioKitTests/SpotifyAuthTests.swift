@@ -29,7 +29,8 @@ import Testing
     }
 
     @Test func authorizeURLContents() async throws {
-        let (auth, _, _) = makeAuth()
+        let (auth, kc, _) = makeAuth()
+        defer { kc.deleteItem() }
         let url = await auth.authorizeURL(pkce: PKCE.make(), state: "st8")
         let s = url.absoluteString
         #expect(s.hasPrefix("https://accounts.spotify.com/authorize?"))
@@ -46,7 +47,7 @@ import Testing
     @Test func accessTokenRefreshesStoresAndCaches() async throws {
         let (auth, kc, stub) = makeAuth()
         try kc.set("r1", for: .spotifyRefreshToken)
-        defer { kc.remove(.spotifyRefreshToken) }
+        defer { kc.deleteItem() }
         stub.handler = { req in
             (Self.response(req.url, 200),
              Data(#"{"access_token":"a","expires_in":3600,"refresh_token":"r2"}"#.utf8))
@@ -67,7 +68,7 @@ import Testing
     @Test func refreshKeepsOldTokenWhenNoneReturned() async throws {
         let (auth, kc, stub) = makeAuth()
         try kc.set("r1", for: .spotifyRefreshToken)
-        defer { kc.remove(.spotifyRefreshToken) }
+        defer { kc.deleteItem() }
         stub.handler = { req in
             (Self.response(req.url, 200), Data(#"{"access_token":"a","expires_in":3600}"#.utf8))
         }
@@ -78,7 +79,7 @@ import Testing
     @Test func refresh400Throws() async throws {
         let (auth, kc, stub) = makeAuth()
         try kc.set("r1", for: .spotifyRefreshToken)
-        defer { kc.remove(.spotifyRefreshToken) }
+        defer { kc.deleteItem() }
         stub.handler = { req in
             (Self.response(req.url, 400), Data(#"{"error":"invalid_grant"}"#.utf8))
         }
@@ -88,7 +89,8 @@ import Testing
     }
 
     @Test func notSignedInThrows() async {
-        let (auth, _, _) = makeAuth()
+        let (auth, kc, _) = makeAuth()
+        defer { kc.deleteItem() }
         await #expect(throws: SpotifyAuthError.notSignedIn) {
             _ = try await auth.accessToken()
         }
@@ -96,6 +98,7 @@ import Testing
 
     @Test func signOutClearsTokens() async throws {
         let (auth, kc, _) = makeAuth()
+        defer { kc.deleteItem() }
         try kc.set("r1", for: .spotifyRefreshToken)
         await auth.signOut()
         #expect(kc.get(.spotifyRefreshToken) == nil)
@@ -104,7 +107,7 @@ import Testing
 
     @Test func signInHappyPath() async throws {
         let (auth, kc, stub) = makeAuth()
-        defer { kc.remove(.spotifyRefreshToken) }
+        defer { kc.deleteItem() }
         stub.handler = { req in
             (Self.response(req.url, 200),
              Data(#"{"access_token":"acc","expires_in":3600,"refresh_token":"rNew"}"#.utf8))
@@ -124,7 +127,8 @@ import Testing
     }
 
     @Test func signInStateMismatch() async throws {
-        let (auth, _, _) = makeAuth()
+        let (auth, kc, _) = makeAuth()
+        defer { kc.deleteItem() }
         await #expect(throws: SpotifyAuthError.stateMismatch) {
             try await auth.signIn(openURL: { _ in
                 Task { await Self.hitCallback("code=c&state=WRONG") }
@@ -133,7 +137,8 @@ import Testing
     }
 
     @Test func signInDenied() async throws {
-        let (auth, _, _) = makeAuth()
+        let (auth, kc, _) = makeAuth()
+        defer { kc.deleteItem() }
         await #expect(throws: SpotifyAuthError.denied("access_denied")) {
             try await auth.signIn(openURL: { url in
                 let state = URLComponents(url: url, resolvingAgainstBaseURL: false)!

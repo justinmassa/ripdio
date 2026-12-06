@@ -22,7 +22,7 @@ import Testing
     func rejectedRefreshIsNotRetriedUntilANewSignIn(status: Int) async throws {
         let (auth, kc, stub) = makeAuth()
         try kc.set("dead", for: .spotifyRefreshToken)
-        defer { kc.remove(.spotifyRefreshToken) }
+        defer { kc.deleteItem() }
         stub.handler = { req in (Self.response(req.url, status), Data(#"{"error":"invalid_grant"}"#.utf8)) }
         for _ in 0..<3 {
             await #expect(throws: SpotifyAuthError.refreshFailed(status: status)) { _ = try await auth.accessToken() }
@@ -40,7 +40,7 @@ import Testing
     @Test func serverTroubleAtTheTokenEndpointIsRetriedLater() async throws {
         let (auth, kc, stub) = makeAuth()
         try kc.set("r1", for: .spotifyRefreshToken)
-        defer { kc.remove(.spotifyRefreshToken) }
+        defer { kc.deleteItem() }
         stub.handler = { req in (Self.response(req.url, 503), Data()) }
         await #expect(throws: SpotifyAuthError.refreshFailed(status: 503)) { _ = try await auth.accessToken() }
         await #expect(throws: SpotifyAuthError.refreshFailed(status: 503)) { _ = try await auth.accessToken() }
@@ -51,7 +51,7 @@ import Testing
     @Test func signOutDuringARefreshKeepsTheUserSignedOut() async throws {
         let (auth, kc, stub) = makeAuth()
         try kc.set("r1", for: .spotifyRefreshToken)
-        defer { kc.remove(.spotifyRefreshToken) }
+        defer { kc.deleteItem() }
         let gate = DispatchSemaphore(value: 0)
         stub.handler = { req in
             gate.wait()

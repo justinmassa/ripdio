@@ -72,6 +72,15 @@ public struct KeychainStore: Sendable {
         }
     }
 
+    /// Deletes this service's one Keychain item and forgets the in-memory copy. Tests call it in a
+    /// `defer` so a run leaves nothing behind in the login Keychain.
+    func deleteItem() {
+        Self.cache.withLock { cache in
+            _ = SecItemDelete(itemQuery as CFDictionary)
+            cache.removeValue(forKey: service)
+        }
+    }
+
     // MARK: Storage
 
     /// Per service, the decoded secrets once read.

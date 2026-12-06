@@ -5,6 +5,7 @@ import Testing
 @Suite struct KeychainStoreTests {
     @Test func roundTrip() throws {
         let store = KeychainStore(service: "app.ripdio.tests.\(UUID().uuidString)")
+        defer { store.deleteItem() }
         #expect(store.get(.spotifyClientID) == nil)
         try store.set("secret-1", for: .spotifyClientID)
         #expect(store.get(.spotifyClientID) == "secret-1")
@@ -13,11 +14,22 @@ import Testing
         store.remove(.spotifyClientID)
         #expect(store.get(.spotifyClientID) == nil)
     }
+
+    /// deleteItem removes the Keychain item itself, not just a field, and forgets the cached copy,
+    /// so the next read goes back to the Keychain and finds nothing.
+    @Test func deleteItemRemovesTheItem() throws {
+        let store = KeychainStore(service: "app.ripdio.tests.\(UUID().uuidString)")
+        defer { store.deleteItem() }
+        try store.set("secret", for: .spotifyClientID)
+        store.deleteItem()
+        #expect(store.get(.spotifyClientID) == nil)
+    }
 }
 
 @Suite struct ListenBrainzSecretTests {
     @Test func tokenRoundTrips() throws {
         let store = KeychainStore(service: "app.ripdio.tests.\(UUID().uuidString)")
+        defer { store.deleteItem() }
         #expect(store.get(.listenBrainzToken) == nil)
         try store.set("tok-1", for: .listenBrainzToken)
         #expect(store.get(.listenBrainzToken) == "tok-1")
@@ -27,6 +39,7 @@ import Testing
 
     @Test func removeRawDeletesLegacyEntry() throws {
         let store = KeychainStore(service: "app.ripdio.tests.\(UUID().uuidString)")
+        defer { store.deleteItem() }
         try store.set("keep-me", for: .spotifyClientID)
         try store.setRaw("old-key", for: "listenBrainzToken")
         #expect(store.get(.listenBrainzToken) == "old-key")
