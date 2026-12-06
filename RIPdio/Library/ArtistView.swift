@@ -21,8 +21,9 @@ struct ArtistView: View {
                         art: { ArtImage(url: QueueItemArt.url(a.images)) },
                         buttons: {
                             RdioButton(title: "Play station", symbol: "dot.radiowaves.left.and.right",
-                                       enabled: false) {}
-                                .help("Stations arrive in a later version of RIPdio.")
+                                       enabled: !model.isBuildingStation) {
+                                model.startStation(.artist(name: a.name))
+                            }
                             PlusMenuButton(model: model, target: .artist(a))
                         })
                 } else {

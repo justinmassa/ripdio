@@ -23,8 +23,12 @@ public final class PlaybackCoordinator {
     public private(set) var mode: PlaybackMode = .local
     public private(set) var lastError: UserFacingError?
     @ObservationIgnored public var autoPlayProvider: (@Sendable () async -> QueueItem?)?
+    /// Fetches more tracks for a station item (its seed, and every URI the item already has).
+    @ObservationIgnored public var stationRefiller: (@Sendable (StationSeed, Set<String>) async throws -> [String])?
 
     static let maxConsecutiveSkips = 5
+    /// A station is topped up when this many of its tracks (or fewer) are left to play.
+    static let stationRefillThreshold = 3
 
     @ObservationIgnored private let engine: any PlaybackEngine
     @ObservationIgnored private let queueStore: QueueStore
@@ -61,6 +65,8 @@ public final class PlaybackCoordinator {
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored var actionTask: Task<Void, Never>?
     @ObservationIgnored var saveTask: Task<Void, Never>?
+    /// Station items being refilled right now, so none is fetched for twice at once.
+    @ObservationIgnored var refillTasks: [UUID: Task<Void, Never>] = [:]
 
     public init(engine: any PlaybackEngine,
                 queueStore: QueueStore = QueueStore(),
@@ -198,6 +204,7 @@ public final class PlaybackCoordinator {
         case .later: queue.playLater(item, using: &rng)
         }
         scheduleSave()
+        refillStationsIfNeeded()
         let startsNow = gesture == .plain || gesture == .command || wasEmpty
         guard startsNow else { return }
         userActed()
@@ -327,6 +334,7 @@ public final class PlaybackCoordinator {
             uri = queue.currentTrackURI
         }
         scheduleSave()
+        refillStationsIfNeeded()
         guard uri != nil else {
             isPlaying = false
             sentURI = nil
@@ -334,6 +342,59 @@ public final class PlaybackCoordinator {
         }
         await playCurrent()
     }
+
+    // MARK: - Stations
+
+    /// Starts a refill for the current or queued station that is down to its last few tracks.
+    /// The fetch runs on its own task, so playback never waits for it; only the append joins the
+    /// serial action chain. Called after every change to the queue or the playing track.
+    func refillStationsIfNeeded() {
+        guard let refiller = stationRefiller else { return }
+        for item in [queue.current].compactMap({ $0 }) + queue.upNext {
+            guard case .station(let seed) = item.kind, refillTasks[item.id] == nil,
+                  let remaining = queue.remainingTracks(inItem: item.id),
+                  remaining <= Self.stationRefillThreshold else { continue }
+            let id = item.id
+            let exclude = Set(item.trackURIs)
+            refillTasks[id] = Task { [weak self] in
+                let uris = (try? await refiller(seed, exclude)) ?? []
+                guard let self else { return }
+                let append = self.enqueue { c in
+                    c.refillTasks[id] = nil
+                    guard !uris.isEmpty else { return }
+                    c.queue.appendTracks(uris, toItem: id, using: &c.rng)
+                    c.scheduleSave()
+                }
+                await append.value
+            }
+        }
+    }
+
+    /// The artist of the last song played, for AutoPlay's seed.
+    public var lastPlayedArtist: String? {
+        if let name = nowPlaying?.artists.first?.name { return name }
+        switch queue.history.first?.kind {
+        case .album, .playlist, .track: return nil
+        case .station(let seed): return seed.kind.seedArtist
+        case nil: return nil
+        }
+    }
+
+    /// Stations started lately, most recent first, one per seed (an AutoPlay run counts as its
+    /// artist's station). From the play log, which keeps the last 500 starts.
+    public func recentStations(limit: Int) -> [StationSeed] {
+        var seen = Set<StationKind>()
+        var out: [StationSeed] = []
+        for played in playLog.recentPlayed(limit: Self.playLogScan) {
+            guard case .station(var seed) = played.item.kind else { continue }
+            if case .autoPlay(let name) = seed.kind { seed.kind = .artist(name: name) }
+            guard seen.insert(seed.kind).inserted else { continue }
+            out.append(seed)
+            if out.count == limit { break }
+        }
+        return out
+    }
+    private static let playLogScan = 500
 
     /// Plays the queue's current track, skipping unplayable ones (bounded).
     private func playCurrent(startMs: Int = 0) async {
@@ -355,6 +416,7 @@ public final class PlaybackCoordinator {
                 retryCount = 0
                 lastError = nil
                 logCurrentItem()
+                refillStationsIfNeeded()
                 return
             } catch SpotifyError.notFound {
                 guard skips < Self.maxConsecutiveSkips else {

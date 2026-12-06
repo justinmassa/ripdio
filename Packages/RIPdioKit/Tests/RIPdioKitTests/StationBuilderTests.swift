@@ -1,0 +1,286 @@
+import Foundation
+import Testing
+@testable import RIPdioKit
+
+// MARK: - Fakes
+
+/// Similar artists and top track names by artist. Names listed in `broken` throw (not cancellation).
+struct FakeStationLastFM: StationLastFM {
+    var similar: [String: [String]] = [:]
+    var top: [String: [String]] = [:]
+    var broken: Set<String> = []
+    func similarArtistNames(_ artist: String, limit: Int) async throws -> [String] {
+        if broken.contains(artist) { throw URLError(.notConnectedToInternet) }
+        return Array((similar[artist] ?? []).prefix(limit))
+    }
+    func topTrackNames(_ artist: String, limit: Int) async throws -> [String] {
+        if broken.contains(artist) { throw URLError(.notConnectedToInternet) }
+        return Array((top[artist] ?? []).prefix(limit))
+    }
+}
+
+/// Resolves "Artist|Title" to a URI that spells the artist back out. `miss` and `failing` are keyed "Artist|Title".
+final class FakeStationResolver: StationTrackResolving, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _calls: [String] = []
+    var miss: Set<String> = []
+    var failing: Set<String> = []
+    var calls: [String] { lock.withLock { _calls } }
+    func resolveStationTrack(artist: String, title: String) async -> StationTrackResolution {
+        let key = "\(artist)|\(title)"
+        lock.withLock { _calls.append(key) }
+        if failing.contains(key) { return .failed }
+        if miss.contains(key) { return .miss }
+        return .found(StationTrack(uri: "spotify:track:\(key)", artist: artist))
+    }
+}
+
+struct FakeStationCatalog: StationCatalog {
+    var byArtist: [String: [StationTrack]] = [:]
+    func tracks(byArtist name: String) async throws -> [StationTrack] { byArtist[name] ?? [] }
+}
+
+func artistOf(_ uri: String) -> String {
+    String(uri.dropFirst("spotify:track:".count).split(separator: "|")[0])
+}
+
+/// One seed artist, 10 library artists, 30 similar artists (one of which, "L3", is in the library).
+struct World {
+    static let seed = "Seed"
+    static let libraryArtists = (0..<10).map { "L\($0)" }
+    static let similarArtists = (0..<30).map { "S\($0)" } + ["L3"]
+    static let tracks = (0..<10).map { "T\($0)" }
+
+    static func lastFM() -> FakeStationLastFM {
+        var f = FakeStationLastFM()
+        f.similar[seed] = similarArtists
+        for a in [seed] + libraryArtists + similarArtists { f.top[a] = tracks }
+        for (i, a) in libraryArtists.enumerated() { f.similar[a] = ["S\(i)", "S\(i + 10)"] }
+        return f
+    }
+
+    static func library(savedTracks: [StationTrack] = []) -> StationLibrary {
+        StationLibrary(artists: libraryArtists, tracks: savedTracks)
+    }
+
+    static func builder(resolver: FakeStationResolver = FakeStationResolver(),
+                        catalog: FakeStationCatalog = FakeStationCatalog(),
+                        lastFM: FakeStationLastFM? = lastFM(),
+                        library: StationLibrary = library(),
+                        seed: UInt64 = 7) -> StationBuilder {
+        StationBuilder(lastFM: { lastFM }, resolver: resolver, catalog: catalog, library: { library },
+                       rng: SeededRNG(seed))
+    }
+
+    static func isKnown(_ artist: String) -> Bool { artist == seed || libraryArtists.contains(artist) }
+    static func isSimilar(_ artist: String) -> Bool { artist.hasPrefix("S") }
+}
+
+private func seed(_ a: Double) -> StationSeed { StationSeed(kind: .artist(name: World.seed), adventurousness: a) }
+
+/// Runs `batches` batches of `size`, feeding every URI back as `exclude`.
+private func run(_ b: StationBuilder, seed: StationSeed, batches: Int, size: Int) async throws -> [String] {
+    var all: [String] = []
+    for _ in 0..<batches {
+        all += try await b.nextBatch(for: seed, size: size, exclude: Set(all))
+    }
+    return all
+}
+
+// MARK: - Tests
+
+@Suite struct StationBuilderTests {
+    @Test func adventurousnessZeroStaysWithSeedAndLibraryArtists() async throws {
+        let uris = try await run(World.builder(), seed: seed(0), batches: 5, size: 10)
+        #expect(uris.count == 50)
+        #expect(uris.allSatisfy { World.isKnown(artistOf($0)) })
+    }
+
+    @Test func adventurousnessOneIsMostlySimilarArtistsNotInLibrary() async throws {
+        let uris = try await run(World.builder(), seed: seed(1), batches: 5, size: 10)
+        let similar = uris.filter { World.isSimilar(artistOf($0)) }.count
+        #expect(Double(similar) / Double(uris.count) >= 0.8)
+    }
+
+    @Test func adventurousnessHalfSplitsFiftyFiftyOver100Tracks() async throws {
+        for rngSeed: UInt64 in [1, 7, 99] {
+            let b = World.builder(seed: rngSeed)
+            let uris = try await run(b, seed: seed(0.5), batches: 10, size: 10)
+            #expect(uris.count == 100)
+            let share = Double(uris.filter { World.isSimilar(artistOf($0)) }.count) / 100
+            #expect(abs(share - 0.5) <= 0.10, "seed \(rngSeed): \(share)")
+        }
+    }
+
+    @Test func oneBigBatchAlsoSplitsEvenly() async throws {
+        let uris = try await World.builder().nextBatch(for: seed(0.5), size: 100, exclude: [])
+        let share = Double(uris.filter { World.isSimilar(artistOf($0)) }.count) / Double(uris.count)
+        #expect(uris.count == 100)
+        #expect(abs(share - 0.5) <= 0.10)
+    }
+
+    @Test func noArtistTwiceInARowInsideOrAcrossBatches() async throws {
+        for a in [0.0, 0.5, 1.0] {
+            let uris = try await run(World.builder(), seed: seed(a), batches: 6, size: 10)
+            let artists = uris.map(artistOf)
+            for (x, y) in zip(artists, artists.dropFirst()) { #expect(x != y, "adventurousness \(a)") }
+        }
+    }
+
+    @Test func excludedURIsNeverComeBack() async throws {
+        // Exclude everything the seed artist has; a station at 0 must still fill from the library.
+        let blocked = Set(World.tracks.map { "spotify:track:Seed|\($0)" })
+        for _ in 0..<5 {
+            let uris = try await World.builder().nextBatch(for: seed(0), size: 20, exclude: blocked)
+            #expect(uris.count == 20)
+            #expect(Set(uris).isDisjoint(with: blocked))
+            #expect(Set(uris).count == uris.count)
+        }
+    }
+
+    @Test func unresolvedCandidatesAreSkippedAndTheBatchIsStillFull() async throws {
+        let resolver = FakeStationResolver()
+        // Half of every artist's tracks are misses, some fail outright.
+        for a in [World.seed] + World.libraryArtists + World.similarArtists {
+            for (i, t) in World.tracks.enumerated() {
+                if i % 2 == 0 { resolver.miss.insert("\(a)|\(t)") }
+                if i == 1 { resolver.failing.insert("\(a)|\(t)") }
+            }
+        }
+        let uris = try await World.builder(resolver: resolver).nextBatch(for: seed(0.5), size: 10, exclude: [])
+        #expect(uris.count == 10)
+    }
+
+    @Test func givesUpAfterBoundedAttemptsWhenNothingResolves() async throws {
+        let resolver = FakeStationResolver()
+        for a in [World.seed] + World.libraryArtists + World.similarArtists {
+            for t in World.tracks { resolver.miss.insert("\(a)|\(t)") }
+        }
+        let b = World.builder(resolver: resolver,
+                              catalog: FakeStationCatalog(byArtist: [World.seed: [StationTrack(uri: "spotify:track:Seed|cat", artist: "Seed")]]))
+        let uris = try await b.nextBatch(for: seed(0.5), size: 10, exclude: [])
+        #expect(resolver.calls.count <= 30)
+        #expect(uris == ["spotify:track:Seed|cat"])   // fell back to the catalog, did not spin
+    }
+
+    @Test func libraryTracksAreUsedWithoutResolving() async throws {
+        let saved = (0..<4).map { StationTrack(uri: "spotify:track:L1|saved\($0)", artist: "L1") }
+        let resolver = FakeStationResolver()
+        let b = World.builder(resolver: resolver, lastFM: World.lastFM(), library: World.library(savedTracks: saved))
+        let uris = try await run(b, seed: seed(0), batches: 6, size: 10)
+        #expect(uris.contains { $0.contains("saved") })
+        #expect(!resolver.calls.contains { $0.contains("saved") })
+    }
+
+    @Test func youFMMixesLibraryWithSimilarOfLibraryArtists() async throws {
+        let b = World.builder()
+        let known = try await b.nextBatch(for: StationSeed(kind: .youFM, adventurousness: 0), size: 30, exclude: [])
+        #expect(known.count == 30)
+        #expect(known.allSatisfy { World.libraryArtists.contains(artistOf($0)) })
+        let mixed = try await World.builder().nextBatch(for: StationSeed(kind: .youFM, adventurousness: 1), size: 20, exclude: [])
+        #expect(mixed.filter { World.isSimilar(artistOf($0)) }.count >= 16)
+    }
+
+    @Test func autoPlayBehavesLikeAnArtistStation() async throws {
+        let uris = try await World.builder().nextBatch(
+            for: StationSeed(kind: .autoPlay(fromArtist: World.seed), adventurousness: 0), size: 20, exclude: [])
+        #expect(uris.count == 20)
+        #expect(uris.allSatisfy { World.isKnown(artistOf($0)) })
+        #expect(uris.contains { artistOf($0) == World.seed })
+    }
+
+    @Test func lastFMErrorsDegradeToWhatIsKnown() async throws {
+        var f = World.lastFM()
+        f.broken.insert(World.seed)
+        let uris = try await World.builder(lastFM: f).nextBatch(for: seed(1), size: 10, exclude: [])
+        #expect(uris.count == 10)   // seed's similar list failed; library artists fill in
+    }
+
+    // MARK: No Last.fm key
+
+    @Test func withoutLastFMAnArtistStationUsesTheArtistsCatalogAndLibraryTracks() async throws {
+        let cat = (0..<6).map { StationTrack(uri: "spotify:track:Seed|c\($0)", artist: "Seed") }
+        let saved = [StationTrack(uri: "spotify:track:Seed|saved", artist: "Seed"),
+                     StationTrack(uri: "spotify:track:Other|saved", artist: "Other")]
+        let b = World.builder(catalog: FakeStationCatalog(byArtist: ["Seed": cat]), lastFM: nil,
+                              library: World.library(savedTracks: saved))
+        let uris = try await b.nextBatch(for: seed(1), size: 10, exclude: [])
+        #expect(Set(uris) == Set(cat.map(\.uri) + ["spotify:track:Seed|saved"]))   // slider ignored
+    }
+
+    @Test func withoutLastFMYouFMIsAShuffleOfSavedTracks() async throws {
+        let saved = (0..<12).map { StationTrack(uri: "spotify:track:A\($0 % 4)|s\($0)", artist: "A\($0 % 4)") }
+        let b = World.builder(lastFM: nil, library: World.library(savedTracks: saved))
+        let uris = try await b.nextBatch(for: StationSeed(kind: .youFM, adventurousness: 1), size: 10,
+                                         exclude: [saved[0].uri])
+        #expect(uris.count == 10)
+        #expect(Set(uris).isSubset(of: Set(saved.map(\.uri))))
+        #expect(!uris.contains(saved[0].uri))
+        let artists = uris.map(artistOf)
+        for (x, y) in zip(artists, artists.dropFirst()) { #expect(x != y) }
+    }
+
+    @Test func withoutLastFMAutoPlayIsTheArtistStation() async throws {
+        let cat = (0..<4).map { StationTrack(uri: "spotify:track:Seed|c\($0)", artist: "Seed") }
+        let b = World.builder(catalog: FakeStationCatalog(byArtist: ["Seed": cat]), lastFM: nil)
+        let uris = try await b.nextBatch(for: StationSeed(kind: .autoPlay(fromArtist: "Seed"), adventurousness: 0.5),
+                                         size: 10, exclude: [])
+        #expect(Set(uris) == Set(cat.map(\.uri)))
+    }
+
+    @Test func nothingResolvingThrowsEmptyInsteadOfReturningAnEmptyStation() async {
+        let b = World.builder(lastFM: nil, library: StationLibrary(artists: [], tracks: []))
+        await #expect(throws: StationError.empty) {
+            _ = try await b.nextBatch(for: seed(0.5), size: 10, exclude: [])
+        }
+    }
+
+    @Test func cancellationIsRethrown() async {
+        let b = World.builder()
+        let task = Task { () throws -> [String] in
+            while !Task.isCancelled { await Task.yield() }   // cancelled before the builder is asked
+            return try await b.nextBatch(for: seed(0.5), size: 10, exclude: [])
+        }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+    }
+}
+
+struct FakeStationSpotify: StationSpotify {
+    var albums: [String: [Album]] = [:]
+    var tracksByAlbum: [String: [Track]] = [:]
+    var failingAlbums: Set<String> = []
+    func artistAlbums(id: String, groups: [AlbumGroup], offset: Int) async throws -> Page<Album> {
+        Make.page(albums[id] ?? [])
+    }
+    func albumTracks(id: String, offset: Int) async throws -> Page<Track> {
+        if failingAlbums.contains(id) { throw URLError(.notConnectedToInternet) }
+        return Make.page(tracksByAlbum[id] ?? [])
+    }
+}
+
+@Suite struct SpotifyStationCatalogTests {
+    @Test func collectsTheFirstAlbumsTracksAndSurvivesOneAlbumFailing() async throws {
+        var fake = FakeStationSpotify()
+        fake.albums["ar1"] = (1...8).map { Make.album("al\($0)", "Album \($0)", artist: "Seed") }
+        for n in 1...8 { fake.tracksByAlbum["al\(n)"] = [Make.track("t\(n)", "Song \(n)", artist: "Seed")] }
+        fake.failingAlbums = ["al2"]
+        let catalog = SpotifyStationCatalog(spotify: fake, artistID: { $0 == "Seed" ? "ar1" : nil }, albumLimit: 6)
+        let tracks = try await catalog.tracks(byArtist: "Seed")
+        #expect(tracks.map(\.uri) == ["spotify:track:t1", "spotify:track:t3", "spotify:track:t4",
+                                       "spotify:track:t5", "spotify:track:t6"])
+        #expect(tracks.allSatisfy { $0.artist == "Seed" })
+        #expect(try await catalog.tracks(byArtist: "Nobody").isEmpty)
+    }
+}
+
+@Suite struct StationQueueItemTests {
+    @Test func titlesAndSubtitle() {
+        let a = QueueItem.station(StationSeed(kind: .artist(name: "Radiohead"), adventurousness: 0.5), trackURIs: ["x"])
+        #expect(a.title == "Radiohead station" && a.subtitle == "Station")
+        let f = QueueItem.station(StationSeed(kind: .youFM, adventurousness: 0.5), trackURIs: ["x"])
+        #expect(f.title == "You FM" && f.subtitle == "Station")
+        let p = QueueItem.station(StationSeed(kind: .autoPlay(fromArtist: "Beck"), adventurousness: 0.5), trackURIs: ["x"])
+        #expect(p.title == "Beck station")
+    }
+}

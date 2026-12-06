@@ -7,7 +7,7 @@ import RIPdioKit
 /// cover is a generated solid color, never real artwork.
 ///
 /// Launch arguments: `-RIPdioPreviewRoute favorites|playlists|playlist|followed|album|artist|search|home|
-/// trending|newReleases|recommendations|browse|tag`
+/// trending|newReleases|recommendations|browse|stations|tag`
 /// opens that screen; `-RIPdioPreviewSearch <text>` types into the search field;
 /// `-RIPdioPreviewNowPlaying` opens now playing; `-RIPdioPreviewEmptyQueue` queues nothing.
 actor PreviewCatalog: CatalogAPI {
@@ -55,6 +55,7 @@ actor PreviewCatalog: CatalogAPI {
         case "newReleases": .newReleases
         case "recommendations": .recommendations
         case "browse": .browse
+        case "stations": .stations
         case "tag": .tag("Preview genre 1")
         default: .trending
         }

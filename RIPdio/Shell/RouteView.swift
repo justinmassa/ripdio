@@ -18,6 +18,7 @@ struct RouteView: View {
         case .newReleases: NewReleasesView(model: model)
         case .recommendations: RecommendationsView(model: model)
         case .browse: BrowseView(model: model)
+        case .stations: StationsView(model: model)
         case .tag(let t): TagView(model: model, tag: t).id(t)
         default: RoutePlaceholder(model: model)
         }

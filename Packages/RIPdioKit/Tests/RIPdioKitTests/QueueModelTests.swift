@@ -339,3 +339,79 @@ private func item(_ name: String, tracks n: Int) -> QueueItem {
         #expect(q.history.first?.startIndex == nil)
     }
 }
+
+@Suite struct QueueModelAppendTests {
+    private func station(_ n: Int) -> QueueItem {
+        QueueItem(kind: .station(StationSeed(kind: .youFM, adventurousness: 0.5)), title: "You FM",
+                  trackURIs: (1...n).map { "spotify:track:s\($0)" })
+    }
+
+    @Test func appendingToTheCurrentItemKeepsPlayingOrder() {
+        var q = QueueModel()
+        let s = station(3)
+        q.playNow(s)
+        q.advance()
+        #expect(q.currentTrackURI == "spotify:track:s2")
+        q.appendTracks(["spotify:track:n1", "spotify:track:n2"], toItem: s.id)
+        #expect(q.current?.trackURIs == ["spotify:track:s1", "spotify:track:s2", "spotify:track:s3",
+                                         "spotify:track:n1", "spotify:track:n2"])
+        #expect(q.currentTrackURI == "spotify:track:s2")
+        #expect(q.advance() == "spotify:track:s3")
+        #expect(q.advance() == "spotify:track:n1")
+        #expect(q.advance() == "spotify:track:n2")
+        #expect(q.advance() == nil)
+    }
+
+    @Test func appendingToAQueuedItemExtendsIt() {
+        var q = QueueModel()
+        let s = station(2)
+        q.playNow(item("A", tracks: 1)); q.playLater(s)
+        q.appendTracks(["spotify:track:n1"], toItem: s.id)
+        #expect(q.upNext.first?.trackURIs.count == 3)
+    }
+
+    @Test func appendingToARemovedItemIsANoOp() {
+        var q = QueueModel()
+        let s = station(2)
+        q.playNow(item("A", tracks: 1)); q.playLater(s)
+        q.remove(id: s.id)
+        let before = q
+        q.appendTracks(["spotify:track:n1"], toItem: s.id)
+        #expect(q == before)
+        q.appendTracks(["spotify:track:n1"], toItem: UUID())
+        #expect(q == before)
+    }
+
+    @Test func appendingSkipsTracksTheItemAlreadyHas() {
+        var q = QueueModel()
+        let s = station(2)
+        q.playNow(s)
+        q.appendTracks(["spotify:track:s1", "spotify:track:n1", "spotify:track:n1"], toItem: s.id)
+        #expect(q.current?.trackURIs == ["spotify:track:s1", "spotify:track:s2", "spotify:track:n1"])
+    }
+
+    @Test func appendingUnderShuffleKeepsTheShuffledPrefixAndPlaysTheNewTracks() {
+        var q = QueueModel()
+        let s = station(4)
+        var rng = SeededRNG(5)
+        q.playNow(s, using: &rng)
+        q.setShuffle(true, using: &rng)
+        let order = q.shuffleOrder
+        q.appendTracks(["spotify:track:n1", "spotify:track:n2"], toItem: s.id, using: &rng)
+        #expect(Array(q.shuffleOrder.prefix(4)) == order)
+        #expect(Set(q.shuffleOrder) == Set(0..<6))
+    }
+
+    @Test func remainingTracksCountsWhatIsLeftToPlay() {
+        var q = QueueModel()
+        let s = station(5)
+        q.playNow(s)
+        #expect(q.remainingTracks(inItem: s.id) == 4)
+        q.advance(); q.advance()
+        #expect(q.remainingTracks(inItem: s.id) == 2)
+        let queued = station(2)
+        q.playLater(queued)
+        #expect(q.remainingTracks(inItem: queued.id) == 2)
+        #expect(q.remainingTracks(inItem: UUID()) == nil)
+    }
+}

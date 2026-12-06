@@ -65,6 +65,8 @@ final class AppModel {
     let coordinator: PlaybackCoordinator
     /// Home, Trending, New Releases, Recommendations and Browse.
     let discovery: DiscoveryModel
+    /// Builds artist stations, You FM and AutoPlay (the queue's refills and the Stations screen).
+    let stationBuilder: StationBuilder
     var route: Route = .home
     private(set) var backStack: [Route] = []
     private(set) var forwardStack: [Route] = []
@@ -93,6 +95,12 @@ final class AppModel {
     private(set) var searchFocusRequest = 0
     /// Last volume set from the player bar, 0...1.
     var volume: Double = 0.7
+    /// Stations screen: the slider (familiar 0 ... adventurous 1) and the AutoPlay switch.
+    /// Both persist in `Settings`; the coordinator reads AutoPlay from the same defaults.
+    var adventurousness: Double { didSet { var s = Settings(); s.adventurousness = adventurousness } }
+    var autoPlay: Bool { didSet { var s = Settings(); s.autoPlay = autoPlay } }
+    /// True while a station's first songs are being found.
+    var isBuildingStation = false
 
     @ObservationIgnored let artLoader: ArtDataLoader
     @ObservationIgnored private let engine: any PlaybackEngine
@@ -107,16 +115,23 @@ final class AppModel {
     @ObservationIgnored private var previewSetup: (@MainActor (AppModel) -> Void)?
     /// The first library load; discovery waits on it so saved albums and followed artists are known.
     @ObservationIgnored private var libraryLoad: Task<Void, Never>?
+    @ObservationIgnored var stationTask: Task<Void, Never>?
 
     private init(api: SpotifyAPI, catalog: (any CatalogAPI)? = nil, engine: any PlaybackEngine,
                  coordinator: PlaybackCoordinator, auth: SpotifyAuth?, configured: Bool, preview: Bool,
-                 artLoader: ArtDataLoader? = nil, discovery: (LibraryStore) -> DiscoveryModel) {
+                 artLoader: ArtDataLoader? = nil, discovery: (LibraryStore) -> DiscoveryModel,
+                 stations: (LibraryStore) -> StationBuilder) {
         self.api = api
         let catalog = catalog ?? api
         self.catalog = catalog
         let library = LibraryStore(api: catalog)
         self.library = library
         self.discovery = discovery(library)
+        let builder = stations(library)
+        self.stationBuilder = builder
+        let settings = Settings()
+        self.adventurousness = settings.adventurousness
+        self.autoPlay = settings.autoPlay
         self.engine = engine
         self.coordinator = coordinator
         self.auth = auth
@@ -126,6 +141,7 @@ final class AppModel {
         self.artCache = cache
         self.blurArt = BlurArtSource(cache: cache)
         self.artLoader = artLoader ?? ArtDataLoader { try await cache.data(for: $0) }
+        wireStations(builder)
     }
 
     /// The real app, or the DEBUG-only preview when launched with `-RIPdioPreview`.
@@ -144,10 +160,17 @@ final class AppModel {
         let deviceName = Host.current().localizedName ?? ""
         let engine = ConnectEngine(api: api, localDeviceName: deviceName)
         let coordinator = PlaybackCoordinator(engine: engine, localDeviceName: deviceName)
+        // One limiter for every Spotify call discovery and stations make.
+        let limiter = RequestLimiter(permits: 4)
+        let resolver = SpotifyResolver(search: api, limiter: limiter)
         return AppModel(api: api, engine: engine, coordinator: coordinator,
-                        auth: auth, configured: auth != nil, preview: false) { library in
-            liveDiscovery(api: api, library: library)
-        }
+                        auth: auth, configured: auth != nil, preview: false,
+                        discovery: { library in
+                            liveDiscovery(api: api, library: library, limiter: limiter, resolver: resolver)
+                        },
+                        stations: { library in
+                            liveStations(api: api, library: library, limiter: limiter, resolver: resolver)
+                        })
     }
 
     // MARK: - Lifecycle
@@ -320,11 +343,14 @@ extension AppModel {
         let tokens = UnconfiguredTokens()
         let model = AppModel(api: SpotifyAPI(tokens: tokens), catalog: PreviewCatalog(), engine: engine,
                              coordinator: coordinator, auth: nil, configured: true, preview: true,
-                             artLoader: PreviewCatalog.artLoader) { _ in PreviewDiscovery.model(directory: dir) }
+                             artLoader: PreviewCatalog.artLoader,
+                             discovery: { _ in PreviewDiscovery.model(directory: dir) },
+                             stations: { _ in PreviewStations.builder() })
         model.userName = "Preview User"
         model.userID = PreviewCatalog.userID
         model.blurSource = .mesh(previewColors)
         model.route = PreviewCatalog.launchRoute()
+        if PreviewStations.seedsRecents { PreviewStations.seedRecents(PlayLog(directory: dir)) }
         model.previewSetup = { m in
             _ = m.libraryTask()
             if let q = PreviewCatalog.launchSearch() {
@@ -335,6 +361,10 @@ extension AppModel {
             m.coordinator.start()
             // `-RIPdioPreviewEmptyQueue` leaves the queue empty (now playing's empty state).
             guard !PreviewCatalog.emptyQueue else { return }
+            if PreviewStations.startsStation {
+                m.startStation(.artist(name: "Preview artist"))
+                return
+            }
             let item = QueueItem(kind: .album(id: "preview-album"), title: "Preview album",
                                  subtitle: "Preview artist", artURL: PreviewCatalog.artURL(0),
                                  trackURIs: PreviewEngine.trackURIs)
@@ -377,13 +407,19 @@ private actor PreviewEngine: PlaybackEngine {
     func state() async throws -> PlaybackState? {
         // The remote variant shows a track even though RIPdio never sent one.
         let current = uri ?? (deviceName == "RIPdio Preview Mac" ? nil : Self.trackURIs[0])
-        guard let current, let n = Self.trackURIs.firstIndex(of: current) else { return nil }
+        guard let current else { return nil }
+        // Station songs (see `PreviewStations`) carry their own artist and title.
+        let station = PreviewStations.parse(current)
+        let n = Self.trackURIs.firstIndex(of: current)
+        guard station != nil || n != nil else { return nil }
+        let name = station?.title ?? "Preview track \((n ?? 0) + 1)"
+        let artist = station?.artist ?? "Preview artist"
         let json = """
         {"device": \(Self.deviceJSON(deviceName)), "is_playing": \(uri == nil ? true : playing),
          "progress_ms": \(uri == nil ? 83_000 : elapsed()), "shuffle_state": false, "repeat_state": "off",
-         "item": {"id": "preview\(n + 1)", "name": "Preview track \(n + 1)", "uri": "\(current)",
-                  "duration_ms": 245000, "track_number": \(n + 1), "explicit": false,
-                  "artists": [{"id": "preview-artist", "name": "Preview artist", "uri": "spotify:artist:preview"}],
+         "item": {"id": "preview\((n ?? 0) + 1)", "name": "\(name)", "uri": "\(current)",
+                  "duration_ms": 245000, "track_number": \((n ?? 0) + 1), "explicit": false,
+                  "artists": [{"id": "preview-artist", "name": "\(artist)", "uri": "spotify:artist:preview"}],
                   "album": {"id": "preview-album", "name": "Preview album", "uri": "spotify:album:preview", "images": []}}}
         """
         return try Self.decode(json)

@@ -1,6 +1,13 @@
 import Foundation
 
 /// The one Spotify call the resolver needs. `SpotifyAPI` conforms; tests use a fake.
+/// One song looked up by artist and title. `failed` is not `miss`: only misses are remembered.
+public enum TrackResolution: Sendable, Equatable {
+    case found(Track), miss, failed
+
+    public var track: Track? { if case .found(let t) = self { t } else { nil } }
+}
+
 public protocol SpotifySearching: Sendable {
     func search(_ q: String, types: [SearchType], offset: Int) async throws -> SearchResults
 }
@@ -84,8 +91,13 @@ public actor SpotifyResolver {
     }
 
     public func track(artist: String, title: String) async -> Track? {
+        await resolveTrack(artist: artist, title: title).track
+    }
+
+    /// Found, a genuine miss (cached for 7 days), or failed (rate limit, network; never cached).
+    public func resolveTrack(artist: String, title: String) async -> TrackResolution {
         let key = "track|\(N.n(artist))|\(N.n(title))"
-        if let hit = fresh(key) { return hit.track }
+        if let hit = fresh(key) { return hit.track.map { .found($0) } ?? .miss }
         let wantArtist = N.n(artist), wantTitle = N.n(title)
         do {
             let q = #"track:"\#(Self.clean(title))" artist:"\#(Self.clean(artist))""#
@@ -94,8 +106,8 @@ public actor SpotifyResolver {
                 N.n($0.name) == wantTitle && $0.artists.contains { N.n($0.name) == wantArtist }
             }
             store(key, Entry(track: found, storedAt: now()))
-            return found
-        } catch { return nil }
+            return found.map { .found($0) } ?? .miss
+        } catch { return .failed }
     }
 
     public func artist(_ name: String) async -> ArtistRef? {

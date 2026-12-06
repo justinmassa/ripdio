@@ -120,8 +120,9 @@ struct ActionMenu: View {
                             highlighted: showPlaylists) {}
                         .onHover { if $0 { showPlaylists = true } }
                 }
-                row("Start station", enabled: false) {}
-                    .help("Stations arrive in a later version of RIPdio.")
+                row("Start station", enabled: target.stationArtist != nil) {
+                    if let artist = target.stationArtist { model.startStation(.artist(name: artist)) }
+                }
                     .onHover { if $0 { showPlaylists = false } }
                 row("Open in Spotify") { model.openInSpotify(target.uri) }
                     .onHover { if $0 { showPlaylists = false } }

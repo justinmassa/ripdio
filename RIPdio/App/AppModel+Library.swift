@@ -27,6 +27,17 @@ enum ActionTarget: Hashable {
     }
 
     var canQueue: Bool { if case .artist = self { false } else { true } }
+
+    /// The artist a station started from this item is built around (an album's or song's first
+    /// artist); nil for playlists, which have no single artist.
+    var stationArtist: String? {
+        switch self {
+        case .album(let a): a.artists.first?.name
+        case .track(let t): t.artists.first?.name
+        case .artist(let a): a.name
+        case .playlist: nil
+        }
+    }
 }
 
 /// The open "+" menu and where its button sits, in window coordinates.

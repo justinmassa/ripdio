@@ -94,6 +94,46 @@ public struct QueueModel: Codable, Equatable, Sendable {
         upNext.insert(upNext.remove(at: i), at: 0)
     }
 
+    // MARK: - Stations
+
+    /// Adds tracks to the end of an item that is current or waiting in upNext (a station being
+    /// refilled). Tracks the item already has are skipped. An item that has since been removed or
+    /// has already played: no change.
+    public mutating func appendTracks(_ uris: [String], toItem id: UUID) {
+        var g = SystemRandomNumberGenerator()
+        appendTracks(uris, toItem: id, using: &g)
+    }
+    public mutating func appendTracks(_ uris: [String], toItem id: UUID, using g: inout some RandomNumberGenerator) {
+        func fresh(for item: QueueItem) -> [String] {
+            var seen = Set(item.trackURIs)
+            return uris.filter { seen.insert($0).inserted }
+        }
+        if var c = current, c.id == id {
+            let added = fresh(for: c)
+            guard !added.isEmpty else { return }
+            let oldCount = c.trackURIs.count
+            c.trackURIs += added
+            current = c
+            // A shuffled item keeps its order so far; the new tracks are shuffled among themselves at the end.
+            if shuffle, shuffleOrder.count == oldCount {
+                shuffleOrder += (oldCount..<(oldCount + added.count)).shuffled(using: &g)
+            }
+        } else if let i = upNext.firstIndex(where: { $0.id == id }) {
+            upNext[i].trackURIs += fresh(for: upNext[i])
+        }
+    }
+
+    /// Tracks still to play in an item: those after the current one for the current item, all of
+    /// them for a queued item. Nil if the item is neither.
+    public func remainingTracks(inItem id: UUID) -> Int? {
+        if let c = current, c.id == id {
+            let order = playOrder(for: c)
+            guard let pos = order.firstIndex(of: currentIndex) else { return 0 }
+            return order.count - pos - 1
+        }
+        return upNext.first { $0.id == id }?.trackURIs.count
+    }
+
     // MARK: - Jumping within the current item
 
     /// Plays track `index` of the current item next; later tracks follow in play order.

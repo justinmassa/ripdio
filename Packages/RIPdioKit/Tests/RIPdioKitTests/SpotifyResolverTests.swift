@@ -263,3 +263,28 @@ final class Clock: @unchecked Sendable {
         #expect(out[1]?.id == "b")
     }
 }
+
+@Suite struct SpotifyResolverTrackOutcomeTests {
+    func tmp() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent("resolver-\(UUID().uuidString)") }
+    static let query = #"track:"Karma Police" artist:"Radiohead""#
+
+    @Test func foundMissAndFailedAreDistinctAndFailedIsNotCached() async {
+        let fake = FakeSearch()
+        let r = SpotifyResolver(search: fake, cacheDirectory: tmp())
+        await fake.setFailing(true)
+        #expect(await r.resolveTrack(artist: "Radiohead", title: "Karma Police") == .failed)
+        await fake.setFailing(false)
+        #expect(await r.resolveTrack(artist: "Radiohead", title: "Karma Police") == .miss)   // answered, no match
+        await fake.set(Self.query, Make.tracks([Make.track("1", "Karma Police", artist: "Radiohead")]))
+        // The miss is cached, but the earlier failure was not: a fresh resolver finds it.
+        let r2 = SpotifyResolver(search: fake, cacheDirectory: tmp())
+        if case .found(let t) = await r2.resolveTrack(artist: "Radiohead", title: "Karma Police") {
+            #expect(t.uri == "spotify:track:1")
+        } else { Issue.record("expected found") }
+        await fake.setFailing(true)
+        let r3 = SpotifyResolver(search: fake, cacheDirectory: tmp())
+        #expect(await r3.resolveTrack(artist: "Radiohead", title: "Nope") == .failed)
+        await fake.setFailing(false)
+        #expect(await r3.resolveTrack(artist: "Radiohead", title: "Nope") == .miss)
+    }
+}
