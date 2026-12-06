@@ -19,3 +19,11 @@ If the device fails to appear reliably, or the median latency is over 1.5s, impl
 ## Decision
 
 Pending measurements.
+
+## Apple new-releases feed
+
+Checked 2026-12-05 with curl.
+
+- `https://rss.marketingtools.apple.com/api/v2/us/music/new-releases/100/albums.json`: 404. `most-recent`, `new-music`, `recent-releases`, `coming-soon`, `top-albums` and `hot-tracks` also 404 or error (the old `rss.applemarketingtools.com` host only 301-redirects). The legacy `itunes.apple.com/us/rss/newreleases` and `justadded` feeds return 400.
+- Working: `https://rss.marketingtools.apple.com/api/v2/<cc>/music/most-played/<n>/albums.json` (200). Shape: `feed.results[]` with `artistName`, `name`, `id`, `releaseDate` (`YYYY-MM-DD`), `url`, `artworkUrl100`, `genres`. No UPC.
+- Decision: `AppleNewReleases` reads `most-played` and keeps albums released in the last 90 days, newest first. Fixture: `Tests/RIPdioKitTests/Fixtures/apple_new_releases.json` (3 items, used fields only).

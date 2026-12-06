@@ -15,6 +15,7 @@ let package = Package(
         .testTarget(
             name: "RIPdioKitTests",
             dependencies: ["RIPdioKit"],
+            resources: [.copy("Fixtures")],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
     ]
