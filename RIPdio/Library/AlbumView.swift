@@ -87,7 +87,9 @@ struct AlbumView: View {
                 if page.next == nil || page.items.isEmpty { break }
             }
             complete = true
-        } catch is CancellationError {
+        } catch where Task.isCancelled || error is CancellationError
+                        || (error as? URLError)?.code == .cancelled {
+            // Navigated away or the page restarted its load: not a failure.
             return
         } catch {
             if album == nil { failed = true }

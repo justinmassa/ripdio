@@ -130,7 +130,9 @@ struct PlaylistView: View {
             // A followed playlist under current API rules; not the "User Management" setup error.
             items = []
             state = .forbidden
-        } catch is CancellationError {
+        } catch where Task.isCancelled || error is CancellationError
+                        || (error as? URLError)?.code == .cancelled {
+            // Navigated away or the page restarted its load: not a failure.
             return
         } catch {
             if fresh.isEmpty { state = .failed }

@@ -286,4 +286,24 @@ private func item(_ name: String, tracks n: Int) -> QueueItem {
         let decoded = try JSONDecoder().decode(QueueItem.self, from: Data(old.utf8))
         #expect(decoded.startIndex == nil)
     }
+
+    @Test func repeatItemWrapsToTheFirstTrackNotTheStartIndex() {
+        var q = QueueModel()
+        q.repeatMode = .item
+        var a = item("A", tracks: 4)
+        a.startIndex = 2
+        q.playNow(a)
+        #expect(q.currentTrackURI == "spotify:track:A3")
+        #expect(q.advance() == "spotify:track:A4")
+        #expect(q.advance() == "spotify:track:A1")
+    }
+
+    @Test func itemLeavesForHistoryWithoutItsStartIndex() {
+        var q = QueueModel()
+        var a = item("A", tracks: 3)
+        a.startIndex = 1
+        q.playNow(a)
+        q.playNow(item("B", tracks: 1))
+        #expect(q.history.first?.startIndex == nil)
+    }
 }
