@@ -81,6 +81,7 @@ It adds one new thing Rdio never had: **rAIdio**, a sparkle-icon playlist helper
 - Bottom player bar, full width, about 91pt, dark, background = blurred and darkened album art (section 5.9). Prev / play-pause / next (white), "Track — Artist" centered with elapsed time, thin white scrubber, total time; shuffle and repeat at the scrubber ends; volume; queue button shown as a thumbnail of the current art.
 - Album art everywhere is square, no rounded corners, no shadows. Art supplies the color; chrome stays grey and white.
 - **Modern look (optional, Justin 2026-12-05):** a Settings toggle, off by default, gives the toolbar row a Liquid Glass treatment (system glass on macOS 26+, translucent material on older macOS) with content scrolling under it. Everything else keeps the 2014 look.
+- **Dark mode (optional, Justin 2026-12-05):** Settings > Appearance: Light (default, classic Rdio), Dark, Match system. Dark uses deep slate pages with the same blue accent; the player bar and now playing are unchanged.
 
 ### 5.2 Home
 - "Keep listening": the last 10 albums/playlists played (Spotify recently-played contexts plus RIPdio's own play log).
