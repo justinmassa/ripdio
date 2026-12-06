@@ -30,8 +30,11 @@ targets:
       properties:
         CFBundleName: RIPdio
         CFBundleDisplayName: RIPdio
-        CFBundleShortVersionString: "0.1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # TODO before the first release: see docs/RELEASING.md steps 4 and 5.
+        SUFeedURL: https://github.com/<owner>/ripdio/releases/latest/download/appcast.xml
+        SUPublicEDKey: ""
         LSMinimumSystemVersion: "14.0"
         LSApplicationCategoryType: public.app-category.music
     settings:
@@ -40,7 +43,17 @@ targets:
         PRODUCT_NAME: RIPdio
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_APP_SANDBOX: NO
-        CODE_SIGN_STYLE: Automatic
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        # Debug runs locally with an ad-hoc signature and needs no team.
+        CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    configs:
+      Release:
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "Developer ID Application"
+        # Expanded by XcodeGen from the environment when you run `xcodegen generate`.
+        DEVELOPMENT_TEAM: ${RIPDIO_TEAM_ID}
+        ENABLE_HARDENED_RUNTIME: YES

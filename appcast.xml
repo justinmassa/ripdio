@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Appcast template for RIPdio. scripts/release.sh prints the <item> to paste in.
+  Upload this file to the GitHub release as appcast.xml (see docs/RELEASING.md).
+-->
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>RIPdio</title>
+    <!--
+    <item>
+      <title>Version 0.1.0</title>
+      <pubDate>Sun, 06 Dec 2026 12:00:00 +0000</pubDate>
+      <sparkle:version>1</sparkle:version>
+      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/<owner>/ripdio/releases/download/v0.1.0/RIPdio-0.1.0.zip"
+                 sparkle:edSignature="SIGNATURE_FROM_sign_update"
+                 length="LENGTH_IN_BYTES"
+                 type="application/octet-stream"/>
+    </item>
+    -->
+  </channel>
+</rss>

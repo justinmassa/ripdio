@@ -93,6 +93,9 @@ struct ShellCommands: Commands {
         }
         CommandGroup(after: .appInfo) {
             Button("How RIPdio works") { model.navigate(.howItWorks) }
+            Button("Check for updates\u{2026}") { Updater.shared.checkForUpdates() }
+                .disabled(!Updater.shared.isEnabled)
+                .help(Updater.shared.isEnabled ? "" : "Updates turn on with the first signed release")
         }
         CommandMenu("Controls") {
             Button("Play/pause") { model.coordinator.togglePlay() }
