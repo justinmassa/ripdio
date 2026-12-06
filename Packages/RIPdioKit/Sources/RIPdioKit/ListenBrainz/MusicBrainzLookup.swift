@@ -13,15 +13,22 @@ public actor MusicBrainzLookup {
     private let throttle: PoliteThrottle
     private let fileURL: URL
     private let now: @Sendable () -> Date
+    private let sleep: @Sendable (Double) async -> Void
     private var cache: [String: Entry]
 
+    /// The longest and default waits before retrying a "server busy" 503, in seconds.
+    static let busyWaitCap: Double = 5, busyWaitDefault: Double = 2
+
+    /// - Parameter sleep: waits out a 503's `Retry-After`; injected so tests don't pause.
     public init(session: URLSession = .shared, throttle: PoliteThrottle = .musicBrainz,
                 cacheDirectory: URL = SpotifyResolver.defaultCacheDirectory,
-                now: @escaping @Sendable () -> Date = { Date() }) {
+                now: @escaping @Sendable () -> Date = { Date() },
+                sleep: @escaping @Sendable (Double) async -> Void = { s in try? await Task.sleep(for: .seconds(s)) }) {
         self.session = session
         self.throttle = throttle
         self.fileURL = cacheDirectory.appendingPathComponent("mb-artists.json")
         self.now = now
+        self.sleep = sleep
         if let data = try? Data(contentsOf: fileURL),
            let loaded = try? JSONDecoder().decode([String: Entry].self, from: data) {
             cache = loaded
@@ -81,18 +88,24 @@ public actor MusicBrainzLookup {
         var req = URLRequest(url: url)
         req.setValue(RIPdioKit.userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        await throttle.wait()
-        do {
-            let (data, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+        // MusicBrainz often answers 503 "server busy" under load: wait (Retry-After, at most 5s)
+        // and try once more before failing.
+        for attempt in 0..<2 {
+            await throttle.wait()
+            let data: Data, http: HTTPURLResponse
+            do {
+                let (d, r) = try await session.data(for: req)
+                guard let h = r as? HTTPURLResponse else { throw DiscoveryError.network }
+                (data, http) = (d, h)
+            } catch {
                 throw DiscoveryError.network
             }
-            return data
-        } catch let e as DiscoveryError {
-            throw e
-        } catch {
-            throw DiscoveryError.network
+            if (200..<300).contains(http.statusCode) { return data }
+            guard http.statusCode == 503, attempt == 0 else { throw DiscoveryError.network }
+            let wait = Double(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? Self.busyWaitDefault
+            await sleep(min(max(wait, 0), Self.busyWaitCap))
         }
+        throw DiscoveryError.network
     }
 
     private static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {

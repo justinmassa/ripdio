@@ -23,12 +23,14 @@ import Testing
     }
 
     func rig(fixture name: String? = nil, body: String = "{\"artists\":[]}", status: Int = 200,
-             dir: URL = MusicBrainzLookupTests.tmpDir(), clock: Clock = Clock()) throws
+             dir: URL = MusicBrainzLookupTests.tmpDir(), clock: Clock = Clock(),
+             sleeps: LockedBox<[Double]> = LockedBox([])) throws
         -> (MusicBrainzLookup, Stub, Clock, URL) {
         let stub = Stub()
         let data = try name.map(Self.fixture) ?? Data(body.utf8)
         stub.handler = { req in (HTTPURLResponse(url: req.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, data) }
-        let mb = MusicBrainzLookup(session: stub.session, throttle: Self.noWait, cacheDirectory: dir, now: { clock.now() })
+        let mb = MusicBrainzLookup(session: stub.session, throttle: Self.noWait, cacheDirectory: dir, now: { clock.now() },
+                                   sleep: { s in sleeps.mutate { $0.append(s) } })
         return (mb, stub, clock, dir)
     }
 
@@ -114,14 +116,53 @@ import Testing
     }
 
     @Test func failureNotCached() async throws {
-        let (mb, stub, _, _) = try rig(body: "busy", status: 503)
+        let sleeps = LockedBox<[Double]>([])
+        let (mb, stub, _, _) = try rig(body: "busy", status: 503, sleeps: sleeps)
         await #expect(throws: DiscoveryError.network) { try await mb.artistMBID("Boards of Canada") }
+        // A 503 is retried once, then fails.
+        #expect(stub.requests.count == 2)
+        #expect(sleeps.value == [2])
         stub.handler = { req in
             (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!,
              try Self.fixture("artist-search-boards-of-canada"))
         }
         #expect(try await mb.artistMBID("Boards of Canada") != nil)
+        #expect(stub.requests.count == 3)
+    }
+
+    /// MusicBrainz's "server busy": wait out Retry-After once, then the answer counts.
+    @Test func busyThenOKRetriesOnce() async throws {
+        let sleeps = LockedBox<[Double]>([])
+        let (mb, stub, _, _) = try rig(sleeps: sleeps)
+        let ok = try Self.fixture("artist-search-boards-of-canada")
+        stub.handler = { req in
+            let first = stub.requests.count <= 1
+            return (HTTPURLResponse(url: req.url!, statusCode: first ? 503 : 200, httpVersion: nil,
+                                    headerFields: first ? ["Retry-After": "1"] : nil)!, first ? Data("busy".utf8) : ok)
+        }
+        #expect(try await mb.artistMBID("Boards of Canada") == "69158f97-4c07-4c4e-baf8-4e4ab1ed666e")
         #expect(stub.requests.count == 2)
+        #expect(sleeps.value == [1])
+    }
+
+    @Test func busyWaitIsCappedAtFiveSeconds() async throws {
+        let sleeps = LockedBox<[Double]>([])
+        let (mb, stub, _, _) = try rig(sleeps: sleeps)
+        stub.handler = { req in
+            (HTTPURLResponse(url: req.url!, statusCode: 503, httpVersion: nil, headerFields: ["Retry-After": "120"])!, Data())
+        }
+        await #expect(throws: DiscoveryError.network) { try await mb.releaseGroups(tag: "jazz", limit: 10) }
+        #expect(stub.requests.count == 2)
+        #expect(sleeps.value == [5])
+    }
+
+    /// Other failures aren't retried.
+    @Test func serverErrorIsNotRetried() async throws {
+        let sleeps = LockedBox<[Double]>([])
+        let (mb, stub, _, _) = try rig(body: "x", status: 500, sleeps: sleeps)
+        await #expect(throws: DiscoveryError.network) { try await mb.artistMBID("Boards of Canada") }
+        #expect(stub.requests.count == 1)
+        #expect(sleeps.value.isEmpty)
     }
 
     @Test func genreQueryShape() async throws {
