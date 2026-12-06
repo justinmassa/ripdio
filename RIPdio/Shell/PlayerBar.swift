@@ -147,6 +147,9 @@ struct PlayerBar: View {
 
     private var trailing: some View {
         HStack(spacing: 34) {
+            if let track = coordinator.nowPlaying {
+                SaveTrackButton(model: model, track: track)
+            }
             Button { showVolume.toggle() } label: {
                 Image(systemName: Icons.volume)
                     .font(.system(size: 14))
@@ -244,3 +247,54 @@ private struct QueueThumbnail: View {
         }
     }
 }
+
+/// Spotify's "+" for the playing song, at the volume icon's size and weight: "+" saves it to
+/// Favorites (Spotify's Liked Songs); once saved it shows a check in the same white, and the
+/// check opens a menu to add the song to one of your playlists or remove it from Favorites.
+private struct SaveTrackButton: View {
+    let model: AppModel
+    let track: Track
+
+    private var saved: Bool { model.library.isSaved(track.uri) }
+    private var myPlaylists: [SidebarPlaylist] { model.playlists.filter(\.editable) }
+
+    var body: some View {
+        Group {
+            if saved {
+                Menu {
+                    if !myPlaylists.isEmpty {
+                        Menu("Add to playlist") {
+                            ForEach(myPlaylists) { p in
+                                Button(p.name) { model.addToPlaylist(p.id, uris: [track.uri]) }
+                            }
+                        }
+                    }
+                    Button("Remove from Favorites") { model.toggleFavorite(.track(track)) }
+                } label: {
+                    glyph("checkmark.circle.fill")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("Saved to Favorites")
+                .help("Saved to Favorites. Click to add to a playlist")
+            } else {
+                Button { model.toggleFavorite(.track(track)) } label: { glyph("plus.circle") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Save to Favorites")
+                    .help("Save to Favorites")
+            }
+        }
+        // Spotify doesn't say whether a song is saved until asked: one check per song played.
+        .task(id: track.uri) { await model.library.checkSaved([track.uri]) }
+    }
+
+    private func glyph(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 14))
+            .foregroundStyle(.white)
+            .frame(width: 24, height: 30)
+            .contentShape(Rectangle())
+    }
+}
+
