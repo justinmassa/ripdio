@@ -61,6 +61,9 @@ public protocol TasteProviding: Sendable {
 /// Typed text is never cached: it is applied fresh on every call.
 public actor TasteProfileBuilder: TasteProviding {
     static let ttl: TimeInterval = 86_400
+    /// The profile's file in the cache directory. It holds ListenBrainz listening data, so
+    /// sign-out deletes it.
+    public static let fileName = "taste-profile.json"
     static let recentFetch = 100
     static let recentKeep = 40
     static let topCount = 25
@@ -79,7 +82,7 @@ public actor TasteProfileBuilder: TasteProviding {
                 cacheDirectory: URL = SpotifyResolver.defaultCacheDirectory,
                 now: @escaping @Sendable () -> Date = { Date() }) {
         self.listenBrainz = listenBrainz
-        self.fileURL = cacheDirectory.appendingPathComponent("taste-profile.json")
+        self.fileURL = cacheDirectory.appendingPathComponent(Self.fileName)
         self.now = now
     }
 

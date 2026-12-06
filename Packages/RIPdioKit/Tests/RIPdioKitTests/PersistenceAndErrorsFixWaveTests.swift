@@ -239,7 +239,8 @@ private func files(_ dir: URL) -> [String] {
 @Suite struct DiscoveryCacheKeyTests {
     @Test func accountKeysAreTheKeysTheSectionsWrite() {
         #expect(DiscoveryCache.accountKeys == [DiscoveryCache.Key.keepListening, DiscoveryCache.Key.trending(.you),
-                                               DiscoveryCache.Key.recommendations, DiscoveryCache.Key.newReleases])
+                                               DiscoveryCache.Key.recommendations, DiscoveryCache.Key.recommendationsFeed,
+                                               DiscoveryCache.Key.newReleases])
         #expect(DiscoveryCache.Key.trending(.you) == "trending-you")
         #expect(!DiscoveryCache.accountKeys.contains(DiscoveryCache.Key.trending(.everyone)))
     }

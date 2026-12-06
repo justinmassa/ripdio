@@ -182,28 +182,49 @@ public struct DiscoveryCache: Sendable {
         write(value, key: key)
     }
 
+    /// Saves a longer list ("More") under the date the list was first stored, so its TTL still
+    /// counts from the original fetch. With nothing stored yet, it is stored as new.
+    public func replace(_ value: LazyAlbums, key: String) {
+        guard !value.isEmpty else { return }
+        let storedAt = (try? Data(contentsOf: url(key)))
+            .flatMap { try? JSONDecoder().decode(Stamp.self, from: $0) }?.storedAt
+        write(value, key: key, storedAt: storedAt ?? now())
+    }
+
+    private struct Stamp: Codable { let storedAt: Date }
+
+    /// Where a key's file lives. The Recommendations feed is stored here by its own actor, under
+    /// `Key.recommendationsFeed`, so sign-out's `removeAccountData` deletes it.
+    public func fileURL(_ key: String) -> URL { url(key) }
+
     /// The cache key of each discovery section. `DiscoveryModel` stores under these, so
     /// `accountKeys` always names the files it writes.
     public enum Key {
         public static let keepListening = "keep-listening"
         public static let recommendations = "recommendations"
+        /// `RecommendationFeed`'s batch and history (the AI's past picks): account data.
+        public static let recommendationsFeed = "recommendations-feed"
         public static let newReleases = "new-releases"
         public static let tags = "tags"
         public static func trending(_ scope: TrendingScope) -> String { "trending-\(scope.rawValue)" }
         public static func tag(_ tag: String) -> String { "tag-\(tag)" }
+        /// A Browse genre page (MusicBrainz genre, ranked by ListenBrainz plays).
+        public static func genre(_ genre: String) -> String { "genre-\(genre)" }
     }
 
     /// Sections built from the signed-in account (recently played, top tracks and artists,
-    /// followed artists). Trending Everyone, Browse and tag pages hold no account data.
-    public static let accountKeys = [Key.keepListening, Key.trending(.you), Key.recommendations, Key.newReleases]
+    /// followed artists, the Recommendations feed). Trending Everyone, Browse and genre pages hold
+    /// no account data.
+    public static let accountKeys = [Key.keepListening, Key.trending(.you), Key.recommendations,
+                                     Key.recommendationsFeed, Key.newReleases]
 
     /// Deletes the account's sections (sign-out), so the next account never sees them.
     public func removeAccountData() {
         for key in Self.accountKeys { try? FileManager.default.removeItem(at: url(key)) }
     }
 
-    private func write<T: Codable>(_ value: T, key: String) {
-        guard let data = try? JSONEncoder().encode(Box(storedAt: now(), value: value)) else { return }
+    private func write<T: Codable>(_ value: T, key: String, storedAt: Date? = nil) {
+        guard let data = try? JSONEncoder().encode(Box(storedAt: storedAt ?? now(), value: value)) else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? data.write(to: url(key), options: .atomic)
     }
