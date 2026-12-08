@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds RIPdio for this Mac, signs it with the owner's Apple Development certificate (team
-# 2MTQWDYRDQ), installs it in ~/Applications and relaunches it in the background.
+# 2MTQWDYRDQ), installs it in /Applications and relaunches it in the background.
 #
 # Why a team certificate: macOS ties each Keychain secret to the app that saved it. Ad-hoc and
 # self-signed builds are identified by their exact build, so every rebuild asked for the Mac's
@@ -24,9 +24,9 @@ osascript -e 'quit app "RIPdio"' 2>/dev/null || true
 sleep 1
 # Copying over an old install leaves stale files that break its signature: move the old copy
 # to the Trash first (recoverable), then copy the new one in.
-if [[ -d ~/Applications/RIPdio.app ]]; then
-  osascript -e "tell application \"Finder\" to delete POSIX file \"$HOME/Applications/RIPdio.app\"" >/dev/null
+if [[ -d /Applications/RIPdio.app ]]; then
+  osascript -e "tell application \"Finder\" to delete POSIX file \"/Applications/RIPdio.app\"" >/dev/null
 fi
-ditto "$APP" ~/Applications/RIPdio.app
-codesign -dv ~/Applications/RIPdio.app 2>&1 | grep TeamIdentifier
-open -g ~/Applications/RIPdio.app
+ditto "$APP" /Applications/RIPdio.app
+codesign -dv /Applications/RIPdio.app 2>&1 | grep TeamIdentifier
+open -g /Applications/RIPdio.app
