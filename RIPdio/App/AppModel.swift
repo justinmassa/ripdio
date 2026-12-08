@@ -186,7 +186,11 @@ final class AppModel {
         let corpus = SpotifyNameCorpus()
         let api = SpotifyAPI(tokens: tokens, nameCorpus: corpus, quota: .persistent)
         let deviceName = Host.current().localizedName ?? ""
-        let engine = ConnectEngine(api: api, localDeviceName: deviceName)
+        // Plays on this Mac by controlling the Spotify app (no Web API requests); Spotify Connect
+        // for other devices, and for everything if the user won't let RIPdio control Spotify.
+        let engine = SelectingEngine(
+            local: AppleScriptEngine(runner: AppleEventSpotifyRunner(), localDeviceName: deviceName),
+            connect: ConnectEngine(api: api, localDeviceName: deviceName))
         let coordinator = PlaybackCoordinator(engine: engine, localDeviceName: deviceName)
         // One limiter for every Spotify call discovery and stations make.
         let limiter = RequestLimiter(permits: 4)
@@ -563,6 +567,13 @@ final class AppModel {
         let engine = engine
         let percent = Int((value * 100).rounded())
         Task { try? await engine.setVolume(percent) }
+    }
+
+    /// True once the user has said no to RIPdio controlling the Spotify app this session, so
+    /// playback goes over Spotify's web connection (Settings explains how to allow it).
+    func playsOverWebConnection() async -> Bool {
+        guard let selecting = engine as? SelectingEngine else { return false }
+        return await selecting.kind() == .connect
     }
 
     /// Finds the blurred-background source for the playing track's album. Never blurs Spotify's

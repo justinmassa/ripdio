@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var listenBrainz: CheckResult?
     @State private var ai: CheckResult?
     @State private var appearance: AppearanceMode = .light
+    @State private var playsOverWeb = false
 
     var body: some View {
         PageScroll {
@@ -40,6 +41,9 @@ struct SettingsView: View {
                     AIControls(model: model, result: $ai)
                 }
                 section("Playback") {
+                    if playsOverWeb {
+                        SetupNote(text: "RIPdio isn\u{2019}t allowed to control the Spotify app, so it plays through Spotify\u{2019}s web connection, which counts toward Spotify\u{2019}s daily limit. To allow it, open System Settings, go to Privacy & Security, then Automation, turn on Spotify under RIPdio, and reopen RIPdio.")
+                    }
                     Toggle(isOn: $model.autoPlay) {
                         labelled("AutoPlay", "When your queue runs out, keep playing similar music.")
                     }
@@ -93,6 +97,7 @@ struct SettingsView: View {
             .padding(.bottom, 40)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .task { playsOverWeb = await model.playsOverWebConnection() }
         .onAppear {
             appearance = Settings().appearance
             #if DEBUG

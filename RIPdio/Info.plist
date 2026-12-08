@@ -24,6 +24,8 @@
 	<string>public.app-category.music</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>RIPdio plays your music by controlling the Spotify app on this Mac. Without this, RIPdio uses Spotify's web connection, which Spotify limits per day.</string>
 	<key>SUFeedURL</key>
 	<string>https://github.com/&lt;owner&gt;/ripdio/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>

@@ -18,6 +18,10 @@ public struct ArtistRef: Codable, Sendable, Hashable {
     public let id: String
     public let name: String
     public let uri: String
+
+    public init(id: String, name: String, uri: String) {
+        self.id = id; self.name = name; self.uri = uri
+    }
 }
 
 public struct Artist: Codable, Sendable, Hashable {
@@ -43,6 +47,10 @@ public struct AlbumRef: Codable, Sendable, Hashable {
     public let name: String
     public let uri: String
     public let images: [SpotifyImage]
+
+    public init(id: String, name: String, uri: String, images: [SpotifyImage]) {
+        self.id = id; self.name = name; self.uri = uri; self.images = images
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -108,6 +116,13 @@ public struct Track: Codable, Sendable, Hashable {
     public let artists: [ArtistRef]
     public let album: AlbumRef?
     public let isPlayable: Bool?
+
+    public init(id: String, name: String, uri: String, durationMs: Int, trackNumber: Int, explicit: Bool,
+                artists: [ArtistRef], album: AlbumRef?, isPlayable: Bool?) {
+        self.id = id; self.name = name; self.uri = uri; self.durationMs = durationMs
+        self.trackNumber = trackNumber; self.explicit = explicit; self.artists = artists
+        self.album = album; self.isPlayable = isPlayable
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)

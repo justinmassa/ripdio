@@ -18,6 +18,15 @@ public protocol PlaybackEngine: Sendable {
     /// Transport for whichever device is active (the remote bar: a phone or speaker in charge).
     func sendToActiveDevice(_ command: ActiveDeviceCommand) async throws
     func playContext(_ uri: String, shuffle: Bool) async throws
+    /// True when `state()` is read on this Mac at no Web API cost (the AppleScript engine).
+    func stateIsLocal() async -> Bool
+    /// The Web API's view of playback on any device (a phone or speaker in charge).
+    func remoteState() async throws -> PlaybackState?
+    /// Whether `device` is this Mac.
+    func isLocalDevice(_ device: Device) async -> Bool
+    /// Spotify's own skip on this Mac.
+    func nextTrack() async throws
+    func previousTrack() async throws
 }
 
 public enum ActiveDeviceCommand: Sendable, Equatable {
@@ -42,6 +51,19 @@ extension PlaybackEngine {
     /// Plays a whole Spotify playlist on this Mac, Spotify choosing the songs. For playlists
     /// whose song list Spotify won't show RIPdio (other people's, since February 2026).
     public func playContext(_ uri: String, shuffle: Bool) async throws { throw PlaybackEngineError.unsupported }
+
+    public func stateIsLocal() async -> Bool { false }
+    public func remoteState() async throws -> PlaybackState? { try await state() }
+
+    /// By the prepared device ID only: the default can't see the computer's name, so a caller
+    /// using this default keeps its own name fallback. The shipped engines override it.
+    public func isLocalDevice(_ device: Device) async -> Bool {
+        guard let prepared = await preparedDeviceID(), let id = device.id else { return false }
+        return id == prepared
+    }
+
+    public func nextTrack() async throws { throw PlaybackEngineError.unsupported }
+    public func previousTrack() async throws { throw PlaybackEngineError.unsupported }
 }
 
 public enum PlaybackEngineError: Error, Equatable, Sendable {

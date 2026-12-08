@@ -1,0 +1,330 @@
+import Foundation
+import Testing
+@testable import RIPdioKit
+
+/// Stands in for the real Apple Events runner: tests never send an Apple Event to Spotify.
+/// Records every script source and every call in order; answers `SpotifyScript.state` with
+/// the last URI sent by `playTrack` unless a test scripts the state output.
+final class FakeScriptRunner: SpotifyScripting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _running: Bool
+    /// After a launch, `isRunning()` turns true on this many-th check (models Spotify starting up).
+    private var _runningAfterChecks: Int?
+    private var _sources: [String] = []
+    private var _events: [String] = []
+    private var _permissionAsks: [Bool] = []
+    private var _permissionAnswer: AutomationPermission = .granted
+    private var _lastPlayed: String?
+    private var _stateOutput: (@Sendable (String?) -> String)?
+    private var _error: (@Sendable (String) -> SpotifyScriptError?)?
+
+    init(running: Bool = true) { _running = running }
+
+    var sources: [String] { lock.withLock { _sources } }
+    /// Sources other than state reads: the commands sent.
+    var commands: [String] { sources.filter { $0 != SpotifyScript.state } }
+    var events: [String] { lock.withLock { _events } }
+    var permissionAsks: [Bool] { lock.withLock { _permissionAsks } }
+    var stateReads: Int { sources.filter { $0 == SpotifyScript.state }.count }
+
+    func setRunning(_ on: Bool) { lock.withLock { _running = on } }
+    func setPermission(_ p: AutomationPermission) { lock.withLock { _permissionAnswer = p } }
+    func setStateOutput(_ f: @escaping @Sendable (String?) -> String) { lock.withLock { _stateOutput = f } }
+    func setError(_ f: @escaping @Sendable (String) -> SpotifyScriptError?) { lock.withLock { _error = f } }
+
+    /// Called by `ScriptLauncher`.
+    func launched(runningAfterChecks: Int) {
+        lock.withLock { _events.append("launch"); _runningAfterChecks = runningAfterChecks }
+    }
+
+    func isRunning() -> Bool {
+        lock.withLock {
+            if !_running, let n = _runningAfterChecks {
+                if n <= 1 { _running = true; _runningAfterChecks = nil; _events.append("running") }
+                else { _runningAfterChecks = n - 1 }
+            }
+            return _running
+        }
+    }
+
+    func permission(askIfNeeded: Bool) async -> AutomationPermission {
+        lock.withLock {
+            _permissionAsks.append(askIfNeeded)
+            _events.append("permission \(askIfNeeded)")
+            return _permissionAnswer
+        }
+    }
+
+    func run(_ source: String) async throws -> String {
+        let (error, output, last): (SpotifyScriptError?, (@Sendable (String?) -> String)?, String?) = lock.withLock {
+            _sources.append(source)
+            _events.append(source == SpotifyScript.state ? "state" : "run")
+            if let uri = Self.playedURI(source) { _lastPlayed = uri }
+            return (_error?(source), _stateOutput, _lastPlayed)
+        }
+        // Outside the lock: a test's state closure may read `commands`.
+        if let error { throw error }
+        guard source == SpotifyScript.state else { return "" }
+        if let output { return output(last) }
+        guard let uri = last else { return "stopped|0||||||" }
+        return "playing|0|\(uri)|Song|Artist|Album|200000|"
+    }
+
+    private static func playedURI(_ source: String) -> String? {
+        guard let start = source.range(of: "play track \"") else { return nil }
+        let rest = source[start.upperBound...]
+        guard let end = rest.firstIndex(of: "\"") else { return nil }
+        return String(rest[..<end])
+    }
+}
+
+/// Launches nothing: tells the fake runner Spotify is starting.
+final class ScriptLauncher: SpotifyAppLaunching, @unchecked Sendable {
+    let runner: FakeScriptRunner
+    let runningAfterChecks: Int
+    private let lock = NSLock()
+    private var _count = 0
+    var launchCount: Int { lock.withLock { _count } }
+    init(_ runner: FakeScriptRunner, runningAfterChecks: Int = 1) {
+        self.runner = runner; self.runningAfterChecks = runningAfterChecks
+    }
+    func isInstalled() -> Bool { true }
+    func launchHidden() async throws {
+        lock.withLock { _count += 1 }
+        runner.launched(runningAfterChecks: runningAfterChecks)
+    }
+}
+
+func scriptEngine(_ runner: FakeScriptRunner, _ launcher: ScriptLauncher? = nil,
+                  _ log: EngineSleepLog = EngineSleepLog()) -> AppleScriptEngine {
+    AppleScriptEngine(runner: runner, launcher: launcher ?? ScriptLauncher(runner),
+                      localDeviceName: "Test MacBook", sleep: { log.add($0) })
+}
+
+@Suite struct AppleScriptEngineTests {
+    private let local = Device(id: AppleScriptEngine.localDeviceID, name: "Test MacBook",
+                               type: "Computer", isActive: true, volumePercent: nil)
+
+    @Test func stateWhenNotRunningSendsNothing() async throws {
+        let runner = FakeScriptRunner(running: false)
+        let launcher = ScriptLauncher(runner)
+        let s = try await scriptEngine(runner, launcher).state()
+        #expect(s == nil)
+        #expect(runner.sources.isEmpty)
+        #expect(launcher.launchCount == 0)
+        #expect(runner.permissionAsks.isEmpty)
+    }
+
+    @Test func pauseWhenNotRunningDoesNotLaunch() async throws {
+        let runner = FakeScriptRunner(running: false)
+        let launcher = ScriptLauncher(runner)
+        try await scriptEngine(runner, launcher).pause()
+        #expect(runner.sources.isEmpty)
+        #expect(launcher.launchCount == 0)
+    }
+
+    @Test func playLaunchesHiddenThenPlays() async throws {
+        let runner = FakeScriptRunner(running: false)
+        let launcher = ScriptLauncher(runner)
+        try await scriptEngine(runner, launcher).play(trackURIs: ["spotify:track:a"], startMs: 0)
+        #expect(launcher.launchCount == 1)
+        #expect(runner.commands.last == SpotifyScript.playTrack("spotify:track:a"))
+    }
+
+    @Test func playWithStartSeeks() async throws {
+        let runner = FakeScriptRunner()
+        try await scriptEngine(runner).play(trackURIs: ["spotify:track:a"], startMs: 90_000)
+        #expect(runner.commands == [SpotifyScript.playTrack("spotify:track:a"), SpotifyScript.seek(seconds: 90)])
+        // The seek waits for the song to land.
+        #expect(runner.sources.last == SpotifyScript.seek(seconds: 90))
+    }
+
+    @Test func parsesStateLine() throws {
+        let line = "playing|12.5|spotify:track:abc|Song|Artist|Album|245000|https://i.scdn.co/image/x"
+        let s = try #require(SpotifyScript.parseState(line, device: local))
+        #expect(s.isPlaying)
+        #expect(s.progressMs == 12_500)
+        #expect(s.item?.uri == "spotify:track:abc")
+        #expect(s.item?.id == "abc")
+        #expect(s.item?.name == "Song")
+        #expect(s.item?.artists.first?.name == "Artist")
+        #expect(s.item?.album?.name == "Album")
+        #expect(s.item?.durationMs == 245_000)
+        #expect(s.item?.album?.images.first?.url == "https://i.scdn.co/image/x")
+        #expect(s.device?.id == AppleScriptEngine.localDeviceID)
+    }
+
+    @Test func parsesDurationInSeconds() throws {
+        let s = try #require(SpotifyScript.parseState("paused|3|spotify:track:abc|S|A|B|245|", device: local))
+        #expect(s.item?.durationMs == 245_000)
+        #expect(!s.isPlaying)
+        #expect(s.item?.album?.images.isEmpty == true)
+    }
+
+    /// Some locales write the position with a decimal comma.
+    @Test func parsesCommaDecimalPosition() throws {
+        let s = try #require(SpotifyScript.parseState("playing|12,25|spotify:track:abc|S|A|B|245000|", device: local))
+        #expect(s.progressMs == 12_250)
+    }
+
+    @Test func stoppedWithNoTrackIsNil() {
+        #expect(SpotifyScript.parseState("stopped|0||||||", device: local) == nil)
+        #expect(SpotifyScript.parseState("", device: local) == nil)
+    }
+
+    @Test func everyScriptHasATwoSecondTimeout() {
+        for s in [SpotifyScript.state, SpotifyScript.play, SpotifyScript.pause, SpotifyScript.next,
+                  SpotifyScript.previous, SpotifyScript.playTrack("spotify:track:a"),
+                  SpotifyScript.seek(seconds: 1), SpotifyScript.volume(5), SpotifyScript.shuffle(true)] {
+            #expect(s.contains("with timeout of 2 seconds"))
+            #expect(s.contains("end timeout"))
+        }
+    }
+
+    /// A URI never breaks out of its string literal.
+    @Test func playTrackEscapesTheURI() {
+        let s = SpotifyScript.playTrack("spotify:track:a\" & (do shell script \"x\") & \"")
+        #expect(!s.contains("do shell script \"x\""))
+    }
+
+    @Test func volumeIsClamped() {
+        #expect(SpotifyScript.volume(140) == SpotifyScript.volume(100))
+        #expect(SpotifyScript.volume(-3) == SpotifyScript.volume(0))
+    }
+
+    @Test func seekVolumeShuffleScripts() async throws {
+        let runner = FakeScriptRunner()
+        let e = scriptEngine(runner)
+        try await e.seek(ms: 61_500)
+        #expect(runner.commands.last == SpotifyScript.seek(seconds: 61.5))
+        try await e.setVolume(40)
+        #expect(runner.commands.last == SpotifyScript.volume(40))
+        let before = runner.commands.count
+        try await e.playContext("spotify:playlist:p", shuffle: true)
+        #expect(Array(runner.commands.dropFirst(before)) ==
+                [SpotifyScript.playTrack("spotify:playlist:p"), SpotifyScript.shuffle(true), SpotifyScript.next])
+    }
+
+    @Test func nextAndPreviousTrack() async throws {
+        let runner = FakeScriptRunner()
+        let e = scriptEngine(runner)
+        try await e.nextTrack()
+        try await e.previousTrack()
+        #expect(runner.commands == [SpotifyScript.next, SpotifyScript.previous])
+    }
+
+    @Test func permissionAskedOnFirstUseNotAtInit() async throws {
+        let runner = FakeScriptRunner()
+        let e = scriptEngine(runner)
+        #expect(runner.events.isEmpty)
+        try await e.play(trackURIs: ["spotify:track:a"], startMs: 0)
+        try await e.pause()
+        #expect(runner.permissionAsks == [true])
+    }
+
+    /// Two calls racing on a fresh engine share one permission question.
+    @Test func concurrentFirstCallsAskOnce() async throws {
+        let runner = FakeScriptRunner()
+        let e = scriptEngine(runner)
+        async let a: Void = e.pause()
+        async let b: Void = e.setVolume(10)
+        _ = try await (a, b)
+        #expect(runner.permissionAsks.count == 1)
+    }
+
+    @Test func permissionAskedAfterSpotifyRunning() async throws {
+        let runner = FakeScriptRunner(running: false)
+        let launcher = ScriptLauncher(runner, runningAfterChecks: 3)
+        let log = EngineSleepLog()
+        try await scriptEngine(runner, launcher, log).play(trackURIs: ["spotify:track:a"], startMs: 0)
+        #expect(Array(runner.events.prefix(4)) == ["launch", "running", "permission true", "run"])
+        #expect(runner.commands.first == SpotifyScript.playTrack("spotify:track:a"))
+        // The permission question is its own call, never inside a timed script.
+        #expect(!runner.sources.contains { $0.localizedCaseInsensitiveContains("permission") })
+    }
+
+    @Test func playThrowsWhenSpotifyNeverStarts() async throws {
+        let runner = FakeScriptRunner(running: false)
+        let launcher = ScriptLauncher(runner, runningAfterChecks: 1_000)
+        await #expect(throws: PlaybackEngineError.deviceNotFound(waitedSeconds: 10)) {
+            try await scriptEngine(runner, launcher).play(trackURIs: ["spotify:track:a"], startMs: 0)
+        }
+        #expect(runner.sources.isEmpty)
+    }
+
+    @Test func resumeWhenNotRunningThrowsNoActiveDevice() async throws {
+        let runner = FakeScriptRunner(running: false)
+        let launcher = ScriptLauncher(runner)
+        await #expect(throws: SpotifyError.noActiveDevice) { try await scriptEngine(runner, launcher).resume() }
+        #expect(launcher.launchCount == 0)
+
+        let idle = FakeScriptRunner()
+        idle.setStateOutput { _ in "stopped|0||||||" }
+        await #expect(throws: SpotifyError.noActiveDevice) { try await scriptEngine(idle).resume() }
+        #expect(idle.commands.isEmpty)
+    }
+
+    @Test func resumeSendsPlayWhenATrackIsLoaded() async throws {
+        let runner = FakeScriptRunner()
+        runner.setStateOutput { _ in "paused|30|spotify:track:z|S|A|B|200000|" }
+        try await scriptEngine(runner).resume()
+        #expect(runner.commands == [SpotifyScript.play])
+    }
+
+    @Test func playConfirmsSentURI() async throws {
+        let runner = FakeScriptRunner()
+        let reads = Counter()
+        // The new song shows up on the third read.
+        runner.setStateOutput { played in
+            reads.next() >= 3 ? "playing|0|\(played ?? "")|S|A|B|200000|" : "playing|80|spotify:track:old|S|A|B|200000|"
+        }
+        let log = EngineSleepLog()
+        try await scriptEngine(runner, nil, log).play(trackURIs: ["spotify:track:a"], startMs: 0)
+        #expect(runner.stateReads == 3)
+        #expect(log.durations == Array(repeating: .milliseconds(250), count: 3))
+        #expect(runner.commands == [SpotifyScript.playTrack("spotify:track:a")])
+    }
+
+    @Test func playThatNeverLandsRetriesOnce() async throws {
+        let runner = FakeScriptRunner()
+        runner.setStateOutput { played in
+            // Only the second `play track` lands.
+            runner.commands.count >= 2 ? "playing|0|\(played ?? "")|S|A|B|200000|" : "playing|80|spotify:track:old|S|A|B|200000|"
+        }
+        let log = EngineSleepLog()
+        try await scriptEngine(runner, nil, log).play(trackURIs: ["spotify:track:a"], startMs: 0)
+        #expect(runner.commands == [SpotifyScript.playTrack("spotify:track:a"), SpotifyScript.playTrack("spotify:track:a")])
+        // Three seconds of quarter-second reads before the retry.
+        #expect(log.durations.count == 13)
+    }
+
+    @Test func playThatNeverLandsThrowsNotFound() async throws {
+        let runner = FakeScriptRunner()
+        runner.setStateOutput { _ in "playing|80|spotify:track:old|S|A|B|200000|" }
+        let log = EngineSleepLog()
+        await #expect(throws: SpotifyError.notFound) {
+            try await scriptEngine(runner, nil, log).play(trackURIs: ["spotify:track:a"], startMs: 90_000)
+        }
+        #expect(runner.commands == [SpotifyScript.playTrack("spotify:track:a"), SpotifyScript.playTrack("spotify:track:a")])
+        #expect(log.durations.count == 24)
+    }
+
+    @Test func deniedPermissionThrowsNotPermittedWithoutScripts() async throws {
+        let runner = FakeScriptRunner()
+        runner.setPermission(.denied)
+        await #expect(throws: SpotifyScriptError.notPermitted) {
+            try await scriptEngine(runner).play(trackURIs: ["spotify:track:a"], startMs: 0)
+        }
+        #expect(runner.sources.isEmpty)
+    }
+
+    @Test func stateReportsTheLocalDevice() async throws {
+        let runner = FakeScriptRunner()
+        runner.setStateOutput { _ in "playing|1|spotify:track:z|S|A|B|200|" }
+        let e = scriptEngine(runner)
+        let s = try #require(try await e.state())
+        #expect(await e.isLocalDevice(try #require(s.device)))
+        #expect(await e.preparedDeviceID() == AppleScriptEngine.localDeviceID)
+        #expect(await e.stateIsLocal())
+    }
+}

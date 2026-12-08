@@ -37,12 +37,15 @@ targets:
         SUPublicEDKey: ""
         LSMinimumSystemVersion: "14.0"
         LSApplicationCategoryType: public.app-category.music
+        NSAppleEventsUsageDescription: "RIPdio plays your music by controlling the Spotify app on this Mac. Without this, RIPdio uses Spotify's web connection, which Spotify limits per day."
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.ripdio.RIPdio
         PRODUCT_NAME: RIPdio
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_APP_SANDBOX: NO
+        # Hardened runtime: sending Apple Events to Spotify needs this entitlement.
+        CODE_SIGN_ENTITLEMENTS: RIPdio/RIPdio.entitlements
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
         # Debug runs locally with an ad-hoc signature and needs no team.

@@ -96,6 +96,15 @@ public actor ConnectEngine: PlaybackEngine {
         if shuffle { try await api.next() }
     }
     public func state() async throws -> PlaybackState? { try await api.playbackState() }
+    public func remoteState() async throws -> PlaybackState? { try await api.playbackState() }
+    public func nextTrack() async throws { try await api.next() }
+    public func previousTrack() async throws { try await api.previous() }
+
+    /// By the prepared ID; before the first prepare, or with no ID, by the computer's name.
+    public func isLocalDevice(_ device: Device) async -> Bool {
+        if let deviceID, let id = device.id { return id == deviceID }
+        return !localDeviceName.isEmpty && device.name == localDeviceName
+    }
     public func devices() async throws -> [Device] { try await api.devices() }
 
     public func transferHere() async throws {

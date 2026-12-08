@@ -7,6 +7,11 @@ public struct Device: Codable, Sendable, Hashable {
     public let type: String
     public let isActive: Bool
     public let volumePercent: Int?
+
+    public init(id: String?, name: String, type: String, isActive: Bool, volumePercent: Int?) {
+        self.id = id; self.name = name; self.type = type; self.isActive = isActive
+        self.volumePercent = volumePercent
+    }
 }
 
 public struct PlaybackState: Codable, Sendable {
@@ -21,6 +26,12 @@ public struct PlaybackState: Codable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case device, isPlaying, progressMs, item, context
         case shuffle = "shuffleState", repeatMode = "repeatState"
+    }
+
+    public init(device: Device?, isPlaying: Bool, progressMs: Int?, item: Track?, context: ContextRef?,
+                shuffle: Bool, repeatMode: RepeatMode) {
+        self.device = device; self.isPlaying = isPlaying; self.progressMs = progressMs; self.item = item
+        self.context = context; self.shuffle = shuffle; self.repeatMode = repeatMode
     }
 
     public init(from decoder: Decoder) throws {
