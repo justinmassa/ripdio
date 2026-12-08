@@ -17,6 +17,8 @@ final class AppModel {
     /// What the library screens read from; the real API, or the preview's fake catalog.
     let catalog: any CatalogAPI
     let library: LibraryStore
+    /// The library and playlist rows kept between launches; nil in the preview.
+    let libraryDisk: LibraryDiskStore?
     let coordinator: PlaybackCoordinator
     /// Song names and lengths for the current queue item, shared by now playing's Up next list
     /// and the mini player's flip side so they never fetch the same item twice.
@@ -128,6 +130,7 @@ final class AppModel {
                  coordinator: PlaybackCoordinator, tokens: SpotifyTokenSwitch, secrets: SecretStore,
                  configured: Bool, preview: Bool,
                  artLoader: ArtDataLoader? = nil, requestGuard: RAIdioRequestGuard = RAIdioRequestGuard(),
+                 libraryDisk: LibraryDiskStore? = nil,
                  discovery: (LibraryStore) -> DiscoveryModel,
                  stations: (LibraryStore) -> StationBuilder,
                  raidio: (LibraryStore) -> RAIdioPanelModel) {
@@ -136,7 +139,9 @@ final class AppModel {
         self.catalog = catalog
         self.queueDetails = QueueDetails(catalog: catalog)
         let quota = api.quota
-        let library = LibraryStore(api: catalog, quotaBlockedUntil: { quota.blockedUntil(path: "/me/library") })
+        let library = LibraryStore(api: catalog, quotaBlockedUntil: { quota.blockedUntil(path: "/me/library") },
+                                   disk: libraryDisk)
+        self.libraryDisk = libraryDisk
         self.library = library
         self.requestGuard = requestGuard
         self.discovery = discovery(library)
@@ -213,6 +218,7 @@ final class AppModel {
         let model = AppModel(api: api, engine: engine, coordinator: coordinator,
                         tokens: tokens, secrets: SecretStore(keychain: keychain),
                         configured: auth != nil, preview: false, requestGuard: requestGuard,
+                        libraryDisk: LibraryDiskStore(),
                         discovery: { library in
                             liveDiscovery(api: api, library: library, limiter: limiter, resolver: resolver,
                                           listenBrainz: listenBrainz, corpus: corpus, requestGuard: requestGuard,

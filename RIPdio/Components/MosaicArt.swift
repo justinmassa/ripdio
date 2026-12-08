@@ -28,11 +28,12 @@ struct MosaicArt: View {
     }
 }
 
-/// A playlist's own image when it has one, else the mosaic, loading the first page of rows only
-/// when the tile is on screen.
+/// A playlist's own image when it has one, else the mosaic: the covers kept on disk for this
+/// version of the playlist, or the first page of rows, fetched only when the tile is on screen.
 struct PlaylistArt: View {
     let playlist: Playlist
     let catalog: any CatalogAPI
+    var disk: LibraryDiskStore?
     @State private var covers: [URL] = []
 
     var body: some View {
@@ -41,9 +42,15 @@ struct PlaylistArt: View {
         } else {
             MosaicArt(covers: covers)
                 .task(id: playlist.id) {
-                    guard covers.isEmpty,
-                          let page = try? await catalog.playlistItems(id: playlist.id, offset: 0) else { return }
+                    guard covers.isEmpty else { return }
+                    let version = playlist.snapshotID
+                    if let kept = disk?.mosaicCovers(id: playlist.id, snapshotID: version) {
+                        covers = kept
+                        return
+                    }
+                    guard let page = try? await catalog.playlistItems(id: playlist.id, offset: 0) else { return }
                     covers = MosaicArt.covers(of: page.items)
+                    disk?.storeMosaicCovers(covers, id: playlist.id, snapshotID: version)
                 }
         }
     }

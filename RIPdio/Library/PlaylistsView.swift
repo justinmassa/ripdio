@@ -31,7 +31,7 @@ struct PlaylistGrid: View {
                     AlbumTile(model: model, target: .playlist(p), title: p.name,
                               subtitle: model.isEditable(p) ? Durations.songs(p.trackCount) : "by \(p.ownerName)",
                               dragCount: Durations.songs(p.trackCount), artURL: QueueItemArt.url(p.images)) {
-                        PlaylistArt(playlist: p, catalog: model.catalog)
+                        PlaylistArt(playlist: p, catalog: model.catalog, disk: model.libraryDisk)
                     }
                 }
             }

@@ -1,0 +1,300 @@
+import Foundation
+import Testing
+@testable import RIPdioKit
+
+/// Spotify's library for one user, 50 a page, counting calls per method.
+private actor CountingLibraryAPI: LibraryAPI {
+    var tracks: [SavedTrack]
+    var albums: [SavedAlbum]
+    var artists: [Artist]
+    var playlists: [Playlist]
+    private(set) var calls: [String: Int] = [:]
+
+    init(tracks: [SavedTrack] = [], albums: [SavedAlbum] = [], artists: [Artist] = [], playlists: [Playlist] = []) {
+        self.tracks = tracks; self.albums = albums; self.artists = artists; self.playlists = playlists
+    }
+
+    func set(tracks: [SavedTrack]) { self.tracks = tracks }
+    func resetCalls() { calls = [:] }
+    func count(_ m: String) -> Int { calls[m] ?? 0 }
+
+    private func page<T>(_ all: [T], _ offset: Int) -> Page<T> {
+        let slice = Array(all.dropFirst(offset).prefix(50))
+        return Page(items: slice, next: offset + slice.count < all.count ? URL(string: "https://x/next") : nil,
+                    total: all.count)
+    }
+
+    func savedAlbums(offset: Int) async throws -> Page<SavedAlbum> { calls["albums", default: 0] += 1; return page(albums, offset) }
+    func savedTracks(offset: Int) async throws -> Page<SavedTrack> { calls["tracks", default: 0] += 1; return page(tracks, offset) }
+    func followedArtists(after: String?) async throws -> Page<Artist> {
+        calls["artists", default: 0] += 1
+        return Page(items: artists, next: nil, total: artists.count)
+    }
+    func myPlaylists(offset: Int) async throws -> Page<Playlist> { calls["playlists", default: 0] += 1; return page(playlists, offset) }
+    func setSaved(_ uris: [String], saved: Bool) async throws { calls["setSaved", default: 0] += 1 }
+    func isSaved(_ uris: [String]) async throws -> [Bool] { calls["isSaved", default: 0] += 1; return uris.map { _ in false } }
+
+    var total: Int { calls.values.reduce(0, +) }
+}
+
+private func artist(_ id: String) -> Artist {
+    try! SpotifyAPI.decoder.decode(Artist.self, from: Data(
+        #"{"id":"\#(id)","name":"Artist \#(id)","uri":"spotify:artist:\#(id)","images":[],"genres":[]}"#.utf8))
+}
+
+private func savedAlbum(_ id: String) -> SavedAlbum {
+    SavedAlbum(addedAt: "2026-01-01T00:00:00Z", album: makeAlbum(id, "Album \(id)", artist: "Someone"))
+}
+
+/// A clock the tests move.
+private final class TestClock: @unchecked Sendable {
+    var date = Date(timeIntervalSince1970: 1_800_000_000)
+    func advance(hours: Double) { date += hours * 3600 }
+}
+
+@MainActor @Suite struct LibraryPersistenceTests {
+    private let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ripdio-library-\(UUID().uuidString)")
+    private var disk: LibraryDiskStore { LibraryDiskStore(directory: dir) }
+    private let clock = TestClock()
+
+    private func snapshot(user: String = "me", tracks: Int = 120, albums: Int = 30,
+                          artistsFetchedAt: Date? = nil) -> LibraryDiskSnapshot {
+        LibraryDiskSnapshot(userID: user,
+                            albums: (0..<albums).map { savedAlbum("al\($0)") },
+                            tracks: (0..<tracks).map { savedTrack("t\($0)") },
+                            artists: [artist("ar1")],
+                            playlists: [makePlaylist("p1", "Mix")],
+                            albumsComplete: true, tracksComplete: true,
+                            artistsFetchedAt: artistsFetchedAt ?? clock.date.addingTimeInterval(-3600))
+    }
+
+    /// Spotify holding exactly what the snapshot has.
+    private func api(matching s: LibraryDiskSnapshot) -> CountingLibraryAPI {
+        CountingLibraryAPI(tracks: s.tracks, albums: s.albums, artists: s.artists, playlists: s.playlists)
+    }
+
+    private func store(_ api: CountingLibraryAPI) -> LibraryStore {
+        let clock = clock
+        return LibraryStore(api: api, disk: disk, now: { clock.date })
+    }
+
+    @Test func restoreShowsLibraryWithoutNetwork() async throws {
+        let s = snapshot()
+        try disk.save(s)
+        let api = api(matching: s)
+        let lib = store(api)
+        lib.restore(userID: "me")
+        #expect(lib.albums.count == 30)
+        #expect(lib.tracks.count == 120)
+        #expect(lib.artists.count == 1 && lib.playlists.count == 1)
+        #expect(lib.isSaved("spotify:track:t5") && lib.isSaved("spotify:album:al3"))
+        #expect(lib.tracksComplete && lib.albumsComplete)
+        #expect(lib.filter("album al3", sort: .album).map(\.id) == ["al3"])
+        #expect(await api.total == 0)
+    }
+
+    @Test func loadIgnoresSnapshotOfOtherUser() throws {
+        try disk.save(snapshot(user: "a"))
+        #expect(disk.load(userID: "b") == nil)
+        let lib = store(CountingLibraryAPI())
+        lib.restore(userID: "b")
+        #expect(lib.albums.isEmpty && lib.tracks.isEmpty && lib.artists.isEmpty && lib.playlists.isEmpty)
+    }
+
+    /// Restore plus a refresh with nothing new: three requests in all.
+    @Test func refreshAfterRestoreIsIncremental() async throws {
+        let s = snapshot()
+        try disk.save(s)
+        let api = api(matching: s)
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()
+        #expect(await api.count("tracks") == 1)
+        #expect(await api.count("albums") == 1)
+        #expect(await api.count("playlists") == 1)
+        #expect(await api.count("artists") == 0)
+        #expect(await api.total == 3)
+        #expect(lib.tracks.count == 120 && lib.tracksComplete)
+    }
+
+    @Test func artistsRefreshAfterADay() async throws {
+        let s = snapshot(artistsFetchedAt: clock.date.addingTimeInterval(-25 * 3600))
+        try disk.save(s)
+        let api = api(matching: s)
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()
+        #expect(await api.count("artists") == 1)
+        // Fetched now: the next refresh the same day leaves them alone.
+        clock.advance(hours: 4)
+        await lib.refresh()
+        #expect(await api.count("artists") == 1)
+    }
+
+    @Test func fullReloadAtMostOncePerDay() async throws {
+        let s = snapshot()
+        try disk.save(s)
+        let api = api(matching: s)
+        let lib = store(api)
+        lib.restore(userID: "me")
+        // Unliked on the phone, deep in the list: the count gives it away.
+        await api.set(tracks: s.tracks.filter { $0.track.id != "t60" })
+        await lib.refresh()
+        #expect(await api.count("tracks") == 1 + 3)  // the check, then 119 songs in three pages
+        #expect(lib.tracks.count == 119 && lib.tracksComplete)
+
+        await api.resetCalls()
+        clock.advance(hours: 4)
+        await api.set(tracks: s.tracks.filter { $0.track.id != "t60" && $0.track.id != "t70" })
+        await lib.refresh()
+        #expect(await api.count("tracks") == 1)
+        // Known to be out of step until tomorrow's reload, so hearts don't trust it.
+        #expect(!lib.tracksComplete)
+
+        await api.resetCalls()
+        clock.advance(hours: 21)
+        await lib.refresh()
+        #expect(await api.count("tracks") == 1 + 3)
+        #expect(lib.tracks.count == 118 && lib.tracksComplete)
+    }
+
+    @Test func unlikedElsewhereClearsHeart() async throws {
+        let s = snapshot()
+        try disk.save(s)
+        let api = api(matching: s)
+        let lib = store(api)
+        lib.restore(userID: "me")
+        #expect(lib.isSaved("spotify:track:t60"))
+        await api.set(tracks: s.tracks.filter { $0.track.id != "t60" })
+        await lib.refresh()
+        #expect(!lib.isSaved("spotify:track:t60"))
+        #expect(lib.isSavedKnown("spotify:track:t60"))
+        #expect(lib.isSaved("spotify:track:t61"))
+    }
+
+    @Test func resetDeletesDiskSnapshot() async throws {
+        try disk.save(snapshot())
+        disk.storePlaylistItems([], id: "p1", snapshotID: "s1")
+        disk.storeMosaicCovers([URL(string: "https://i/1")!], id: "p1", snapshotID: "s1")
+        // Files the library doesn't own stay.
+        let queue = dir.appendingPathComponent("queue.json")
+        try Data("{}".utf8).write(to: queue)
+        let lib = store(CountingLibraryAPI())
+        lib.restore(userID: "me")
+        lib.reset()
+        #expect(disk.load(userID: "me") == nil)
+        #expect(disk.playlistItems(id: "p1", snapshotID: "s1") == nil)
+        #expect(disk.mosaicCovers(id: "p1", snapshotID: "s1") == nil)
+        #expect(FileManager.default.fileExists(atPath: queue.path))
+    }
+
+    @Test func playlistItemsCachedBySnapshot() throws {
+        let track = makeTrack("x", "Song x")
+        let rows: [PlaylistItem] = try SpotifyAPI.decoder.decode([PlaylistItem].self, from: Data("""
+        [{"added_at": "2026-01-01T00:00:00Z", "track": \(String(data: JSONEncoder().encode(track), encoding: .utf8)!)},
+         {"added_at": "2026-01-02T00:00:00Z", "item": null}]
+        """.utf8))
+        disk.storePlaylistItems(rows, id: "p", snapshotID: "s1")
+        #expect(disk.playlistItems(id: "p", snapshotID: "s1") == rows)
+        #expect(disk.playlistItems(id: "p", snapshotID: "s2") == nil)
+        // A newer version replaces the older one.
+        disk.storePlaylistItems([], id: "p", snapshotID: "s2")
+        #expect(disk.playlistItems(id: "p", snapshotID: "s1") == nil)
+        #expect(disk.playlistItems(id: "p", snapshotID: "s2") == [])
+    }
+
+    @Test func savesAfterRefresh() async throws {
+        let s = snapshot()
+        try disk.save(s)
+        let api = api(matching: s)
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await api.set(tracks: [savedTrack("new", "2026-03-01T00:00:00Z")] + s.tracks)
+        await lib.refresh()
+        let reread = LibraryDiskStore(directory: dir).load(userID: "me")
+        #expect(reread?.tracks.first?.track.id == "new")
+        #expect(reread?.tracks.count == 121)
+        #expect(reread?.playlists == s.playlists)
+        #expect(reread?.fullReloadAt.isEmpty == true)
+    }
+
+    // MARK: Beyond the brief
+
+    /// A first load with nothing on disk reads everything and saves it for next time.
+    @Test func firstLoadReadsEverythingAndSaves() async {
+        let api = CountingLibraryAPI(tracks: (0..<120).map { savedTrack("t\($0)") }, albums: [savedAlbum("a")],
+                                     artists: [artist("ar")], playlists: [makePlaylist("p1", "Mix")])
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()
+        #expect(await api.count("tracks") == 3)
+        #expect(lib.tracksComplete && lib.albumsComplete)
+        #expect(disk.load(userID: "me")?.tracks.count == 120)
+    }
+
+    /// Nothing is written until the library knows whose it is.
+    @Test func noUserNoFile() async {
+        let lib = store(CountingLibraryAPI(tracks: [savedTrack("t")]))
+        await lib.refresh()
+        #expect(disk.load(userID: "me") == nil)
+    }
+
+    /// A song hearted in the app and then seen on Spotify costs no reload.
+    @Test func heartInAppThenSyncStaysIncremental() async throws {
+        let s = snapshot()
+        try disk.save(s)
+        let api = api(matching: s)
+        let lib = store(api)
+        lib.restore(userID: "me")
+        let t = makeTrack("h", "Hearted")
+        await lib.toggleSaved(t)
+        #expect(disk.load(userID: "me")?.tracks.first?.track.id == "h")
+        await api.set(tracks: [savedTrack("h", "2026-05-01T00:00:00Z")] + s.tracks)
+        await api.resetCalls()
+        await lib.refresh()
+        #expect(await api.count("tracks") == 1)
+        #expect(lib.tracks.count == 121 && lib.tracksComplete)
+    }
+
+    /// An unheart in the app leaves the list and the file, so the next sync agrees with Spotify.
+    @Test func unheartInAppLeavesTheFile() async throws {
+        let s = snapshot()
+        try disk.save(s)
+        let api = api(matching: s)
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.toggleSaved(uri: "spotify:track:t3")
+        #expect(!lib.tracks.contains { $0.id == "t3" })
+        #expect(disk.load(userID: "me")?.tracks.count == 119)
+        await api.set(tracks: s.tracks.filter { $0.track.id != "t3" })
+        await api.resetCalls()
+        await lib.refresh()
+        #expect(await api.count("tracks") == 1)
+        #expect(lib.tracksComplete)
+    }
+
+    /// Restore after a refresh already ran keeps the newer library on screen.
+    @Test func restoreAfterARefreshKeepsTheNewerLibrary() async throws {
+        try disk.save(snapshot(tracks: 5))
+        let lib = store(CountingLibraryAPI(tracks: [savedTrack("only")]))
+        await lib.refresh()
+        lib.restore(userID: "me")
+        #expect(lib.tracks.map(\.id) == ["only"])
+    }
+
+    @Test func noteSnapshotUpdatesThePlaylist() async throws {
+        let s = snapshot()
+        try disk.save(s)
+        let lib = store(api(matching: s))
+        lib.restore(userID: "me")
+        lib.noteSnapshot("s9", playlistID: "p1")
+        #expect(lib.playlists.first?.snapshotID == "s9")
+        #expect(disk.load(userID: "me")?.playlists.first?.snapshotID == "s9")
+    }
+
+    @Test func corruptFileLoadsAsNil() throws {
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("library"), withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: dir.appendingPathComponent("library/snapshot.json"))
+        #expect(disk.load(userID: "me") == nil)
+    }
+}

@@ -121,12 +121,20 @@ struct PlaylistView: View {
         .padding(.vertical, 24)
     }
 
-    /// Shows each page as it arrives.
+    /// Shows the rows kept on disk when the playlist hasn't changed since (no request); otherwise
+    /// fetches each page as it arrives and keeps the whole list for next time.
     private func load() async {
         complete = false
         // The library's snapshot goes stale after songs are added; reorder without one
         // until a reorder hands back a fresh snapshot.
         snapshot = nil
+        let version = playlist?.snapshotID ?? ""
+        if let cached = model.libraryDisk?.playlistItems(id: id, snapshotID: version) {
+            items = cached
+            state = .loaded
+            complete = true
+            return
+        }
         var fresh: [PlaylistItem] = []
         do {
             while true {
@@ -138,6 +146,7 @@ struct PlaylistView: View {
                 if page.next == nil || page.items.isEmpty { break }
             }
             complete = true
+            model.libraryDisk?.storePlaylistItems(fresh, id: id, snapshotID: version)
         } catch SpotifyError.forbidden {
             // A followed playlist under current API rules; not the "User Management" setup error.
             items = []
@@ -166,8 +175,12 @@ struct PlaylistView: View {
         Task {
             defer { reordering = false }
             do {
-                snapshot = try await model.catalog.reorder(playlistID: id, rangeStart: rangeStart,
-                                                           insertBefore: insertBefore, snapshotID: snapshot)
+                let version = try await model.catalog.reorder(playlistID: id, rangeStart: rangeStart,
+                                                              insertBefore: insertBefore, snapshotID: snapshot)
+                snapshot = version
+                // The rows on screen are Spotify's new order: kept under the new version.
+                model.libraryDisk?.storePlaylistItems(items, id: id, snapshotID: version)
+                model.library.noteSnapshot(version, playlistID: id)
             } catch {
                 model.actionError = UserFacingError(message: "Couldn't reorder the playlist. Showing it as Spotify has it.")
                 await load()

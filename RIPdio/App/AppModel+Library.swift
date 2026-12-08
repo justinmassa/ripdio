@@ -127,9 +127,11 @@ extension AppModel {
                 }
                 // Spotify takes at most 100 per request.
                 for start in stride(from: 0, to: tracks.count, by: 100) {
-                    try await catalog.addItems(playlistID: playlistID,
-                                               uris: Array(tracks[start..<min(start + 100, tracks.count)]),
-                                               position: nil)
+                    let snapshot = try await catalog.addItems(playlistID: playlistID,
+                                                              uris: Array(tracks[start..<min(start + 100, tracks.count)]),
+                                                              position: nil)
+                    // The playlist's cached rows are for the old version; the page reloads it.
+                    library.noteSnapshot(snapshot, playlistID: playlistID)
                 }
                 playlistEdits += 1
             } catch {

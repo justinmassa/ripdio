@@ -156,6 +156,15 @@ public struct Playlist: Codable, Sendable, Hashable {
     private struct Owner: Decodable { let id: String; let displayName: String? }
     private struct Total: Decodable { let total: Int? }
 
+    private init(_ p: Playlist, snapshotID: String) {
+        id = p.id; name = p.name; uri = p.uri; ownerID = p.ownerID; ownerName = p.ownerName
+        collaborative = p.collaborative; images = p.images; trackCount = p.trackCount
+        self.snapshotID = snapshotID
+    }
+
+    /// The same playlist at another version (an edit RIPdio made handed back a new snapshot ID).
+    public func withSnapshotID(_ snapshotID: String) -> Playlist { Playlist(self, snapshotID: snapshotID) }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)

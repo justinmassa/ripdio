@@ -26,8 +26,12 @@ public enum LibrarySort: String, CaseIterable, Sendable {
     }
 }
 
-/// Favorites (saved albums, songs, followed artists) and the user's playlists. Pages are appended
-/// as they arrive so a large library shows its first albums at once.
+/// Favorites (saved albums, songs, followed artists) and the user's playlists, kept on disk
+/// between launches (`LibraryDiskStore`). A launch shows the saved library at once (`restore`);
+/// a refresh then asks Spotify only for what changed: songs and albums added since the last sync
+/// (one request when nothing is new), followed artists once a day, and a whole list again only
+/// when its count no longer matches Spotify's, at most once a day per list. The very first load
+/// shows pages as they arrive; later loads swap each list in when it is done.
 @MainActor @Observable
 public final class LibraryStore {
     public private(set) var albums: [Album] = []
@@ -35,6 +39,10 @@ public final class LibraryStore {
     public private(set) var artists: [Artist] = []
     public private(set) var playlists: [Playlist] = []
     public private(set) var isLoading = false
+    /// Liked Songs matched Spotify's count at the last sync: a song not in `tracks` is not liked.
+    public private(set) var tracksComplete = false
+    /// The same for saved albums.
+    public private(set) var albumsComplete = false
     /// Set when a save or unsave fails (after the heart is put back). The UI clears it.
     public var lastError: UserFacingError?
     /// Set when a library load stops early (whatever loaded stays on screen). Cleared when the
@@ -43,11 +51,21 @@ public final class LibraryStore {
 
     /// Every URI known to be in the library (albums, tracks), for hearts.
     private var saved: Set<String> = []
+    /// The rows behind `albums` and `tracks`, with when each was added: what is saved to disk and
+    /// what incremental sync compares against.
+    @ObservationIgnored private var albumRows: [SavedAlbum] = []
+    @ObservationIgnored private var trackRows: [SavedTrack] = []
+    @ObservationIgnored private var artistsFetchedAt: Date?
+    @ObservationIgnored private var fullReloadAt: [String: Date] = [:]
     @ObservationIgnored private var addedAt: [String: String] = [:]
     @ObservationIgnored private var searchKey: [String: String] = [:]
     @ObservationIgnored private var artistKey: [String: String] = [:]
     @ObservationIgnored private var nameKey: [String: String] = [:]
     @ObservationIgnored private let api: any LibraryAPI
+    @ObservationIgnored private let disk: LibraryDiskStore?
+    @ObservationIgnored private let now: @Sendable () -> Date
+    /// Whose library this is; nothing is written to disk until it is known (`restore`).
+    @ObservationIgnored private var userID: String?
     @ObservationIgnored private var lastRefresh: ContinuousClock.Instant?
     /// Bumped by `reset()`; a load started before it stops writing.
     @ObservationIgnored private var generation = 0
@@ -60,25 +78,35 @@ public final class LibraryStore {
     @ObservationIgnored private let quotaBlockedUntil: @Sendable () -> Date?
     @ObservationIgnored private var blockedUntilStored: Date?
 
+    /// Followed artists are fetched again after this long.
+    static let artistsMaxAge: TimeInterval = 24 * 60 * 60
+    /// A list is reloaded whole at most this often.
+    static let fullReloadInterval: TimeInterval = 24 * 60 * 60
+
     /// Set while Spotify's daily limit blocks the library group; the heart reads it. Nil when not
     /// blocked.
     public var heartsBlockedUntil: Date? {
-        guard let d = blockedUntilStored, d > Date() else { return nil }
+        guard let d = blockedUntilStored, d > now() else { return nil }
         return d
     }
 
-    /// - Parameter quotaBlockedUntil: when the library group's daily allowance comes back (the app
-    ///   passes `SpotifyQuota.persistent.blockedUntil(path: "/me/library")`), nil when it isn't spent.
-    public init(api: any LibraryAPI, quotaBlockedUntil: @escaping @Sendable () -> Date? = { nil }) {
+    /// - Parameters:
+    ///   - quotaBlockedUntil: when the library group's daily allowance comes back (the app passes
+    ///     `SpotifyQuota.persistent.blockedUntil(path: "/me/library")`), nil when it isn't spent.
+    ///   - disk: where the library is kept between launches; nil keeps it in memory only.
+    public init(api: any LibraryAPI, quotaBlockedUntil: @escaping @Sendable () -> Date? = { nil },
+                disk: LibraryDiskStore? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
         self.api = api
         self.quotaBlockedUntil = quotaBlockedUntil
+        self.disk = disk
+        self.now = now
     }
 
     /// Re-reads the quota record; true while the library group is blocked.
     @discardableResult
     private func refreshBlock() -> Bool {
-        if let d = quotaBlockedUntil(), d > Date() { blockedUntilStored = d }
-        else if let d = blockedUntilStored, d <= Date() { blockedUntilStored = nil }
+        if let d = quotaBlockedUntil(), d > now() { blockedUntilStored = d }
+        else if let d = blockedUntilStored, d <= now() { blockedUntilStored = nil }
         return heartsBlockedUntil != nil
     }
 
@@ -86,24 +114,65 @@ public final class LibraryStore {
     /// library group is remembered as blocked until then.
     private func quotaError(_ error: Error, _ feature: QuotaFeature) -> UserFacingError? {
         guard case SpotifyError.rateLimited(let seconds, quotaExceeded: true) = error else { return nil }
-        let until = Date().addingTimeInterval(TimeInterval(seconds))
+        let until = now().addingTimeInterval(TimeInterval(seconds))
         if until > (blockedUntilStored ?? .distantPast) { blockedUntilStored = until }
         return .quotaBlocked(feature, until: until)
     }
 
+    // MARK: Disk
+
+    /// Shows the library saved for this user, without any request. Only before the first refresh
+    /// (a library already loaded from Spotify is newer); either way, later syncs are saved for them.
+    public func restore(userID: String) {
+        guard self.userID != userID else { return }
+        self.userID = userID
+        guard lastRefresh == nil, let s = disk?.load(userID: userID) else { return }
+        setAlbumRows(s.albums)
+        setTrackRows(s.tracks)
+        artists = s.artists
+        playlists = s.playlists
+        albumsComplete = s.albumsComplete
+        tracksComplete = s.tracksComplete
+        artistsFetchedAt = s.artistsFetchedAt
+        fullReloadAt = s.fullReloadAt
+    }
+
+    /// Writes the library for the user it belongs to; nothing before `restore` names them.
+    private func persist() {
+        guard let disk, let userID else { return }
+        try? disk.save(LibraryDiskSnapshot(
+            userID: userID, albums: albumRows, tracks: trackRows, artists: artists, playlists: playlists,
+            albumsComplete: albumsComplete, tracksComplete: tracksComplete,
+            artistsFetchedAt: artistsFetchedAt, fullReloadAt: fullReloadAt))
+    }
+
+    /// An edit RIPdio made handed back the playlist's new version, so its cached rows are found
+    /// under the right key before the next refresh.
+    public func noteSnapshot(_ snapshotID: String, playlistID: String) {
+        guard let i = playlists.firstIndex(where: { $0.id == playlistID }),
+              playlists[i].snapshotID != snapshotID else { return }
+        playlists[i] = playlists[i].withSnapshotID(snapshotID)
+        persist()
+    }
+
     // MARK: Loading
 
-    /// Forgets the whole library (sign-out). A load still running when this is called writes
-    /// nothing more.
+    /// Forgets the whole library (sign-out), on disk too. A load still running when this is
+    /// called writes nothing more.
     public func reset() {
         albums = []; tracks = []; artists = []; playlists = []
+        albumRows = []; trackRows = []
+        albumsComplete = false; tracksComplete = false
+        artistsFetchedAt = nil; fullReloadAt = [:]
         saved = []; addedAt = [:]; searchKey = [:]; artistKey = [:]; nameKey = [:]
         checking.removeAll(); known.removeAll()
+        userID = nil
         lastRefresh = nil
         isLoading = false
         lastError = nil
         loadError = nil
         generation += 1
+        disk?.removeAll()
     }
 
     /// Refreshes unless the last refresh started less than `olderThan` ago (screens appearing,
@@ -116,71 +185,145 @@ public final class LibraryStore {
         await refresh()
     }
 
-    /// Reloads everything. The first load shows pages as they arrive; later loads keep the
-    /// current lists on screen and swap in each one when it is complete.
+    /// Brings the library up to date (see the type's notes for what each list costs), then saves it.
     public func refresh() async {
         let gen = generation
         lastRefresh = .now
         isLoading = true
         loadError = nil
         defer { if gen == generation { isLoading = false } }
-        async let a: Void = loadAlbums(gen)
-        async let t: Void = loadTracks(gen)
+        async let a: Void = syncAlbums(gen)
+        async let t: Void = syncTracks(gen)
         async let r: Void = loadArtists(gen)
         async let p: Void = loadPlaylists(gen)
         _ = await (a, t, r, p)
+        if gen == generation { persist() }
     }
 
-    private func loadAlbums(_ gen: Int) async {
-        let progressive = albums.isEmpty
-        var fresh: [Album] = []
-        var offset = 0
-        while let page = await fetchPage(gen, { [api, offset] in try await api.savedAlbums(offset: offset) }) {
-            for s in page.items {
-                addedAt[s.album.id] = s.addedAt
-                index(s.album)
-                saved.insert(s.album.uri); known.insert(s.album.uri)
+    private func syncAlbums(_ gen: Int) async {
+        let outcome = await sync("albums", gen, rows: albumRows, complete: albumsComplete,
+                                 key: { "\($0.album.uri)|\($0.addedAt)" }, identity: { $0.album.uri },
+                                 show: { [weak self] in self?.setAlbumRows($0, appending: true) },
+                                 fetch: { [api] in try await api.savedAlbums(offset: $0) })
+        guard let outcome else { return }
+        if let rows = outcome.rows { setAlbumRows(rows) }
+        albumsComplete = outcome.complete
+    }
+
+    private func syncTracks(_ gen: Int) async {
+        let outcome = await sync("tracks", gen, rows: trackRows, complete: tracksComplete,
+                                 key: { "\($0.track.uri)|\($0.addedAt)" }, identity: { $0.track.uri },
+                                 show: { [weak self] in self?.setTrackRows($0) },
+                                 fetch: { [api] in try await api.savedTracks(offset: $0) })
+        guard let outcome else { return }
+        if let rows = outcome.rows { setTrackRows(rows) }
+        tracksComplete = outcome.complete
+    }
+
+    private func fullReloadAllowed(_ list: String) -> Bool {
+        guard let last = fullReloadAt[list] else { return true }
+        let age = now().timeIntervalSince(last)
+        return age < 0 || age >= Self.fullReloadInterval
+    }
+
+    /// One newest-first list. Empty: read whole, shown page by page. Otherwise only what was added
+    /// since; read whole again when the count disagrees with Spotify's or an earlier read stopped
+    /// short, if no whole read happened in the last day. Returns nil when signed out meanwhile;
+    /// `rows` nil keeps the current rows (a failure: whatever had arrived stays, marked incomplete
+    /// unless only an incremental read failed).
+    private func sync<T: Codable & Sendable>(
+        _ list: String, _ gen: Int, rows: [T], complete: Bool,
+        key: (T) -> String, identity: @escaping (T) -> String,
+        show: @escaping ([T]) -> Void,
+        fetch: @escaping @Sendable (Int) async throws -> Page<T>
+    ) async -> (rows: [T]?, complete: Bool)? {
+        var stage = rows.isEmpty ? "full" : "incremental"
+        do {
+            if rows.isEmpty {
+                fullReloadAt[list] = now()
+                let r = try await IncrementalSync.merge(
+                    known: [], key: key, identity: identity,
+                    progress: { [weak self] in if gen == self?.generation { show($0) } }, fetch: fetch)
+                guard gen == generation else { return nil }
+                return (r.items, true)
             }
-            fresh += page.items.map(\.album)
-            if progressive || page.next == nil || page.items.isEmpty { albums = fresh }
-            offset += page.items.count
-            if page.next == nil || page.items.isEmpty { break }
-        }
-    }
-
-    private func loadTracks(_ gen: Int) async {
-        let progressive = tracks.isEmpty
-        var fresh: [Track] = []
-        var offset = 0
-        while let page = await fetchPage(gen, { [api, offset] in try await api.savedTracks(offset: offset) }) {
-            page.items.forEach { saved.insert($0.track.uri); known.insert($0.track.uri) }
-            fresh += page.items.map(\.track)
-            if progressive || page.next == nil || page.items.isEmpty { tracks = fresh }
-            offset += page.items.count
-            if page.next == nil || page.items.isEmpty { break }
+            let r = try await IncrementalSync.merge(known: rows, key: key, identity: identity, fetch: fetch)
+            guard gen == generation else { return nil }
+            if r.needsFullReload || !complete {
+                guard fullReloadAllowed(list) else { return (r.items, false) }
+                stage = "full"
+                fullReloadAt[list] = now()
+                let whole = try await IncrementalSync.merge(known: [], key: key, identity: identity, fetch: fetch)
+                guard gen == generation else { return nil }
+                return (whole.items, true)
+            }
+            return (r.items, true)
+        } catch {
+            guard gen == generation else { return nil }
+            report(error)
+            return (nil, stage == "incremental" ? complete : false)
         }
     }
 
     private func loadArtists(_ gen: Int) async {
+        if let at = artistsFetchedAt {
+            let age = now().timeIntervalSince(at)
+            if age >= 0, age < Self.artistsMaxAge { return }
+        }
+        let progressive = artists.isEmpty
         var fresh: [Artist] = []
         var after: String?
-        while let page = await fetchPage(gen, { [api, after] in try await api.followedArtists(after: after) }) {
+        while true {
+            guard let page = await fetchPage(gen, { [api, after] in try await api.followedArtists(after: after) })
+            else { return }
             fresh += page.items
-            artists = fresh
+            if progressive { artists = fresh }
             after = page.cursorAfter
             if after == nil || page.items.isEmpty { break }
         }
+        artists = fresh
+        artistsFetchedAt = now()
     }
 
     private func loadPlaylists(_ gen: Int) async {
+        let progressive = playlists.isEmpty
         var fresh: [Playlist] = []
         var offset = 0
-        while let page = await fetchPage(gen, { [api, offset] in try await api.myPlaylists(offset: offset) }) {
+        while true {
+            guard let page = await fetchPage(gen, { [api, offset] in try await api.myPlaylists(offset: offset) })
+            else { return }
             fresh += page.items
-            playlists = fresh
+            if progressive { playlists = fresh }
             offset += page.items.count
             if page.next == nil || page.items.isEmpty { break }
         }
+        playlists = fresh
+    }
+
+    /// Replaces the saved albums. Albums no longer saved lose their hearts. `appending`: the rows
+    /// extend the current ones (a first load arriving page by page), so only the new tail is indexed.
+    private func setAlbumRows(_ rows: [SavedAlbum], appending: Bool = false) {
+        let start = appending && rows.count >= albumRows.count ? albumRows.count : 0
+        if start == 0 {
+            let gone = Set(albumRows.map(\.album.uri)).subtracting(rows.map(\.album.uri))
+            saved.subtract(gone)
+        }
+        for s in rows[start...] {
+            addedAt[s.album.id] = s.addedAt
+            index(s.album)
+            saved.insert(s.album.uri); known.insert(s.album.uri)
+        }
+        albumRows = rows
+        albums = rows.map(\.album)
+    }
+
+    /// Replaces Liked Songs. Songs no longer in it lose their hearts.
+    private func setTrackRows(_ rows: [SavedTrack]) {
+        let uris = rows.map(\.track.uri)
+        saved.subtract(Set(trackRows.map(\.track.uri)).subtracting(uris))
+        saved.formUnion(uris); known.formUnion(uris)
+        trackRows = rows
+        tracks = rows.map(\.track)
     }
 
     /// One page, or nil when the load should stop: signed out meanwhile, cancelled, or failed
@@ -191,12 +334,15 @@ public final class LibraryStore {
             let p = try await fetch()
             return gen == generation ? p : nil
         } catch {
-            guard gen == generation, !Self.isCancellation(error) else { return nil }
-            if loadError == nil {
-                loadError = quotaError(error, .library) ?? UserFacingError(error, fallback: "Couldn't load your library. Check your connection.")
-            }
+            guard gen == generation else { return nil }
+            report(error)
             return nil
         }
+    }
+
+    private func report(_ error: Error) {
+        guard !Self.isCancellation(error), loadError == nil else { return }
+        loadError = quotaError(error, .library) ?? UserFacingError(error, fallback: "Couldn't load your library. Check your connection.")
     }
 
     private static func isCancellation(_ error: Error) -> Bool {
@@ -239,25 +385,36 @@ public final class LibraryStore {
     /// a newly saved album goes to the top of "Recently added".
     public func toggleSaved(_ album: Album) async {
         guard let nowSaved = await toggle(album.uri) else { return }
-        albums.removeAll { $0.id == album.id }
-        if nowSaved {
-            addedAt[album.id] = ISO8601DateFormatter().string(from: Date())
-            index(album)
-            albums.insert(album, at: 0)
-        }
+        var rows = albumRows.filter { $0.album.uri != album.uri }
+        // Kept with today's date until Spotify's own row replaces it at the next sync.
+        if nowSaved { rows.insert(SavedAlbum(addedAt: stamp(), album: album), at: 0) }
+        setAlbumRows(rows)
+        persist()
     }
 
     /// The same for a song in Favorites' song list.
     public func toggleSaved(_ track: Track) async {
         guard let nowSaved = await toggle(track.uri) else { return }
-        tracks.removeAll { $0.uri == track.uri }
-        if nowSaved { tracks.insert(track, at: 0) }
+        var rows = trackRows.filter { $0.track.uri != track.uri }
+        if nowSaved { rows.insert(SavedTrack(addedAt: stamp(), track: track), at: 0) }
+        setTrackRows(rows)
+        persist()
     }
 
     /// Flips the heart at once, then tells Spotify; puts it back and reports if Spotify refuses.
+    /// An unsaved album or song also leaves Favorites (and the copy on disk).
     public func toggleSaved(uri: String) async {
-        _ = await toggle(uri)
+        guard await toggle(uri) == false else { return }
+        if albumRows.contains(where: { $0.album.uri == uri }) {
+            setAlbumRows(albumRows.filter { $0.album.uri != uri })
+        }
+        if trackRows.contains(where: { $0.track.uri == uri }) {
+            setTrackRows(trackRows.filter { $0.track.uri != uri })
+        }
+        persist()
     }
+
+    private func stamp() -> String { ISO8601DateFormatter().string(from: now()) }
 
     /// The new saved state, or nil when Spotify refused (heart restored, error set).
     private func toggle(_ uri: String) async -> Bool? {

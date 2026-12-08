@@ -50,17 +50,23 @@ extension AppModel {
         return t
     }
 
-    /// Reloads Favorites and Playlists, then the sidebar's playlist list.
+    /// Shows the library saved on disk for this account (no request), then asks Spotify what
+    /// changed and updates the sidebar's playlist list. The account comes from the profile, or the
+    /// one remembered from the last launch when the first load starts before /me answers.
     func refreshLibrary() async {
+        if let id = userID ?? UserDefaults.standard.string(forKey: "profileID") {
+            library.restore(userID: id)
+            syncSidebarPlaylists()
+        }
         await library.refresh()
         syncSidebarPlaylists()
     }
 
-    /// Reloads when Favorites or Playlists appears or the app comes forward, at most every 30
-    /// minutes: every reload pages through the whole library and counts against Spotify's daily limit.
+    /// Syncs when Favorites or Playlists appears or the app comes forward, at most every 3 hours.
+    /// A sync asks only for what changed, but each one still counts against Spotify's daily limit.
     func refreshLibraryIfStale() async {
         guard isSpotifyConfigured || isPreview else { return }
-        await library.refreshIfStale(olderThan: .seconds(30 * 60))
+        await library.refreshIfStale(olderThan: .seconds(3 * 60 * 60))
         syncSidebarPlaylists()
     }
 

@@ -175,7 +175,7 @@ struct RecentTile: View {
             if let p = model.library.playlists.first(where: { $0.id == id }) {
                 AlbumTile(model: model, target: .playlist(p), title: p.name, subtitle: item.subtitle,
                           dragCount: Durations.songs(p.trackCount), artURL: QueueItemArt.url(p.images)) {
-                    PlaylistArt(playlist: p, catalog: model.catalog)
+                    PlaylistArt(playlist: p, catalog: model.catalog, disk: model.libraryDisk)
                 }
             }
         case .track, .station:

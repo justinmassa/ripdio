@@ -1,0 +1,129 @@
+import Foundation
+
+/// The signed-in user's library as it was after the last sync: saved albums and songs (with when
+/// each was added, the key incremental sync compares against), followed artists, playlists, and
+/// when the slow-changing parts were last fetched in full.
+public struct LibraryDiskSnapshot: Codable, Sendable, Equatable {
+    public var userID: String
+    public var albums: [SavedAlbum]
+    public var tracks: [SavedTrack]
+    public var artists: [Artist]
+    public var playlists: [Playlist]
+    /// The list matched Spotify's count at the last sync. Once Liked Songs is complete, a song
+    /// not in it counts as not liked.
+    public var albumsComplete: Bool
+    public var tracksComplete: Bool
+    public var artistsFetchedAt: Date?
+    /// "albums" / "tracks" → last full reload, for the once-a-day limit.
+    public var fullReloadAt: [String: Date]
+
+    public init(userID: String, albums: [SavedAlbum] = [], tracks: [SavedTrack] = [], artists: [Artist] = [],
+                playlists: [Playlist] = [], albumsComplete: Bool = false, tracksComplete: Bool = false,
+                artistsFetchedAt: Date? = nil, fullReloadAt: [String: Date] = [:]) {
+        self.userID = userID; self.albums = albums; self.tracks = tracks; self.artists = artists
+        self.playlists = playlists; self.albumsComplete = albumsComplete; self.tracksComplete = tracksComplete
+        self.artistsFetchedAt = artistsFetchedAt; self.fullReloadAt = fullReloadAt
+    }
+}
+
+/// The library on disk, so a launch shows it at once and a refresh only asks Spotify what changed.
+/// Everything lives in its own `library` folder under the directory (the queue and play log next
+/// to it are never touched): `snapshot.json`, plus each playlist's rows and mosaic covers keyed
+/// by the playlist's snapshot ID, so an unchanged playlist costs no request. Files that are
+/// missing, unreadable or another user's load as nil.
+public struct LibraryDiskStore: Sendable {
+    /// ~/Library/Application Support/RIPdio
+    public static var defaultDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("RIPdio", isDirectory: true)
+    }
+
+    public let directory: URL
+    private var root: URL { directory.appendingPathComponent("library", isDirectory: true) }
+    private var snapshotURL: URL { root.appendingPathComponent("snapshot.json") }
+    private var itemsDirectory: URL { root.appendingPathComponent("playlists", isDirectory: true) }
+    private var coversDirectory: URL { root.appendingPathComponent("covers", isDirectory: true) }
+
+    public init(directory: URL = defaultDirectory) {
+        self.directory = directory
+    }
+
+    // MARK: Snapshot
+
+    /// The saved library, or nil when there is none, it can't be read, or it is another user's.
+    public func load(userID: String) -> LibraryDiskSnapshot? {
+        guard let s: LibraryDiskSnapshot = read(snapshotURL), s.userID == userID else { return nil }
+        return s
+    }
+
+    public func save(_ snapshot: LibraryDiskSnapshot) throws {
+        try write(snapshot, to: snapshotURL)
+    }
+
+    // MARK: Playlists
+
+    private struct Keyed<T: Codable>: Codable {
+        var snapshotID: String
+        var value: T
+    }
+
+    /// The rows stored for this playlist version; nil when none are, or they belong to another version.
+    public func playlistItems(id: String, snapshotID: String) -> [PlaylistItem]? {
+        keyed(itemsDirectory, id: id, snapshotID: snapshotID)
+    }
+
+    /// Replaces whatever was stored for the playlist (any older version).
+    public func storePlaylistItems(_ items: [PlaylistItem], id: String, snapshotID: String) {
+        storeKeyed(items, in: itemsDirectory, id: id, snapshotID: snapshotID)
+    }
+
+    public func mosaicCovers(id: String, snapshotID: String) -> [URL]? {
+        keyed(coversDirectory, id: id, snapshotID: snapshotID)
+    }
+
+    public func storeMosaicCovers(_ covers: [URL], id: String, snapshotID: String) {
+        storeKeyed(covers, in: coversDirectory, id: id, snapshotID: snapshotID)
+    }
+
+    /// Deletes the snapshot and every cached playlist (sign-out).
+    public func removeAll() {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    // MARK: Files
+
+    private func keyed<T: Codable>(_ dir: URL, id: String, snapshotID: String) -> T? {
+        guard !snapshotID.isEmpty, let url = fileURL(dir, id),
+              let k: Keyed<T> = read(url), k.snapshotID == snapshotID else { return nil }
+        return k.value
+    }
+
+    private func storeKeyed<T: Codable>(_ value: T, in dir: URL, id: String, snapshotID: String) {
+        guard !snapshotID.isEmpty, let url = fileURL(dir, id) else { return }
+        try? write(Keyed(snapshotID: snapshotID, value: value), to: url)
+    }
+
+    /// Spotify IDs are base-62; anything else is refused rather than turned into a path.
+    private func fileURL(_ dir: URL, _ id: String) -> URL? {
+        guard !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
+        return dir.appendingPathComponent(id + ".json")
+    }
+
+    private func read<T: Decodable>(_ url: URL) -> T? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? Self.decoder.decode(T.self, from: data)
+    }
+
+    private func write<T: Encodable>(_ value: T, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Self.encoder.encode(value).write(to: url, options: .atomic)
+    }
+
+    private static var encoder: JSONEncoder {
+        let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; return e
+    }
+
+    private static var decoder: JSONDecoder {
+        let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d
+    }
+}
