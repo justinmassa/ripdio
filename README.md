@@ -18,6 +18,7 @@ RIPdio is an unofficial fan tribute. It is not affiliated with or endorsed by Rd
 - A Mac with macOS 14 or later.
 - Spotify Premium. Spotify only lets Premium accounts be controlled by another app.
 - The Spotify app for Mac, installed and signed in once. RIPdio plays through it and keeps it out of the way in the background.
+- Permission for RIPdio to control Spotify. The first time RIPdio plays, macOS asks whether RIPdio may control Spotify. Click Allow; that keeps RIPdio well inside Spotify's daily request limit. If you clicked Don't Allow, turn it on in System Settings, Privacy & Security, Automation, RIPdio, Spotify. RIPdio still works without it, using more requests.
 - A free Spotify developer app. Spotify limits each developer app to a few people, so everyone who uses RIPdio makes their own. Setup walks you through it in a few minutes.
 - Spotify is the only required setup. Everything below is optional.
 - Optional: a free ListenBrainz account, so RIPdio can use your own listening history.
@@ -30,9 +31,9 @@ RIPdio is an unofficial fan tribute. It is not affiliated with or endorsed by Rd
 
 ### Good to know
 
-- Spotify limits how many requests a hobby app can make per day. The number isn't published and it is per developer account. Listening itself doesn't count. Settings shows today's count, and the time it comes back if the limit is reached.
+- Spotify limits how many requests a hobby app can make per day. The number isn't published and it is per developer account. Playing music on this Mac doesn't count when RIPdio controls Spotify directly. Settings shows today's count, and the time it comes back if the limit is reached.
 - Playlists you made or collaborate on work fully. Playlists made by other people, or by Spotify, play whole, but RIPdio can't show their song list. That is Spotify's rule since February 2026. Make your own copy in Spotify to see its songs.
-- Hearts save to Spotify: songs to Liked Songs, albums to your Library. Nothing is stored only in RIPdio except your play queue and recently played.
+- Hearts save to Spotify: songs to Liked Songs, albums to your Library. RIPdio keeps a copy of your library on your Mac so it doesn't have to ask Spotify again; signing out deletes it. Nothing is stored only in RIPdio except your play queue and recently played.
 
 ## Install
 
@@ -44,6 +45,7 @@ Until then, build it from source:
 2. In this folder, generate the project: `xcodegen generate`
 3. Open `RIPdio.xcodeproj` in Xcode and run the RIPdio scheme.
 4. To run the tests: `swift test --package-path Packages/RIPdioKit`
+5. Builds signed ad hoc ask for permission to control Spotify again after every rebuild. `scripts/dev-build.sh` signs with your Apple Development certificate so the answer sticks.
 
 ## First run
 

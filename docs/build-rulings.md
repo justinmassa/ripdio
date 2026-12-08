@@ -78,3 +78,7 @@ Other rulings:
 ## 2026-12-08: platforms
 
 Owner decision: RIPdio targets Mac and iPhone only. The core stays in Swift (RIPdioKit runs on iOS as-is); no Rust/UniFFI rewrite. An iPhone version reuses RIPdioKit with new screens and Spotify's iOS playback toolkit (iOS can't remote-control a hidden Spotify app). Android/Windows are out of scope.
+
+## 2026-12-08: request budget
+
+Owner ruling: an AppleScript engine that controls the Spotify Mac app replaces Connect for local playback, so playing music on this Mac no longer spends Web API requests. Connect stays for remote-device mode and as the fallback when macOS Automation permission is denied. The library is kept on disk and synced incrementally. Spec: `docs/superpowers/specs/2026-12-08-request-budget-design.md`.
