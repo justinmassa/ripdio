@@ -254,6 +254,26 @@ public struct QueueModel: Codable, Equatable, Sendable {
         return advance(using: &g)
     }
 
+    // MARK: - Upcoming
+
+    /// What plays after the current song, in play order (shuffle respected), at most `limit`.
+    /// Later songs of the current item come first (via `playOrder`, the same order `advance()`
+    /// walks), then queued items that have tracks. Repeat modes are ignored: this lists what follows.
+    public func upcoming(limit: Int) -> [UpcomingEntry] {
+        guard limit > 0, let c = current else { return [] }
+        var out: [UpcomingEntry] = []
+        let order = playOrder(for: c)
+        if let pos = order.firstIndex(of: currentIndex) {
+            for i in order[(pos + 1)...] where out.count < limit {
+                out.append(.song(index: i, uri: c.trackURIs[i]))
+            }
+        }
+        for item in upNext where out.count < limit && !item.trackURIs.isEmpty {
+            out.append(.item(item))
+        }
+        return out
+    }
+
     // MARK: - Internals
 
     private func playOrder(for item: QueueItem) -> [Int] {
@@ -323,4 +343,11 @@ struct Lossy<Element: Decodable>: Decodable {
         let value: Element?
         init(from decoder: Decoder) throws { value = try? Element(from: decoder) }
     }
+}
+
+public enum UpcomingEntry: Equatable, Sendable {
+    /// A later song of the current item: its index in `current.trackURIs` and its URI.
+    case song(index: Int, uri: String)
+    /// A later queue item, shown by its title and subtitle.
+    case item(QueueItem)
 }
