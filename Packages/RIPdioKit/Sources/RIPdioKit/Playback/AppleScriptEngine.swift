@@ -159,12 +159,20 @@ public actor AppleScriptEngine: PlaybackEngine {
         try await launchIfNeeded()
         try await ensurePermission()
         keepSpotifyBack()
-        _ = try await script(SpotifyScript.playTrack(uri))
+        _ = try await script(SpotifyScript.playContext(uri))
         _ = try await script(SpotifyScript.shuffle(shuffle))
         if shuffle { _ = try await script(SpotifyScript.next) }
     }
 
     public func nextTrack() async throws { try await command(SpotifyScript.next) }
+
+    /// Before a song started some other way (a Web API play, which leaves Spotify's repeat as
+    /// it is): turns Spotify's repeat off, best effort. One Apple Event, no Web API request.
+    func turnRepeatOff() async {
+        do { _ = try await script(SpotifyScript.repeatOff) } catch {
+            Self.log.notice("Couldn't turn Spotify's repeat off: \(String(describing: error), privacy: .public)")
+        }
+    }
 
     /// A song started some other way (a Web API play): remember it for settling the duration unit.
     func expect(_ uri: String, _ expecting: ExpectedTrack?) {

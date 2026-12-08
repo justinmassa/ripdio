@@ -95,8 +95,28 @@ public enum SpotifyScript {
     public static let next = wrap("next track")
     public static let previous = wrap("previous track")
 
-    /// Plays a track, or a playlist or album as a whole, by Spotify URI.
-    public static func playTrack(_ uri: String) -> String { wrap("play track \(literal(uri))") }
+    /// Plays one song by Spotify URI. RIPdio owns repeat (it plays one song at a time), so
+    /// Spotify's own repeat is turned off first, or the song would loop forever; inside a `try`,
+    /// so a Spotify that refuses the setting still plays the song.
+    public static func playTrack(_ uri: String) -> String {
+        """
+        with timeout of 2 seconds
+        \ttell application "Spotify"
+        \t\ttry
+        \t\t\tset repeating to false
+        \t\tend try
+        \t\tplay track \(literal(uri))
+        \tend tell
+        end timeout
+        """
+    }
+
+    /// Plays a playlist or album as a whole by Spotify URI, Spotify choosing the songs; the
+    /// user's own repeat is left alone.
+    public static func playContext(_ uri: String) -> String { wrap("play track \(literal(uri))") }
+
+    /// Turns Spotify's repeat off, for a song started over the Web API (which leaves it as it is).
+    public static let repeatOff = wrap("set repeating to false")
 
     /// AppleScript number literals always use a decimal point, whatever the locale.
     public static func seek(seconds: Double) -> String {
@@ -108,7 +128,7 @@ public enum SpotifyScript {
 
     /// The scripts that never change, worth keeping compiled. Parameterised ones (a URI, a
     /// position, a volume) are compiled each time so the cache can't grow without bound.
-    public static let fixed: Set<String> = [state, play, pause, next, previous]
+    public static let fixed: Set<String> = [state, play, pause, next, previous, repeatOff]
 
     /// The raw duration field of a `state` line, for spotting a version that reports ms.
     static func rawDuration(_ output: String) -> Double? {

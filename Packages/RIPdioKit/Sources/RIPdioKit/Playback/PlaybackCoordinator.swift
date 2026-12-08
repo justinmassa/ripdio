@@ -222,7 +222,13 @@ public final class PlaybackCoordinator {
             } else {
                 ok = await c.send { try await c.engine.seek(ms: ms) }
             }
-            if ok { c.progressMs = ms }
+            if ok {
+                c.progressMs = ms
+                // The new position is the last known one: a scrub to the start near the end
+                // isn't the song starting over.
+                c.lastProgress = ms
+                c.lastReadAt = c.now()
+            }
         }
     }
 

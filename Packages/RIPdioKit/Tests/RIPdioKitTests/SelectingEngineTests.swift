@@ -64,7 +64,7 @@ extension FakePlayerAPI {
         #expect(await api.playCalls.first?.contextURI == "spotify:playlist:p")
         #expect(runner.sources.contains(SpotifyScript.shuffle(true)))
         #expect(runner.sources.contains(SpotifyScript.next))
-        #expect(!runner.sources.contains(SpotifyScript.playTrack("spotify:playlist:p")))
+        #expect(!runner.sources.contains(SpotifyScript.playContext("spotify:playlist:p")))
     }
 
     @Test func transportUsesNoWebAPI() async throws {

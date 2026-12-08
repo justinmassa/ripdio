@@ -16,6 +16,8 @@ struct SpotifyScriptCompileTests {
         ("playTrack", SpotifyScript.playTrack("spotify:track:4kxcVF4kEZTQZDlnNfDeur")),
         ("seek", SpotifyScript.seek(seconds: 12.5)), ("volume", SpotifyScript.volume(40)),
         ("shuffle", SpotifyScript.shuffle(true)),
+        ("playContext", SpotifyScript.playContext("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M")),
+        ("repeatOff", SpotifyScript.repeatOff),
     ]
 
     @Test(arguments: scripts.map(\.0))

@@ -12,6 +12,8 @@ enum LocalEndShape: Sendable, CaseIterable {
     case nextTrack
     /// Spotify stops with no song (the state script answers "stopped|0||||||", read as nil).
     case stopped
+    /// Spotify's own repeat is on: the same song starts over and keeps playing.
+    case repeatOne
 }
 
 /// Stands in for the AppleScript engine: `state()` is read locally (free) and computed from the
@@ -78,6 +80,8 @@ actor LocalScriptEngine: PlaybackEngine {
                 return nil
             case .nextTrack:
                 uri = "spotify:track:autoplay-\(songsEnded)"; base = 0; anchor = nowBox.value; playing = true
+            case .repeatOne:
+                base = position() - duration(current); anchor = nowBox.value
             }
         }
         return PlaybackState(device: localDevice, isPlaying: playing, progressMs: position(), item: track(uri!),

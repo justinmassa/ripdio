@@ -87,6 +87,8 @@ public actor SelectingEngine: PlaybackEngine {
         guard current == .appleScript, startsOverConnect else { return false }
         do {
             _ = try await local.prepare()
+            // RIPdio owns repeat for its songs; a playlist Spotify plays keeps the user's.
+            if uris != nil { await local.turnRepeatOff() }
             try await connect.playHere(uris: uris, contextURI: context, startMs: startMs)
             return true
         } catch PlaybackEngineError.deviceNotFound {

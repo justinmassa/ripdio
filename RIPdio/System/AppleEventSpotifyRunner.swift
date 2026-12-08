@@ -8,7 +8,7 @@ import RIPdioKit
 final class AppleEventSpotifyRunner: SpotifyScripting, @unchecked Sendable {
     private static let bundleID = "com.spotify.client"
     private let queue = DispatchQueue(label: "app.ripdio.spotify-applescript", qos: .userInitiated)
-    /// The fixed scripts only (`SpotifyScript.fixed`), so the cache stays five entries.
+    /// The fixed scripts only (`SpotifyScript.fixed`), so the cache stays six entries.
     /// Touched only on `queue`.
     private var compiled: [String: NSAppleScript] = [:]
 

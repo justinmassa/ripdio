@@ -124,3 +124,102 @@ extension LocalRig {
         #expect(!activity.held)
     }
 }
+
+// MARK: - I2: Spotify's own repeat
+
+@Suite struct SpotifyRepeatScriptTests {
+    /// RIPdio owns repeat: every song it starts over AppleScript turns Spotify's repeat off first,
+    /// in a `try` so a Spotify that refuses it still plays the song.
+    @Test func songPlayTurnsSpotifysRepeatOff() {
+        let s = SpotifyScript.playTrack("spotify:track:a")
+        let repeatAt = try! #require(s.range(of: "set repeating to false"))
+        let playAt = try! #require(s.range(of: "play track \"spotify:track:a\""))
+        #expect(repeatAt.lowerBound < playAt.lowerBound)
+        #expect(s.contains("try"))
+        #expect(s.contains("with timeout of 2 seconds"))
+    }
+
+    /// A whole playlist Spotify plays keeps the user's own repeat.
+    @Test func playlistPlayLeavesRepeatAlone() {
+        let s = SpotifyScript.playContext("spotify:playlist:p")
+        #expect(s.contains("play track \"spotify:playlist:p\""))
+        #expect(!s.contains("repeating"))
+    }
+
+    @Test func repeatOffScriptHasNoPlay() {
+        #expect(SpotifyScript.repeatOff.contains("set repeating to false"))
+        #expect(!SpotifyScript.repeatOff.contains("play track"))
+        #expect(SpotifyScript.repeatOff.contains("with timeout of 2 seconds"))
+    }
+
+    @Test func appleScriptPlaylistUsesTheContextScript() async throws {
+        let runner = FakeScriptRunner()
+        try await scriptEngine(runner).playContext("spotify:playlist:p", shuffle: false)
+        #expect(runner.commands.first == SpotifyScript.playContext("spotify:playlist:p"))
+    }
+
+    /// The Web API play doesn't touch repeat, so the song start also turns it off locally: one
+    /// Apple Event, no extra request.
+    @Test func webStartTurnsRepeatOffLocally() async throws {
+        let runner = FakeScriptRunner()
+        let mac = Device(id: "mac1", name: "Test MacBook", type: "Computer", isActive: true, volumePercent: nil)
+        let api = FakePlayerAPI(deviceLists: [[mac]])
+        let connect = ConnectEngine(api: api, launcher: FakeLauncher(), localDeviceName: "Test MacBook", sleep: { _ in })
+        let e = SelectingEngine(local: scriptEngine(runner), connect: connect)
+        try await e.play(trackURIs: ["spotify:track:a"], startMs: 0)
+        try await e.play(trackURIs: ["spotify:track:b"], startMs: 0)
+        #expect(runner.commands == [SpotifyScript.repeatOff, SpotifyScript.repeatOff])
+        #expect(await api.devicesCalls + api.playCalls.count == 3)   // unchanged: lookup + one per song
+        // A playlist keeps the user's repeat.
+        try await e.playContext("spotify:playlist:p", shuffle: false)
+        #expect(runner.commands.filter { $0 == SpotifyScript.repeatOff }.count == 2)
+    }
+
+    /// Spotify refusing the repeat change never stops the song.
+    @Test func refusedRepeatOffStillPlays() async throws {
+        let runner = FakeScriptRunner()
+        runner.setError { $0 == SpotifyScript.repeatOff ? .failed(code: -10000) : nil }
+        let mac = Device(id: "mac1", name: "Test MacBook", type: "Computer", isActive: true, volumePercent: nil)
+        let api = FakePlayerAPI(deviceLists: [[mac]])
+        let connect = ConnectEngine(api: api, launcher: FakeLauncher(), localDeviceName: "Test MacBook", sleep: { _ in })
+        let e = SelectingEngine(local: scriptEngine(runner), connect: connect)
+        try await e.play(trackURIs: ["spotify:track:a"], startMs: 0)
+        #expect(await api.playCalls.count == 1)
+        #expect(await e.kind() == .appleScript)
+    }
+}
+
+@MainActor
+@Suite struct RepeatFallbackTests {
+    /// Repeat was on anyway (changed in Spotify mid-song): the same song at its end starting
+    /// over counts as its end, and the album moves on.
+    @Test func sameSongRestartingAtItsEndAdvances() async throws {
+        let rig = LocalRig(); let c = rig.make(activity: FakeActivity())
+        await rig.engine.setEndShapes([.repeatOne])
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        await rig.run(c, seconds: 242)
+        #expect(await rig.engine.plays == ["spotify:track:A1", "spotify:track:A2"])
+    }
+
+    /// The same with a late read: the restart is seconds in by the time it is seen.
+    @Test func lateReadOfARestartAdvances() async throws {
+        let rig = LocalRig(); let c = rig.make(activity: FakeActivity())
+        await rig.engine.setEndShapes([.repeatOne])
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        await rig.run(c, seconds: 230)
+        rig.nowBox.advance(18)
+        await c.tick()
+        #expect(await rig.engine.plays == ["spotify:track:A1", "spotify:track:A2"])
+    }
+
+    /// Scrubbing back to the start near the end, in RIPdio, is not an end.
+    @Test func seekToStartNearTheEndKeepsTheSong() async throws {
+        let rig = LocalRig(); let c = rig.make(activity: FakeActivity())
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        await rig.run(c, seconds: 238)
+        c.seek(ms: 0); await c.actionTask?.value
+        await rig.run(c, seconds: 2)
+        #expect(await rig.engine.plays == ["spotify:track:A1"])
+        #expect(!c.suspended)
+    }
+}

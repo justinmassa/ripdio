@@ -186,7 +186,7 @@ import Testing
 
     @Test func onlyFixedScriptsAreCacheable() {
         #expect(SpotifyScript.fixed == [SpotifyScript.state, SpotifyScript.play, SpotifyScript.pause,
-                                        SpotifyScript.next, SpotifyScript.previous])
+                                        SpotifyScript.next, SpotifyScript.previous, SpotifyScript.repeatOff])
         #expect(!SpotifyScript.fixed.contains(SpotifyScript.playTrack("spotify:track:a")))
         #expect(!SpotifyScript.fixed.contains(SpotifyScript.seek(seconds: 1)))
         #expect(!SpotifyScript.fixed.contains(SpotifyScript.volume(5)))

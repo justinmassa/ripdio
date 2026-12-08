@@ -223,7 +223,8 @@ func scriptEngine(_ runner: FakeScriptRunner, _ launcher: ScriptLauncher? = nil,
     @Test func everyScriptHasATwoSecondTimeout() {
         for s in [SpotifyScript.state, SpotifyScript.play, SpotifyScript.pause, SpotifyScript.next,
                   SpotifyScript.previous, SpotifyScript.playTrack("spotify:track:a"),
-                  SpotifyScript.seek(seconds: 1), SpotifyScript.volume(5), SpotifyScript.shuffle(true)] {
+                  SpotifyScript.seek(seconds: 1), SpotifyScript.volume(5), SpotifyScript.shuffle(true),
+                  SpotifyScript.playContext("spotify:playlist:p"), SpotifyScript.repeatOff] {
             #expect(s.contains("with timeout of 2 seconds"))
             #expect(s.contains("end timeout"))
         }
@@ -250,7 +251,7 @@ func scriptEngine(_ runner: FakeScriptRunner, _ launcher: ScriptLauncher? = nil,
         let before = runner.commands.count
         try await e.playContext("spotify:playlist:p", shuffle: true)
         #expect(Array(runner.commands.dropFirst(before)) ==
-                [SpotifyScript.playTrack("spotify:playlist:p"), SpotifyScript.shuffle(true), SpotifyScript.next])
+                [SpotifyScript.playContext("spotify:playlist:p"), SpotifyScript.shuffle(true), SpotifyScript.next])
     }
 
     @Test func nextAndPreviousTrack() async throws {

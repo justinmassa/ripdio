@@ -179,8 +179,10 @@ extension PlaybackCoordinator {
             if atEnd { await advanceAndPlay() } else { suspended = true }
             return
         }
-        if !state.isPlaying && progress == 0 && atEnd {
-            playbackLog.notice("stopped at end -> advance")
+        if atEnd && restarted(progress) {
+            // Paused at 0 (a single-song play ending), or the same song starting over (Spotify's
+            // own repeat, on despite RIPdio turning it off): the song ended.
+            playbackLog.notice("back at the start at end (playing=\(state.isPlaying)) -> advance")
             await advanceAndPlay()
             return
         }
@@ -196,6 +198,14 @@ extension PlaybackCoordinator {
         return Double(lastProgress) + elapsed >= Double(lastDuration - Self.trackEndMarginMs)
     }
     static let trackEndMarginMs = 3_000
+
+    /// The sent song's position went back to (about) its start since the last read: no later
+    /// than that read plus the margin, and before where it was then. A scrub back near the end
+    /// lands far later than that.
+    func restarted(_ progress: Int) -> Bool {
+        let sinceRead = max(0, now().timeIntervalSince(lastReadAt)) * 1_000
+        return progress < lastProgress && Double(progress) <= sinceRead + Double(Self.trackEndMarginMs)
+    }
 
     /// The Mac is the device the engine prepared (by ID: Spotify's name for it can differ from
     /// the computer's name, and two Macs can share a name). Before the first prepare, or when
