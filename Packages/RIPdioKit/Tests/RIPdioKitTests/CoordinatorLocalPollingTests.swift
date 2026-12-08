@@ -373,6 +373,21 @@ private func fullTrack(_ uri: String) -> Track {
         #expect(c.nowPlaying?.album?.id == "alb")
     }
 
+    /// Album-track listings carry no album: such a lookup must not take the album (the blur's
+    /// key) away from what the Spotify app reports.
+    @Test func albumlessLookupKeepsTheAppsAlbum() async throws {
+        let rig = LocalRig(); let c = rig.make()
+        c.trackLookup = { uri in
+            Track(id: uri, name: "Song \(uri)", uri: uri, durationMs: 240_000, trackNumber: 1, explicit: false,
+                  artists: [ArtistRef(id: "ar", name: "Artist", uri: "")], album: nil, isPlayable: nil)
+        }
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        await rig.run(c, seconds: 1)
+        #expect(c.nowPlaying?.album?.name == "Album")
+        // Still good for naming the play.
+        #expect(await rig.engine.expectations.first??.durationMs == 240_000)
+    }
+
     // MARK: Controller carry-overs
 
     /// Every play names the song (and its catalog length), not only a replay.

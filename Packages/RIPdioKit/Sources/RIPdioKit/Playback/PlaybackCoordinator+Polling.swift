@@ -353,10 +353,12 @@ extension PlaybackCoordinator {
     }
 
     /// What now playing shows for a state's song: the full song RIPdio knows (with its album ID)
-    /// in place of the Spotify app's partial one. A relinked song shows the queue's song.
+    /// in place of the Spotify app's partial one. A relinked song shows the queue's song. A known
+    /// song without an album ID (album-track listings carry no album) doesn't replace the app's.
     func shownTrack(_ item: Track) -> Track {
         guard trackLookup != nil, item.album?.id.isEmpty ?? true else { return item }
-        if item.uri == sentURI, let queued = sentQueueURI, let known = lookup(queued) { return known }
-        return lookup(item.uri) ?? item
+        let withAlbum: (Track?) -> Track? = { t in (t?.album?.id.isEmpty ?? true) ? nil : t }
+        if item.uri == sentURI, let queued = sentQueueURI, let known = withAlbum(lookup(queued)) { return known }
+        return withAlbum(lookup(item.uri)) ?? item
     }
 }
