@@ -56,7 +56,7 @@ public actor DiscoveryService {
                 limiter: RequestLimiter = RequestLimiter(),
                 now: @escaping @Sendable () -> Date = { Date() },
                 quotaBlockedUntil: @escaping @Sendable () -> Date? = { SpotifyQuota.persistent.exhaustedUntil },
-                artistAlbums: ArtistAlbumsCache = ArtistAlbumsCache(),
+                artistAlbums: ArtistAlbumsCache? = nil,
                 artistAlbumsBlocked: @escaping @Sendable () -> Bool = { false }) {
         self.spotify = spotify
         self.listenBrainz = listenBrainz
@@ -68,7 +68,7 @@ public actor DiscoveryService {
         self.outThisWeek = outThisWeek
         self.popularNew = popularNew
         self.limiter = limiter
-        self.artistAlbums = artistAlbums
+        self.artistAlbums = artistAlbums ?? ArtistAlbumsCache(now: now)
         self.artistAlbumsBlocked = artistAlbumsBlocked
         self.now = now
     }

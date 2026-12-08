@@ -93,6 +93,19 @@ final class StopReasonLLM: LLMProvider, @unchecked Sendable {
         #expect(i.model == "test-model")
         #expect(i.provider == (kind == .compatible ? "openai" : kind.rawValue))
         #expect(i.wasCutOff)
+        #expect(i.text == "ok")
+    }
+
+    @Test func anthropicKeepsTextWrittenBesideAToolCall() throws {
+        let json = #"{"content":[{"type":"text","text":"Not much to go on; "},{"type":"text","text":"a start:"},{"type":"tool_use","id":"t","name":"submit_albums","input":{"albums":[]}}],"stop_reason":"tool_use"}"#
+        let root = try #require(JSONValue.parse(json))
+        #expect(AnthropicProvider.replyText(root) == "Not much to go on; a start:")
+        let info = LLMTurnInfo(provider: "anthropic", model: "m", stopReason: "tool_use", text: "Not much\nto go on")
+        let line = RecommendationLog.turnLine(turn: 0, asking: 50, info: info, reply: R.submit(R.picks(1)), picks: 1)
+        #expect(line.hasSuffix(#" sideText(17)=Not much\nto go on"#))
+        // Plain-text replies don't repeat it.
+        let text = RecommendationLog.turnLine(turn: 0, asking: 50, info: info, reply: .text("x"), picks: 0)
+        #expect(!text.contains("sideText"))
     }
 
     // MARK: The log lines

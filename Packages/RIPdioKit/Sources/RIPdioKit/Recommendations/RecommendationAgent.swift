@@ -212,11 +212,17 @@ enum RecommendationLog {
 
     static func turnLine(turn index: Int, asking: Int, info: LLMTurnInfo?, reply: LLMTurn, picks: Int) -> String {
         let (kind, raw) = Self.reply(reply)
-        let flat = raw.replacingOccurrences(of: "\n", with: "\\n")
-        return "turn \(index + 1): provider=\(info?.provider ?? "unknown") model=\(info?.model ?? "unknown") "
+        var line = "turn \(index + 1): provider=\(info?.provider ?? "unknown") model=\(info?.model ?? "unknown") "
             + "stop=\(info?.stopReason ?? "none") asked=\(asking) picks=\(picks) from=\(kind) "
-            + "chars=\(raw.count) reply=\(flat.prefix(rawPrefix))"
+            + "chars=\(raw.count) reply=\(flat(raw).prefix(rawPrefix))"
+        // Text the model wrote beside its tool call (dropped from the turn itself).
+        if kind == "tool", let side = info?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !side.isEmpty {
+            line += " sideText(\(side.count))=\(flat(side).prefix(rawPrefix))"
+        }
+        return line
     }
+
+    private static func flat(_ s: String) -> String { s.replacingOccurrences(of: "\n", with: "\\n") }
 
     static func failedLine(turn index: Int, asking: Int, error: RAIdioError) -> String {
         "turn \(index + 1): asked=\(asking) failed=\(error)"

@@ -78,6 +78,8 @@ public struct GeminiProvider: HTTPLLMProvider {
 
     static func stopReason(_ root: JSONValue) -> String? { root["candidates"]?.array?.first?["finishReason"]?.string }
 
+    static func replyText(_ root: JSONValue) -> String? { (root["candidates"]?.array?.first?["content"]?["parts"]?.array ?? []).filter { $0["thought"] != .bool(true) }.compactMap { $0["text"]?.string }.joined() }
+
     static func decode(_ data: Data) throws -> LLMTurn {
         let root = try decodeJSON(data)
         guard let parts = root["candidates"]?.array?.first?["content"]?["parts"]?.array else {

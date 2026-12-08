@@ -126,8 +126,10 @@ public struct LLMTurnInfo: Sendable, Equatable {
     public var provider: String
     public var model: String
     public var stopReason: String?
-    public init(provider: String, model: String, stopReason: String?) {
-        self.provider = provider; self.model = model; self.stopReason = stopReason
+    /// The reply's plain text, kept even when the turn is a tool call (which `LLMTurn` drops).
+    public var text: String?
+    public init(provider: String, model: String, stopReason: String?, text: String? = nil) {
+        self.provider = provider; self.model = model; self.stopReason = stopReason; self.text = text
     }
 
     /// The reply ran out of output room (it may hold only part of what was asked for).
@@ -178,6 +180,8 @@ protocol HTTPLLMProvider: LLMProvider {
     static func decode(_ data: Data) throws -> LLMTurn
     /// Why the reply stopped, read from a successful response body.
     static func stopReason(_ root: JSONValue) -> String?
+    /// The reply's plain text, read from a successful response body.
+    static func replyText(_ root: JSONValue) -> String?
 }
 
 extension HTTPLLMProvider {
@@ -203,8 +207,9 @@ extension HTTPLLMProvider {
         switch status {
         case 200..<300:
             let turn = try Self.decode(data)
-            let stop = (try? JSONDecoder().decode(JSONValue.self, from: data)).flatMap(Self.stopReason)
-            return (turn, LLMTurnInfo(provider: Self.providerName, model: model, stopReason: stop))
+            let root = try? JSONDecoder().decode(JSONValue.self, from: data)
+            return (turn, LLMTurnInfo(provider: Self.providerName, model: model,
+                                      stopReason: root.flatMap(Self.stopReason), text: root.flatMap(Self.replyText)))
         case 401, 403: throw RAIdioError.keyRejected
         case 429: throw RAIdioError.rateLimited
         default: throw RAIdioError.providerFailed(status: status)
