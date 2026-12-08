@@ -29,6 +29,7 @@ private actor CountingLibraryAPI: LibraryAPI {
         calls["tracks", default: 0] += 1
         if let tracksError { throw tracksError }
         if calls["tracks"] == failTracksOnCall { throw SpotifyError.server(500) }
+        if offset >= 50, let deepError { throw deepError }
         if let h = tracksHold {
             tracksHold = nil
             tracksHeld?.yield(); tracksHeld?.finish()
@@ -45,6 +46,9 @@ private actor CountingLibraryAPI: LibraryAPI {
     private var tracksHeld: AsyncStream<Void>.Continuation?
     func set(tracksError: Error?) { self.tracksError = tracksError }
     func set(failTracksOnCall: Int?) { self.failTracksOnCall = failTracksOnCall }
+    /// Every savedTracks page after the first throws this.
+    var deepError: Error?
+    func set(deepError: Error?) { self.deepError = deepError }
     /// The next savedTracks call waits until `releaseTracks()`; the stream yields once it is waiting.
     func holdNextTracks() -> AsyncStream<Void> {
         let (s, c) = AsyncStream<Void>.makeStream(); tracksHold = s; tracksRelease = c
@@ -472,5 +476,75 @@ private final class TestClock: @unchecked Sendable {
         #expect(lib.tracks.count == 120)
         #expect(lib.tracksComplete)
         #expect(lib.loadError == nil)
+    }
+    // MARK: N1: a whole read that keeps failing
+
+    /// One unstamped retry, then the failure is stamped: a page that always fails costs one
+    /// request a sync for the rest of the day, not a whole read each time.
+    @Test func aWholeReadThatKeepsFailingIsRetriedOnce() async throws {
+        let api = CountingLibraryAPI(tracks: (0..<120).map { savedTrack("t\($0)") })
+        await api.set(deepError: SpotifyError.server(500))
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()  // first load: page 2 fails, flagged, not stamped
+        #expect(disk.load(userID: "me")?.fullReloadAt["tracks"] == nil)
+        #expect(disk.load(userID: "me")?.wholeReadFailed?["tracks"] == true)
+        await api.resetCalls()
+        await lib.refresh()  // the one retry: the check, page 1, page 2 fails again; now stamped
+        #expect(await api.count("tracks") == 3)
+        #expect(disk.load(userID: "me")?.fullReloadAt["tracks"] != nil)
+        await api.resetCalls()
+        await lib.refresh()
+        #expect(await api.count("tracks") == 1)
+        #expect(!lib.tracksComplete)
+        #expect(lib.loadError == nil)  // that sync itself failed nothing
+
+        // Tomorrow it tries again, and a read that gets through clears the flag.
+        await api.set(deepError: nil)
+        clock.advance(hours: 25)
+        await lib.refresh()
+        #expect(lib.tracks.count == 120 && lib.tracksComplete)
+        #expect(disk.load(userID: "me")?.wholeReadFailed?["tracks"] == nil)
+    }
+
+    /// The flag is on disk, so a relaunch doesn't buy another unstamped retry.
+    @Test func theFailedReadFlagSurvivesARelaunch() async throws {
+        let api = CountingLibraryAPI(tracks: (0..<120).map { savedTrack("t\($0)") })
+        await api.set(deepError: SpotifyError.server(500))
+        let first = store(api)
+        first.restore(userID: "me")
+        await first.refresh()
+        disk.flush()
+
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()  // the one retry, stamped
+        await api.resetCalls()
+        await lib.refresh()
+        #expect(await api.count("tracks") == 1)
+    }
+
+    /// A page that can't be decoded will fail the same way every time: stamped at once.
+    @Test func aDecodingFailureIsStampedAtOnce() async throws {
+        let api = CountingLibraryAPI(tracks: (0..<120).map { savedTrack("t\($0)") })
+        await api.set(deepError: SpotifyError.decoding("track is null"))
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()
+        #expect(disk.load(userID: "me")?.fullReloadAt["tracks"] != nil)
+        await api.resetCalls()
+        await lib.refresh()
+        #expect(await api.count("tracks") == 1)
+    }
+
+    /// Snapshot files written before `wholeReadFailed` (or `skippedRows`) existed still load.
+    @Test func snapshotWithoutTheNewFieldsLoads() throws {
+        let data = try JSONEncoder().encode(snapshot())
+        var obj = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        obj.removeValue(forKey: "wholeReadFailed"); obj.removeValue(forKey: "skippedRows")
+        let old = try JSONSerialization.data(withJSONObject: obj)
+        let decoded = try JSONDecoder().decode(LibraryDiskSnapshot.self, from: old)
+        #expect(decoded.wholeReadFailed == nil && decoded.skippedRows == nil)
+        #expect(decoded.tracks.count == 120)
     }
 }

@@ -22,13 +22,19 @@ public struct LibraryDiskSnapshot: Codable, Sendable, Equatable {
     /// "albums" / "tracks" → null rows the last whole read skipped (Spotify's count includes
     /// them). Optional so files written before it existed still load.
     public var skippedRows: [String: Int]?
+    /// "albums" / "tracks" → true when the last whole read failed partway and wasn't stamped:
+    /// the next failure is stamped, so a read that keeps failing isn't retried at every sync.
+    /// Optional so older files still load.
+    public var wholeReadFailed: [String: Bool]?
 
     public init(userID: String, albums: [SavedAlbum] = [], tracks: [SavedTrack] = [], artists: [Artist] = [],
                 playlists: [Playlist] = [], albumsComplete: Bool = false, tracksComplete: Bool = false,
-                artistsFetchedAt: Date? = nil, fullReloadAt: [String: Date] = [:], skippedRows: [String: Int]? = nil) {
+                artistsFetchedAt: Date? = nil, fullReloadAt: [String: Date] = [:], skippedRows: [String: Int]? = nil,
+                wholeReadFailed: [String: Bool]? = nil) {
         self.userID = userID; self.albums = albums; self.tracks = tracks; self.artists = artists
         self.playlists = playlists; self.albumsComplete = albumsComplete; self.tracksComplete = tracksComplete
         self.artistsFetchedAt = artistsFetchedAt; self.fullReloadAt = fullReloadAt; self.skippedRows = skippedRows
+        self.wholeReadFailed = wholeReadFailed
     }
 }
 

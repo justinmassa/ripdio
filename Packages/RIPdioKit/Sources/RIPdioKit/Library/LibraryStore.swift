@@ -65,6 +65,10 @@ public final class LibraryStore {
     @ObservationIgnored private var fullReloadAt: [String: Date] = [:]
     /// Null rows the last whole read of each list skipped: Spotify's `total` counts them.
     @ObservationIgnored private var skippedRows: [String: Int] = [:]
+    /// Lists whose last whole read failed partway without a stamp. Only one such retry is free:
+    /// the next failure is stamped, so a page that never loads costs a whole read once a day,
+    /// not at every sync.
+    @ObservationIgnored private var wholeReadFailed: Set<String> = []
     /// Something in the refresh running now failed (its error is in `loadError`).
     @ObservationIgnored private var refreshFailed = false
     @ObservationIgnored private var editCount = 0
@@ -158,6 +162,7 @@ public final class LibraryStore {
         artistsFetchedAt = s.artistsFetchedAt
         fullReloadAt = s.fullReloadAt
         skippedRows = s.skippedRows ?? [:]
+        wholeReadFailed = Set((s.wholeReadFailed ?? [:]).filter(\.value).keys)
     }
 
     /// Writes the library for the user it belongs to; nothing before `restore` names them.
@@ -168,7 +173,9 @@ public final class LibraryStore {
                 userID: userID, albums: albumRows, tracks: trackRows, artists: artists, playlists: playlists,
                 albumsComplete: albumsComplete, tracksComplete: tracksComplete,
                 artistsFetchedAt: artistsFetchedAt, fullReloadAt: fullReloadAt,
-                skippedRows: skippedRows.isEmpty ? nil : skippedRows))
+                skippedRows: skippedRows.isEmpty ? nil : skippedRows,
+                wholeReadFailed: wholeReadFailed.isEmpty ? nil
+                    : Dictionary(uniqueKeysWithValues: wholeReadFailed.map { ($0, true) })))
         } catch {
             libraryDiskLog.error("Couldn't save the library: \(error.localizedDescription, privacy: .public)")
         }
@@ -191,7 +198,7 @@ public final class LibraryStore {
         albums = []; tracks = []; artists = []; playlists = []
         albumRows = []; trackRows = []
         albumsComplete = false; tracksComplete = false
-        artistsFetchedAt = nil; fullReloadAt = [:]; skippedRows = [:]; refreshFailed = false
+        artistsFetchedAt = nil; fullReloadAt = [:]; skippedRows = [:]; wholeReadFailed = []; refreshFailed = false
         saved = []; addedAt = [:]; searchKey = [:]; artistKey = [:]; nameKey = [:]
         checking.removeAll(); known.removeAll(); listed.removeAll(); checkedSinceSync.removeAll()
         albumEdits = [:]; trackEdits = [:]; touched = [:]
@@ -364,7 +371,7 @@ public final class LibraryStore {
         } catch {
             guard gen == generation else { return nil }
             report(error)
-            if stage == "full" { libraryLog.notice("\(list, privacy: .public) whole read stopped partway; left incomplete") }
+            if stage == "full" { wholeReadStopped(list, error) }
             return (nil, stage == "incremental" ? complete : false)
         }
     }
@@ -373,10 +380,27 @@ public final class LibraryStore {
     /// list that never matches isn't read whole at every sync), with the null rows it skipped.
     private func finishWhole<T>(_ list: String, _ r: IncrementalSync.Result<T>) -> (rows: [T]?, complete: Bool) {
         fullReloadAt[list] = now()
+        wholeReadFailed.remove(list)
         skippedRows[list] = r.skipped
         let complete = covers(r)
         if !complete { logIncomplete(list, r, why: "whole read falls short of Spotify's count") }
         return (r.items, complete)
+    }
+
+    /// A whole read failed partway. The first time it isn't stamped, so the next sync tries again
+    /// (a blip at launch heals). A second failure in a row, or one that will repeat (a page that
+    /// can't be decoded), is stamped: the list waits for tomorrow's reload instead of costing a
+    /// whole read at every sync. A cancellation counts as neither.
+    private func wholeReadStopped(_ list: String, _ error: Error) {
+        guard !Self.isCancellation(error) else { return }
+        let deterministic: Bool = if case SpotifyError.decoding = error { true } else { error is DecodingError }
+        if deterministic || wholeReadFailed.contains(list) {
+            fullReloadAt[list] = now()
+            libraryLog.notice("\(list, privacy: .public) whole read failed again; next whole read tomorrow")
+        } else {
+            wholeReadFailed.insert(list)
+            libraryLog.notice("\(list, privacy: .public) whole read stopped partway; left incomplete, retried at the next sync")
+        }
     }
 
     /// A read is complete only if it holds at least what Spotify's page one counted (null rows
