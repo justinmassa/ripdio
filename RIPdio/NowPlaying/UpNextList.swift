@@ -35,7 +35,7 @@ struct UpNextList: View {
                 ItemRow(item: current)
                     .nowPlayingRow()
                 ForEach(songs(of: current), id: \.index) { song in
-                    SongRow(number: song.index + 1, track: song.track,
+                    SongRow(model: model, number: song.index + 1, track: song.track,
                             playing: song.index == queue.currentIndex) {
                         coordinator.jump(toTrack: song.index)
                     }
@@ -99,10 +99,12 @@ struct UpNextList: View {
             Text(Durations.short(track.durationMs))
                 .font(.system(size: 13).monospacedDigit())
                 .foregroundStyle(.white.opacity(0.55))
-                .padding(.trailing, 14)
+            NowPlayingHeart(model: model, track: track)
+                .padding(.leading, 10)
+                .padding(.trailing, 8)
         }
         .frame(height: 40)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Playing \(track.name), \(Durations.short(track.durationMs))")
     }
 
@@ -204,38 +206,69 @@ private struct ItemRow: View {
 /// A numbered song of the current item: white title, grey length. The playing one shows the
 /// speaker glyph in place of its number. Click to play it.
 private struct SongRow: View {
+    let model: AppModel
     let number: Int
     let track: Track
     let playing: Bool
     let jump: () -> Void
+    @State private var hover = false
 
     var body: some View {
-        Button(action: jump) {
-            HStack(spacing: 0) {
-                Group {
-                    if playing {
-                        Image(systemName: Icons.nowPlayingSpeaker).font(.system(size: 12))
-                    } else {
-                        Text("\(number)").font(.system(size: 13).monospacedDigit())
+        HStack(spacing: 0) {
+            Button(action: jump) {
+                HStack(spacing: 0) {
+                    Group {
+                        if playing {
+                            Image(systemName: Icons.nowPlayingSpeaker).font(.system(size: 12))
+                        } else {
+                            Text("\(number)").font(.system(size: 13).monospacedDigit())
+                        }
                     }
+                    .foregroundStyle(.white.opacity(playing ? 1 : 0.6))
+                    .frame(width: 44)
+                    Text(track.name)
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Spacer(minLength: 16)
+                    Text(Durations.short(track.durationMs))
+                        .font(.system(size: 13).monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.55))
                 }
-                .foregroundStyle(.white.opacity(playing ? 1 : 0.6))
-                .frame(width: 44)
-                Text(track.name)
-                    .font(.system(size: 14))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Spacer(minLength: 16)
-                Text(Durations.short(track.durationMs))
-                    .font(.system(size: 13).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.55))
-                    .padding(.trailing, 14)
+                .frame(height: 40)
+                .contentShape(Rectangle())
             }
-            .frame(height: 40)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityLabel(playing ? "Playing \(track.name)" : "Play \(track.name), song \(number)")
+            NowPlayingHeart(model: model, track: track, rowHovered: hover)
+                .padding(.leading, 10)
+                .padding(.trailing, 8)
+        }
+        .onHover { hover = $0 }
+    }
+}
+
+/// The song rows' heart on the blur: white outline on hover, Rdio red once in Liked Songs (shown
+/// without hovering so saved songs stand out). Same action as the album page's heart.
+struct NowPlayingHeart: View {
+    let model: AppModel
+    let track: Track
+    var rowHovered = true
+
+    var body: some View {
+        let saved = model.library.isSaved(track.uri)
+        Button { model.toggleFavorite(.track(track)) } label: {
+            Image(systemName: saved ? "heart.fill" : "heart")
+                .font(.system(size: 13))
+                .foregroundStyle(saved ? Color(RdioTheme.Color.explicit) : .white.opacity(0.8))
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(playing ? "Playing \(track.name)" : "Play \(track.name), song \(number)")
+        .opacity(rowHovered || saved ? 1 : 0)
+        .allowsHitTesting(rowHovered || saved)
+        .accessibilityLabel(saved ? "Remove from Liked Songs" : "Add to Liked Songs")
+        .help(saved ? "In your Spotify Liked Songs" : "Add to Liked Songs")
     }
 }
 

@@ -60,11 +60,18 @@ struct TrackRow: View {
                 .font(.system(size: 13).monospacedDigit())
                 .foregroundStyle(Color.rdio(.textSecondary))
                 .frame(width: 44, alignment: .trailing)
-            HeartButton(saved: model.library.isSaved(track.uri)) { model.toggleFavorite(.track(track)) }
+            // Rdio showed row actions on hover only; a liked song keeps its red heart so the
+            // list still shows what's saved. Hidden controls keep their space so rows don't shift.
+            let saved = model.library.isSaved(track.uri)
+            HeartButton(saved: saved) { model.toggleFavorite(.track(track)) }
                 .padding(.leading, 14)
+                .opacity(hover || saved ? 1 : 0)
+                .allowsHitTesting(hover || saved)
             PlusMenuButton(model: model, target: .track(track))
                 .padding(.leading, 8)
                 .padding(.trailing, 4)
+                .opacity(hover ? 1 : 0)
+                .allowsHitTesting(hover)
         }
         .frame(height: RdioTheme.Metric.trackRowHeight)
         .overlay(alignment: .bottom) { Color.rdio(.hairline).frame(height: 1) }
