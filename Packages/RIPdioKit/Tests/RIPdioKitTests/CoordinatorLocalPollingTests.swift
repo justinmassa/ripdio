@@ -106,7 +106,13 @@ actor LocalScriptEngine: PlaybackEngine {
     func nextTrack() async throws { calls.append("nextTrack") }
     func previousTrack() async throws { calls.append("previousTrack") }
     func devices() async throws -> [Device] { otherWebCalls += 1; return [] }
-    func transferHere() async throws { otherWebCalls += 1; calls.append("transfer") }
+    /// When set, `transferHere()` fails with it (after counting the request).
+    var transferError: Error?
+    func setTransferError(_ e: Error?) { transferError = e }
+    func transferHere() async throws {
+        otherWebCalls += 1; calls.append("transfer")
+        if let transferError { throw transferError }
+    }
     func sendToActiveDevice(_ command: ActiveDeviceCommand) async throws {
         otherWebCalls += 1; calls.append("active \(command)")
     }
@@ -416,5 +422,69 @@ private func fullTrack(_ uri: String) -> Track {
         #expect(await rig.engine.plays == ["spotify:track:A1", "spotify:track:A2"])
         #expect(!c.suspended)
         #expect(await rig.engine.remoteReads == 0)
+    }
+    // MARK: Play while another device is in charge (I3)
+
+    /// The last probe saw the phone in charge: playing from RIPdio first moves playback to this
+    /// Mac over Connect, then plays the song over AppleScript as usual.
+    @Test func playWhilePhoneInChargeTransfersFirst() async throws {
+        let rig = LocalRig(); let c = rig.make()
+        await rig.engine.setRemote(phone())
+        await rig.launch(c)
+        #expect(c.mode == .remote(deviceName: "Phone"))
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        #expect(await rig.engine.calls == ["transfer", "play"])
+        #expect(await rig.engine.plays == ["spotify:track:A1"])
+        #expect(await rig.engine.otherWebCalls == 1)
+        #expect(c.mode == .local)
+        #expect(c.isPlaying)
+        c.stop()
+    }
+
+    /// A failed transfer sends no play: RIPdio stays the phone's remote and says why.
+    @Test func failedTransferStaysRemote() async throws {
+        let rig = LocalRig(); let c = rig.make()
+        await rig.engine.setRemote(phone())
+        await rig.launch(c)
+        await rig.engine.setTransferError(SpotifyError.server(500))
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        #expect(await rig.engine.plays.isEmpty)
+        #expect(c.mode == .remote(deviceName: "Phone"))
+        #expect(c.lastError != nil)
+        #expect(c.sentURI == nil)
+        c.stop()
+    }
+
+    /// A transfer answering "not found" is not an unplayable song: the queue doesn't skip.
+    @Test func transferNotFoundDoesNotSkipSongs() async throws {
+        let rig = LocalRig(); let c = rig.make()
+        await rig.engine.setRemote(phone())
+        await rig.launch(c)
+        await rig.engine.setTransferError(SpotifyError.notFound)
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        #expect(c.queue.currentTrackURI == "spotify:track:A1")
+        #expect(await rig.engine.calls == ["transfer"])
+        #expect(c.mode == .remote(deviceName: "Phone"))
+        c.stop()
+    }
+
+    /// Local mode never transfers: playing stays free.
+    @Test func localPlayNeverTransfers() async throws {
+        let rig = LocalRig(); let c = rig.make()
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        c.next(); await c.actionTask?.value
+        #expect(await rig.engine.calls == ["play", "play"])
+        #expect(await rig.engine.otherWebCalls == 0)
+    }
+
+    /// "Play here instead" transfers once, not twice.
+    @Test func playHereInsteadTransfersOnce() async throws {
+        let rig = LocalRig(); let c = rig.make()
+        await rig.engine.setRemote(phone())
+        await rig.launch(c)
+        await c.playHereInsteadNow()
+        #expect(await rig.engine.calls.filter { $0 == "transfer" }.count == 1)
+        #expect(c.mode == .local)
+        c.stop()
     }
 }

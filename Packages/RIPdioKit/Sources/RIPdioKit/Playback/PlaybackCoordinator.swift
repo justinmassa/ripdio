@@ -443,6 +443,7 @@ public final class PlaybackCoordinator {
 
     /// Plays the queue's current track, skipping unplayable ones (bounded).
     func playCurrent(startMs: Int = 0) async {
+        guard await takeOverFromRemote() else { return }
         var skips = 0
         var start = startMs
         while let uri = queue.currentTrackURI {
@@ -450,7 +451,8 @@ public final class PlaybackCoordinator {
             let expecting = expectedTrack(uri)
             do {
                 try await engine.play(trackURIs: [uri], startMs: start, expecting: expecting)
-                // Over AppleScript a landed play is on this Mac, whatever was playing elsewhere.
+                // Over AppleScript a landed play is on this Mac (`takeOverFromRemote` moved
+                // playback here first if another device was in charge).
                 if await engine.stateIsLocal() { mode = .local }
                 sentExpected = expecting
                 sentQueueURI = uri
@@ -499,6 +501,27 @@ public final class PlaybackCoordinator {
         }
         isPlaying = false
         stopped = true
+    }
+
+    /// The last probe saw another device in charge and plays go through the Spotify app here:
+    /// moves playback to this Mac over Connect first (a device lookup and the transfer, about 2
+    /// requests, only in this case), since the app's `play track` would otherwise act on the
+    /// phone it is mirroring. False when the transfer failed: no play is sent, RIPdio stays the
+    /// other device's remote, and the error shows. Kept apart from the play loop, so a transfer's
+    /// "not found" never reads as an unplayable song.
+    private func takeOverFromRemote() async -> Bool {
+        guard case .remote = mode, await engine.stateIsLocal(), queue.currentTrackURI != nil else { return true }
+        do {
+            try await engine.transferHere()
+        } catch {
+            lastError = UserFacingError(error)
+            return false
+        }
+        // As "Play here instead": Spotify may still report the phone for a moment.
+        mode = .local
+        transferring = true
+        graceStart = now()
+        return true
     }
 
     /// After any failed play: clear the track-end trigger so later polls don't advance again.
