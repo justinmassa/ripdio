@@ -78,14 +78,14 @@ public enum SpotifyScript {
         \ttell application "Spotify"
         \t\tif player state is stopped then return "stopped|0||||||"
         \t\tif player state is playing then
-        \t\t\tset st to "playing"
+        \t\t\tset playerState to "playing"
         \t\telse
-        \t\t\tset st to "paused"
+        \t\t\tset playerState to "paused"
         \t\tend if
         \t\tset pos to my clean(player position)
         \t\tset t to current track
-        \t\tif t is missing value then return st & "|" & pos & "||||||"
-        \t\treturn st & "|" & pos & "|" & my clean(id of t) & "|" & my clean(name of t) & "|" & my clean(artist of t) & "|" & my clean(album of t) & "|" & my clean(duration of t) & "|" & my clean(artwork url of t)
+        \t\tif t is missing value then return playerState & "|" & pos & "||||||"
+        \t\treturn playerState & "|" & pos & "|" & my clean(id of t) & "|" & my clean(name of t) & "|" & my clean(artist of t) & "|" & my clean(album of t) & "|" & my clean(duration of t) & "|" & my clean(artwork url of t)
         \tend tell
         end timeout
         """

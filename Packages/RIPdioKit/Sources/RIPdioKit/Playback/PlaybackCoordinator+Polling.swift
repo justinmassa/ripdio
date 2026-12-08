@@ -1,4 +1,7 @@
 import Foundation
+import os
+
+let playbackLog = Logger(subsystem: "app.ripdio", category: "playback")
 
 /// Polling: the coordinator notices track ends, takeovers in the Spotify app and other devices
 /// by reading the player state. Spotify caps a development app's Web API requests per day.
@@ -164,6 +167,7 @@ extension PlaybackCoordinator {
     /// paused near its end must not start the next one later.
     func handleNoState() async {
         if mode == .local, isPlaying, !suspended, !stopped, !awaitingSentURI, sentURI != nil, atTrackEnd {
+            playbackLog.notice("no state at end -> advance")
             await advanceAndPlay()
             return
         }
@@ -193,6 +197,7 @@ extension PlaybackCoordinator {
         let progress = state.progressMs ?? 0
         let atEnd = atTrackEnd
         if let uri, uri != sentURI {
+            playbackLog.notice("different track \(uri, privacy: .public) (sent \(self.sentURI ?? "-", privacy: .public)) atEnd=\(atEnd) playing=\(state.isPlaying) progress=\(progress)")
             // A different track appeared. Natural end (Spotify Autoplay, or its own next) if our
             // track was at its end on the last poll; otherwise the user took over in Spotify.
             reflect(state)
@@ -200,6 +205,7 @@ extension PlaybackCoordinator {
             return
         }
         if !state.isPlaying && progress == 0 && atEnd {
+            playbackLog.notice("stopped at end -> advance")
             await advanceAndPlay()
             return
         }
@@ -308,6 +314,7 @@ extension PlaybackCoordinator {
         let midSong = state?.item.map { (state?.progressMs ?? 0) < $0.durationMs - 2_000 } ?? true
         if playsBefore == playGeneration, wasPlaying, state?.isPlaying != true, !previousAtEnd, midSong,
            probePolicy.shouldProbe(.unexpectedLocalStop, now: now(), mode: mode, localPlaying: false, appActive: appActive) {
+            playbackLog.notice("unexpected stop; probing in 3 s. state=\(String(describing: state?.isPlaying), privacy: .public) uri=\(state?.item?.uri ?? "-", privacy: .public) progress=\(state?.progressMs ?? -1)")
             pendingStopProbe = now().addingTimeInterval(RemoteProbePolicy.unexpectedStopDelay)
         }
     }
@@ -329,6 +336,7 @@ extension PlaybackCoordinator {
             return
         }
         guard generation == playGeneration else { return }
+        playbackLog.notice("probe: device=\(state?.device?.name ?? "-", privacy: .public) id=\(state?.device?.id ?? "-", privacy: .public) playing=\(state?.isPlaying ?? false) uri=\(state?.item?.uri ?? "-", privacy: .public)")
         if let state, let device = state.device, !(await engine.isLocalDevice(device)) {
             let remote: Bool = if case .remote = mode { true } else { false }
             if remote || state.isPlaying {
@@ -345,6 +353,7 @@ extension PlaybackCoordinator {
 
     /// Another device is in charge: mirror it and never send play commands.
     func mirrorRemote(_ state: PlaybackState, device: Device) {
+        playbackLog.notice("mirror remote \(device.name, privacy: .public) playing=\(state.isPlaying)")
         mode = .remote(deviceName: device.name)
         isPlaying = state.isPlaying
         progressMs = state.progressMs ?? progressMs

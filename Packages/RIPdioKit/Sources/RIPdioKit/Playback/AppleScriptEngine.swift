@@ -73,6 +73,7 @@ public actor AppleScriptEngine: PlaybackEngine {
                 // Spotify still starting up, or a slow answer: the wait and the resend cover it.
             }
             landed = try await confirm(uri)
+            Self.log.notice("play track \(uri, privacy: .public): landed=\(landed)")
         }
         if !landed, let expecting, let playing = try? await state()?.item, expecting.matches(playing) {
             Self.log.info("Accepted relinked song: sent \(uri, privacy: .public), playing \(playing.uri, privacy: .public)")

@@ -172,6 +172,7 @@ public final class PlaybackCoordinator {
     }
 
     private func resumeOrReplay() async {
+        playbackLog.notice("resumeOrReplay at \(self.progressMs)")
         do {
             try await engine.resume()
             isPlaying = true
@@ -379,6 +380,7 @@ public final class PlaybackCoordinator {
     // MARK: - Driving Spotify
 
     func advanceAndPlay() async {
+        playbackLog.notice("advance: from \(self.sentURI ?? "-", privacy: .public) lastProgress=\(self.lastProgress) lastDuration=\(self.lastDuration)")
         let uri = queue.advance(using: &rng)
         scheduleSave()
         refillStationsIfNeeded()
@@ -449,6 +451,7 @@ public final class PlaybackCoordinator {
         var start = startMs
         while let uri = queue.currentTrackURI {
             playGeneration += 1
+            playbackLog.notice("play: \(uri, privacy: .public) start=\(start) mode=\(String(describing: self.mode), privacy: .public)")
             let expecting = expectedTrack(uri)
             do {
                 try await engine.play(trackURIs: [uri], startMs: start, expecting: expecting)
@@ -512,6 +515,7 @@ public final class PlaybackCoordinator {
     /// "not found" never reads as an unplayable song.
     private func takeOverFromRemote() async -> Bool {
         guard case .remote = mode, await engine.stateIsLocal() else { return true }
+        playbackLog.notice("takeover from \(String(describing: self.mode), privacy: .public)")
         do {
             try await engine.transferHere()
         } catch {
