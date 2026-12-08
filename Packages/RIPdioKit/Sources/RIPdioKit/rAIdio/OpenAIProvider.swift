@@ -18,11 +18,12 @@ public struct OpenAIProvider: HTTPLLMProvider {
         endpoint = URL(string: base + "/chat/completions") ?? baseURL
     }
 
-    func makeRequest(system: String, messages: [ChatMessage], tools: [ToolSpec]) throws -> URLRequest {
+    func makeRequest(system: String, messages: [ChatMessage], tools: [ToolSpec], maxOutputTokens: Int?) throws -> URLRequest {
         var body: [String: JSONValue] = [
             "model": .string(model),
             "messages": .array([["role": "system", "content": .string(system)]] + Self.encode(messages)),
         ]
+        if let maxOutputTokens { body[outputLimitField] = .number(Double(maxOutputTokens)) }
         if !tools.isEmpty {
             body["tools"] = .array(tools.map {
                 ["type": "function",
@@ -31,7 +32,14 @@ public struct OpenAIProvider: HTTPLLMProvider {
         }
         // An OpenAI-compatible local server (Ollama, LM Studio) may run with no key: send none.
         return try Self.jsonRequest(endpoint, body: .object(body),
-                                    headers: apiKey.isEmpty ? [:] : ["Authorization": "Bearer \(apiKey)"])
+                                    headers: apiKey.isEmpty ? [:] : ["Authorization": "Bearer \(apiKey)"],
+                                    longReply: maxOutputTokens != nil)
+    }
+
+    /// OpenAI itself takes `max_completion_tokens` (its reasoning models reject `max_tokens`);
+    /// OpenAI-compatible servers (OpenRouter, Ollama, LM Studio) know `max_tokens`.
+    var outputLimitField: String {
+        endpoint.host?.lowercased() == OpenAIProvider.openAIBaseURL.host ? "max_completion_tokens" : "max_tokens"
     }
 
     static func encode(_ messages: [ChatMessage]) -> [JSONValue] {

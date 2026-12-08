@@ -57,8 +57,8 @@ final class StopReasonLLM: LLMProvider, @unchecked Sendable {
     }
 
     @Test func aCompleteReplyIsTakenAsIs() async throws {
-        let llm = StopReasonLLM { _ in (R.submit(R.picks(2)), "tool_use") }
-        #expect(try await agent(llm).recommend(profile: R.profile, exclude: [], count: 50) == R.picks(2))
+        let llm = StopReasonLLM { _ in (R.submit(R.picks(20)), "tool_use") }
+        #expect(try await agent(llm).recommend(profile: R.profile, exclude: [], count: 50) == R.picks(20))
         #expect(llm.requests.value.count == 1)
     }
 

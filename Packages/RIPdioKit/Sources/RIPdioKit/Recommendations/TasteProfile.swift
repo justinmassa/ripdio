@@ -16,6 +16,12 @@ public struct TasteProfile: Codable, Sendable, Equatable {
         self.topAlbumsYear = topAlbumsYear; self.topAlbumsAllTime = topAlbumsAllTime; self.typed = typed
     }
 
+    /// Little to go on: no typed taste and no ListenBrainz top artists or albums yet.
+    public var isThin: Bool {
+        typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && topArtistsMonth.isEmpty
+            && topArtistsAllTime.isEmpty && topAlbumsYear.isEmpty && topAlbumsAllTime.isEmpty
+    }
+
     /// The fixed headings. RIPdio's own text: the request guard allows it.
     public enum Heading {
         public static let recent = "Albums I played recently:"

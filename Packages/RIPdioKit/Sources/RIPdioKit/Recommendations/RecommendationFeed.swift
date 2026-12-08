@@ -80,6 +80,10 @@ public struct RecommendationFeedState: Codable, Sendable, Equatable {
         self.picks = picks; self.list = list; self.cfOffset = cfOffset; self.cfTotal = cfTotal
     }
 
+    /// Every pick was looked up and none could be shown (not found on Spotify, or already saved):
+    /// nothing to show and nothing left to look up.
+    public var isUsedUpEmpty: Bool { list.albums.isEmpty && list.pending.isEmpty }
+
     /// More picks wait to be looked up, or another batch can be asked for.
     public var canLoadMore: Bool {
         if list.canLoadMore { return true }
@@ -129,6 +133,9 @@ public actor RecommendationFeed {
     private var running: Task<RecommendationFeedState, Error>?
     /// Bumped by `clear()`: work that started before a sign-out never writes after it.
     private var generation = 0
+    /// Whether the last taste profile sent to the AI had little to go on (no typed taste, no
+    /// ListenBrainz top artists or albums). Nil until an AI batch is asked for this launch.
+    public private(set) var tasteIsThin: Bool?
 
     public init(fileURL: URL, taste: any TasteProviding, agent: @escaping @Sendable () -> (any AlbumRecommending)?,
                 cf: any CFRecommending, lazy: LazyResolver, library: @escaping @Sendable () async -> LibrarySnapshot,
@@ -151,7 +158,7 @@ public actor RecommendationFeed {
     }
 
     /// The current batch, or a new one when there is none, it is 24 hours old, the settings changed,
-    /// or `force`. Resolves the first page of 20.
+    /// it is used up with nothing shown (`isUsedUpEmpty`), or `force`. Resolves the first page of 20.
     public func load(force: Bool) async throws -> RecommendationFeedState {
         try await coalesced { feed in try await feed.performLoad(force: force) }
     }
@@ -193,7 +200,13 @@ public actor RecommendationFeed {
             if age >= 0, age < Self.ttl {
                 // Nothing shown yet (the quota was spent last time): show the first page now.
                 if s.list.albums.isEmpty, s.list.canLoadMore { return try await resolvePage() }
-                return s
+                if !s.isUsedUpEmpty { return s }
+                // Used up with nothing shown: reusing it would leave the page empty for a day.
+                // ListenBrainz's next page if it has one; its first page again would find the same.
+                if case .listenBrainz = route, s.source == .listenBrainz {
+                    return s.canLoadMore ? try await performMore() : s
+                }
+                // An AI batch falls through to a new one (quota check first).
             }
         }
         // A new batch that couldn't be looked up would cost an AI call (or a ListenBrainz page)
@@ -209,6 +222,8 @@ public actor RecommendationFeed {
             let page = try await cf.albums(user: user, offset: 0, count: Self.cfPageSize)
             try check(gen)
             let picks = Self.unique(page.picks, after: [])
+            // Never a stored batch with nothing in it: ListenBrainz has no picks for this account yet.
+            guard !picks.isEmpty else { throw DiscoveryError.listenBrainzNotReady }
             commit(RecommendationFeedState(fingerprint: fp, source: .listenBrainz, createdAt: now(), picks: picks,
                                            list: LazyAlbums(pending: picks.map(\.external)),
                                            cfOffset: page.picks.isEmpty ? page.total : Self.cfPageSize, cfTotal: page.total))
@@ -261,6 +276,7 @@ public actor RecommendationFeed {
     private func askAgent(_ agent: any AlbumRecommending, user: String?, typed: String,
                           generation gen: Int) async throws -> [RecommendationPick] {
         let profile = try await taste.profile(username: user, typed: typed)
+        tasteIsThin = profile.isThin
         let exclude = Array(history.suffix(Self.excludeSent))
         let raw: [RecommendationPick]
         do {

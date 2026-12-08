@@ -143,11 +143,22 @@ public protocol LLMProvider: Sendable {
     func complete(system: String, messages: [ChatMessage], tools: [ToolSpec]) async throws -> LLMTurn
     /// `complete` plus how the turn ended, when the provider can say (nil otherwise).
     func completeWithInfo(system: String, messages: [ChatMessage], tools: [ToolSpec]) async throws -> (LLMTurn, LLMTurnInfo?)
+    /// `completeWithInfo` with room for a longer reply: `maxOutputTokens` is sent as the provider's
+    /// output limit (Anthropic `max_tokens`, OpenAI `max_completion_tokens` or `max_tokens`, Gemini
+    /// `maxOutputTokens`). Nil keeps each provider's default, as rAIdio's chat uses.
+    func completeWithInfo(system: String, messages: [ChatMessage], tools: [ToolSpec],
+                          maxOutputTokens: Int?) async throws -> (LLMTurn, LLMTurnInfo?)
 }
 
 extension LLMProvider {
     public func completeWithInfo(system: String, messages: [ChatMessage], tools: [ToolSpec]) async throws -> (LLMTurn, LLMTurnInfo?) {
         (try await complete(system: system, messages: messages, tools: tools), nil)
+    }
+
+    /// Providers with no output limit to set (test fakes) answer as usual.
+    public func completeWithInfo(system: String, messages: [ChatMessage], tools: [ToolSpec],
+                                 maxOutputTokens: Int?) async throws -> (LLMTurn, LLMTurnInfo?) {
+        try await completeWithInfo(system: system, messages: messages, tools: tools)
     }
 }
 
@@ -176,7 +187,8 @@ protocol HTTPLLMProvider: LLMProvider {
     var model: String { get }
     /// "anthropic", "openai", "gemini": for the diagnostic log.
     static var providerName: String { get }
-    func makeRequest(system: String, messages: [ChatMessage], tools: [ToolSpec]) throws -> URLRequest
+    /// - Parameter maxOutputTokens: the reply's output limit; nil keeps the provider's default.
+    func makeRequest(system: String, messages: [ChatMessage], tools: [ToolSpec], maxOutputTokens: Int?) throws -> URLRequest
     static func decode(_ data: Data) throws -> LLMTurn
     /// Why the reply stopped, read from a successful response body.
     static func stopReason(_ root: JSONValue) -> String?
@@ -185,12 +197,22 @@ protocol HTTPLLMProvider: LLMProvider {
 }
 
 extension HTTPLLMProvider {
+    /// A request at the provider's default output limit (rAIdio's chat).
+    func makeRequest(system: String, messages: [ChatMessage], tools: [ToolSpec]) throws -> URLRequest {
+        try makeRequest(system: system, messages: messages, tools: tools, maxOutputTokens: nil)
+    }
+
     public func complete(system: String, messages: [ChatMessage], tools: [ToolSpec]) async throws -> LLMTurn {
         try await completeWithInfo(system: system, messages: messages, tools: tools).0
     }
 
     public func completeWithInfo(system: String, messages: [ChatMessage], tools: [ToolSpec]) async throws -> (LLMTurn, LLMTurnInfo?) {
-        var request = try makeRequest(system: system, messages: messages, tools: tools)
+        try await completeWithInfo(system: system, messages: messages, tools: tools, maxOutputTokens: nil)
+    }
+
+    public func completeWithInfo(system: String, messages: [ChatMessage], tools: [ToolSpec],
+                                 maxOutputTokens: Int?) async throws -> (LLMTurn, LLMTurnInfo?) {
+        var request = try makeRequest(system: system, messages: messages, tools: tools, maxOutputTokens: maxOutputTokens)
         let body = request.httpBody ?? Data()
         // The one choke point: the guard sees the exact bytes that leave the machine.
         try checker.check(body)
@@ -216,15 +238,19 @@ extension HTTPLLMProvider {
         }
     }
 
-    static func jsonRequest(_ url: URL, body: JSONValue, headers: [String: String]) throws -> URLRequest {
+    /// - Parameter longReply: a request with a raised output limit, which may take longer to write.
+    static func jsonRequest(_ url: URL, body: JSONValue, headers: [String: String], longReply: Bool = false) throws -> URLRequest {
         var r = URLRequest(url: url)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "content-type")
         for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
         r.httpBody = try JSONValue.encoder.encode(body)
-        r.timeoutInterval = 120
+        r.timeoutInterval = longReply ? longReplyTimeout : 120
         return r
     }
+
+    /// How long a raised-limit request may take before it counts as a network failure.
+    static var longReplyTimeout: TimeInterval { 300 }
 
     static func decodeJSON(_ data: Data) throws -> JSONValue {
         guard let v = try? JSONDecoder().decode(JSONValue.self, from: data) else { throw RAIdioError.badResponse }

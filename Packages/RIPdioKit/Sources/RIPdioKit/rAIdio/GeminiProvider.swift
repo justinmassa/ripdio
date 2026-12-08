@@ -21,11 +21,12 @@ public struct GeminiProvider: HTTPLLMProvider {
         return URL(string: Self.base + name + ":generateContent")!
     }
 
-    func makeRequest(system: String, messages: [ChatMessage], tools: [ToolSpec]) throws -> URLRequest {
+    func makeRequest(system: String, messages: [ChatMessage], tools: [ToolSpec], maxOutputTokens: Int?) throws -> URLRequest {
         var body: [String: JSONValue] = [
             "systemInstruction": ["parts": [["text": .string(system)]]],
             "contents": .array(Self.encode(messages)),
         ]
+        if let maxOutputTokens { body["generationConfig"] = ["maxOutputTokens": .number(Double(maxOutputTokens))] }
         if !tools.isEmpty {
             body["tools"] = [["functionDeclarations": .array(tools.map { t -> JSONValue in
                 var d: [String: JSONValue] = ["name": .string(t.name), "description": .string(t.description)]
@@ -34,7 +35,8 @@ public struct GeminiProvider: HTTPLLMProvider {
                 return .object(d)
             })]]
         }
-        return try Self.jsonRequest(endpoint, body: .object(body), headers: ["x-goog-api-key": apiKey])
+        return try Self.jsonRequest(endpoint, body: .object(body), headers: ["x-goog-api-key": apiKey],
+                                    longReply: maxOutputTokens != nil)
     }
 
     /// Roles are `user` and `model`; function responses ride in user turns. Consecutive parts

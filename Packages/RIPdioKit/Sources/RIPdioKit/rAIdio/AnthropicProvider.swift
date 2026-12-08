@@ -16,10 +16,10 @@ public struct AnthropicProvider: HTTPLLMProvider {
         self.apiKey = apiKey; self.model = model; self.checker = checker; self.session = session
     }
 
-    func makeRequest(system: String, messages: [ChatMessage], tools: [ToolSpec]) throws -> URLRequest {
+    func makeRequest(system: String, messages: [ChatMessage], tools: [ToolSpec], maxOutputTokens: Int?) throws -> URLRequest {
         var body: [String: JSONValue] = [
             "model": .string(model),
-            "max_tokens": .number(Double(Self.maxTokens)),
+            "max_tokens": .number(Double(maxOutputTokens ?? Self.maxTokens)),
             "system": .string(system),
             "messages": .array(Self.encode(messages)),
         ]
@@ -29,7 +29,8 @@ public struct AnthropicProvider: HTTPLLMProvider {
             })
         }
         return try Self.jsonRequest(Self.endpoint, body: .object(body),
-                                    headers: ["x-api-key": apiKey, "anthropic-version": Self.version])
+                                    headers: ["x-api-key": apiKey, "anthropic-version": Self.version],
+                                    longReply: maxOutputTokens != nil)
     }
 
     /// Tool results ride in user turns; consecutive user-side blocks merge into one turn.

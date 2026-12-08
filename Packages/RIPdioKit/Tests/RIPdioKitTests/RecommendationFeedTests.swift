@@ -429,12 +429,14 @@ struct FeedRig {
         let g = RAIdioRequestGuard(observer: { body in seen.mutate { $0.append(String(decoding: body, as: UTF8.self)) } })
         let corpus = LockedBox<Set<String>>([])
         let batches = LockedBox(0)
+        // One provider per batch: the first batch (and its one follow-up) answers Kid A only.
         let agent = RecommendationAgent(makeProvider: { checker in
-            RecordingLLM(checker) { _ in
-                var k = 0
-                batches.mutate { $0 += 1; k = $0 }
-                return k == 1 ? R.submit([RecommendationPick(artist: "Radiohead", album: "Kid A", reason: "Cold and lovely")])
-                    : R.submit(R.picks(5))
+            var n = 0
+            batches.mutate { $0 += 1; n = $0 }
+            let k = n
+            return RecordingLLM(checker) { _ in
+                k == 1 ? R.submit([RecommendationPick(artist: "Radiohead", album: "Kid A", reason: "Cold and lovely")])
+                    : R.submit(R.picks(20))
             }
         }, requestGuard: g, spotifyNames: { corpus.value })
         // Spotify spells it differently; that spelling joins the Spotify corpus.
@@ -446,8 +448,9 @@ struct FeedRig {
         #expect(!s1.list.canLoadMore)
         corpus.mutate { $0.formUnion(["KID A", "Radiohead"]) }
         _ = try await feed.more()
-        #expect(seen.value.count == 2)
-        let second = seen.value[1]
+        // Batch one: the request and its follow-up for the rest; batch two: one request.
+        #expect(seen.value.count == 3)
+        let second = seen.value[2]
         #expect(second.contains("Radiohead – Kid A"))
         #expect(!second.contains("KID A"))
         // The model's reason is not part of the exclusion list.
@@ -479,7 +482,7 @@ struct FeedRig {
 
     @Test func moreAfterRelaunchNotBlocked() async throws {
         let first = FeedRig(agent: RecommendationAgent(makeProvider: { RecordingLLM($0) { _ in
-            R.submit([RecommendationPick(artist: "Radiohead", album: "Kid A", reason: nil)])
+            R.submit([RecommendationPick(artist: "Radiohead", album: "Kid A", reason: "Cold and lovely")])
         } }, requestGuard: RAIdioRequestGuard(), spotifyNames: { [] }),
             resolver: FakeAlbumResolver(overrides: ["Radiohead|Kid A": Make.album("kida", "Kid A", artist: "Radiohead")]))
         let s1 = try await first.feed().load(force: false)

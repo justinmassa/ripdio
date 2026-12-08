@@ -89,9 +89,10 @@ enum RecTestData {
 
     @Test func agentParsesToolCall() async throws {
         let built = Built()
-        let agent = R.agent(built.make { _ in R.submit(R.picks(3)) })
+        // 17 of 50 is a third or more: taken as is.
+        let agent = R.agent(built.make { _ in R.submit(R.picks(17)) })
         let out = try await agent.recommend(profile: R.profile, exclude: [], count: 50)
-        #expect(out == R.picks(3))
+        #expect(out == R.picks(17))
         #expect(out[0].reason == "Reason 1")
         #expect(built.llm.bodies.value.count == 1)
         let first = built.llm.firstUserText(0)
@@ -102,11 +103,11 @@ enum RecTestData {
     @Test func agentParsesJSONText() async throws {
         let json = #"Here you go: ```json {"albums": [{"artist": "Lamb", "album": "Fear of Fours", "reason": "Trip hop with jazz bones"}, {"artist": "Tricky", "album": "Maxinquaye"}]} ```"#
         let built = Built()
-        let out = try await R.agent(built.make { _ in .text(json) }).recommend(profile: R.profile, exclude: [], count: 50)
-        #expect(out == [RecommendationPick(artist: "Lamb", album: "Fear of Fours", reason: "Trip hop with jazz bones"),
-                        RecommendationPick(artist: "Tricky", album: "Maxinquaye", reason: nil)])
+        let out = try await R.agent(built.make { _ in .text(json) }).recommend(profile: R.profile, exclude: [], count: 2)
+        // A pick with no reason is dropped.
+        #expect(out == [RecommendationPick(artist: "Lamb", album: "Fear of Fours", reason: "Trip hop with jazz bones")])
         // A bare array works too.
-        #expect(RecommendationAgent.parse(.text(#"[{"artist": "Lamb", "album": "Lamb"}]"#)) == [RecommendationPick(artist: "Lamb", album: "Lamb", reason: nil)])
+        #expect(RecommendationAgent.parse(.text(#"[{"artist": "Lamb", "album": "Lamb", "reason": "Warm"}]"#)) == [RecommendationPick(artist: "Lamb", album: "Lamb", reason: "Warm")])
         #expect(RecommendationAgent.parse(.text("I like Lamb.")) == nil)
     }
 
@@ -116,15 +117,15 @@ enum RecTestData {
             "albums": [["artist": "A", "album": "B", "reason": .string(long)], ["artist": " ", "album": "C"], ["artist": "D", "album": "E", "reason": " "]],
         ])])
         let out = RecommendationAgent.parse(turn)
-        #expect(out == [RecommendationPick(artist: "A", album: "B", reason: "one two three four five six seven eight nine ten eleven twelve"),
-                        RecommendationPick(artist: "D", album: "E", reason: nil)])
+        // A blank reason is no reason: the pick is dropped.
+        #expect(out == [RecommendationPick(artist: "A", album: "B", reason: "one two three four five six seven eight nine ten eleven twelve")])
     }
 
     @Test func agentNudgesOnPlainText() async throws {
         let built = Built()
-        let out = try await R.agent(built.make { n in n == 1 ? .text("Let me think about Lamb.") : R.submit(R.picks(2)) })
+        let out = try await R.agent(built.make { n in n == 1 ? .text("Let me think about Lamb.") : R.submit(R.picks(20)) })
             .recommend(profile: R.profile, exclude: [], count: 50)
-        #expect(out.count == 2)
+        #expect(out.count == 20)
         #expect(built.llm.bodies.value.count == 2)
         let second = built.llm.requests.value[1]
         guard case .user(let nudge) = second.last else { Issue.record("expected a nudge"); return }
@@ -183,7 +184,7 @@ enum RecTestData {
         let seen = LockedBox(0)
         let g = RAIdioRequestGuard(observer: { _ in seen.mutate { $0 += 1 } })
         let built = Built()
-        _ = try await R.agent(built.make { n in n == 1 ? .text("thinking") : R.submit(R.picks(2)) }, guardInstance: g)
+        _ = try await R.agent(built.make { n in n == 1 ? .text("thinking") : R.submit(R.picks(20)) }, guardInstance: g)
             .recommend(profile: R.profile, exclude: [], count: 50)
         #expect(seen.value == 2)
         #expect(built.llm.bodies.value.count == 2)

@@ -38,6 +38,9 @@ public protocol AlbumRecommending: Sendable {
 public actor RecommendationAgent: AlbumRecommending {
     public static let maxTurns = 3
     public static let submitAlbums = "submit_albums"
+    /// The reply's output limit. Fifty albums with reasons, plus any thinking the model does
+    /// first, overran rAIdio's chat limit (4,096 on Anthropic) and came back empty.
+    public static let maxOutputTokens = 16_000
     /// After a reply that was cut off, ask again for this many.
     static let retryCount = 30
     static let reasonWords = 12
@@ -53,7 +56,9 @@ public actor RecommendationAgent: AlbumRecommending {
         self.spotifyNames = spotifyNames
     }
 
-    /// Up to `count` picks, in the model's order, no duplicates.
+    /// Up to `count` picks, in the model's order, no duplicates. A pick needs an artist, an album
+    /// and a real reason; stubs ("placeholder", "TBD") are dropped. A reply with fewer than a third
+    /// of what was asked for is asked once, in the same conversation, for the rest.
     /// - Throws: `RAIdioError` (`.tooManySteps` after three turns without usable picks).
     public func recommend(profile: TasteProfile, exclude: [RecommendationPick], count: Int) async throws -> [RecommendationPick] {
         let count = max(1, count)
@@ -76,6 +81,9 @@ public actor RecommendationAgent: AlbumRecommending {
         recommendationsLog.notice("\(RecommendationLog.profileLine(profile, exclude: excludeLines.count, asking: asking), privacy: .public)")
         // Picks from a reply that ran out of room, kept in case the shorter retry fails.
         var fallback: [RecommendationPick]?
+        // Usable picks from the reply before the one "send the rest" follow-up.
+        var kept: [RecommendationPick] = []
+        var askedForRest = false
         func unique(_ picks: [RecommendationPick]) -> [RecommendationPick] {
             var seen = Set<String>()
             return Array(picks.filter { seen.insert($0.key).inserted }.prefix(count))
@@ -85,68 +93,98 @@ public actor RecommendationAgent: AlbumRecommending {
             try Task.checkCancellation()
             let turn: LLMTurn, info: LLMTurnInfo?
             do {
-                (turn, info) = try await provider.completeWithInfo(system: RecommendationPrompts.system,
-                                                                   messages: messages, tools: tools)
+                (turn, info) = try await provider.completeWithInfo(system: RecommendationPrompts.system, messages: messages,
+                                                                   tools: tools, maxOutputTokens: Self.maxOutputTokens)
             } catch RAIdioError.badResponse {
                 recommendationsLog.notice("\(RecommendationLog.failedLine(turn: index, asking: asking, error: .badResponse), privacy: .public)")
                 // Usually a reply cut off at the provider's output limit: start over and ask for fewer.
                 asking = min(asking, Self.retryCount)
                 messages = start(asking)
+                kept = []
                 continue
             } catch let error as RAIdioError {
                 recommendationsLog.notice("\(RecommendationLog.failedLine(turn: index, asking: asking, error: error), privacy: .public)")
                 throw error
             }
-            let parsed = Self.parse(turn)
-            recommendationsLog.notice("\(RecommendationLog.turnLine(turn: index, asking: asking, info: info, reply: turn, picks: parsed?.count ?? 0), privacy: .public)")
-            if let picks = parsed, !picks.isEmpty {
+            let raw = Self.parseRaw(turn)
+            let usable = (raw ?? []).filter(Self.isUsable)
+            recommendationsLog.notice("\(RecommendationLog.turnLine(turn: index, asking: asking, info: info, reply: turn, picks: usable.count), privacy: .public)")
+            if let raw, !raw.isEmpty {
+                let picks = unique(kept + usable)
                 // Stopped at the output limit: the list may be a fraction of what was asked for.
                 // Ask once for fewer, keeping these in case that fails too.
-                if info?.wasCutOff == true, asking > Self.retryCount {
-                    fallback = unique(picks)
+                if info?.wasCutOff == true, asking > Self.retryCount, !askedForRest {
+                    if !picks.isEmpty { fallback = picks }
                     asking = Self.retryCount
                     messages = start(asking)
                     continue
                 }
-                return unique(picks)
+                // Too few usable: ask once for the rest, in the same conversation (the model sees
+                // its own picks, nothing else is added).
+                if !askedForRest, picks.count * 3 < asking, index < Self.maxTurns - 1 {
+                    askedForRest = true
+                    kept = picks
+                    let rest = RecommendationPrompts.rest(have: picks.count, need: asking - picks.count)
+                    requestGuard.allow(rest)
+                    recommendationsLog.notice("\(RecommendationLog.restLine(turn: index, usable: picks.count, asking: asking), privacy: .public)")
+                    reply(to: turn, with: rest, into: &messages)
+                    continue
+                }
+                if !picks.isEmpty { return picks }
             }
+            // The follow-up for the rest came back unreadable: keep what the first reply gave.
+            if !kept.isEmpty { return kept }
             if Self.looksCutOff(turn) {
                 asking = min(asking, Self.retryCount)
                 messages = start(asking)
                 continue
             }
-            switch turn {
-            case .text(let text):
-                requestGuard.allow(text)
-                // Anthropic and Gemini reject an empty assistant turn.
-                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    messages.append(.assistant(text: text, toolCalls: []))
-                }
-            case .toolCalls(let calls):
-                answer(calls, into: &messages)
-            case .picks(_, _, let call):
-                answer([call], into: &messages)
-            }
+            reply(to: turn, with: RecommendationPrompts.onlySubmit, into: &messages)
             messages.append(.user(RecommendationPrompts.nudge))
         }
         if let fallback { return fallback }
+        if !kept.isEmpty { return kept }
         throw RAIdioError.tooManySteps
     }
 
-    /// A tool this agent doesn't offer: every call gets the same fixed answer.
-    private func answer(_ calls: [ToolCall], into messages: inout [ChatMessage]) {
+    /// Puts the model's own turn back into the conversation, answering every tool call it made
+    /// with `answer` (plain text gets no answer here; the caller adds the next user line).
+    private func reply(to turn: LLMTurn, with answer: String, into messages: inout [ChatMessage]) {
+        switch turn {
+        case .text(let text):
+            requestGuard.allow(text)
+            // Anthropic and Gemini reject an empty assistant turn.
+            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                messages.append(.assistant(text: text, toolCalls: []))
+            }
+            if answer != RecommendationPrompts.onlySubmit { messages.append(.user(answer)) }
+        case .toolCalls(let calls):
+            self.answer(calls, with: answer, into: &messages)
+        case .picks(_, _, let call):
+            self.answer([call], with: answer, into: &messages)
+        }
+    }
+
+    /// Every call in the model's turn gets the same fixed answer. The call's arguments are the
+    /// model's own words, so they may be sent back.
+    private func answer(_ calls: [ToolCall], with content: String, into messages: inout [ChatMessage]) {
         calls.forEach { requestGuard.allow($0.arguments.jsonString()) }
         messages.append(.assistant(text: nil, toolCalls: calls))
         for call in calls {
-            messages.append(.toolResult(callID: call.id, name: call.name, content: RecommendationPrompts.onlySubmit))
+            messages.append(.toolResult(callID: call.id, name: call.name, content: content))
         }
     }
 
     // MARK: Reading the reply
 
-    /// Picks from a `submit_albums` call, or from JSON in plain text (`{"albums": [...]}` or a bare
-    /// array, fenced or not). Nil when the turn holds neither.
+    /// The usable picks (artist, album and a real reason) from a `submit_albums` call, or from JSON
+    /// in plain text (`{"albums": [...]}` or a bare array, fenced or not). Nil when the turn holds neither.
     static func parse(_ turn: LLMTurn) -> [RecommendationPick]? {
+        parseRaw(turn)?.filter(isUsable)
+    }
+
+    /// Like `parse`, keeping picks whose reason is missing or a stub.
+    static func parseRaw(_ turn: LLMTurn) -> [RecommendationPick]? {
         switch turn {
         case .toolCalls(let calls):
             guard let call = calls.first(where: { $0.name == submitAlbums }),
@@ -171,6 +209,27 @@ public actor RecommendationAgent: AlbumRecommending {
             let reason = words.isEmpty ? nil : words.prefix(reasonWords).joined(separator: " ")
             return RecommendationPick(artist: artist, album: album, reason: reason)
         }
+    }
+
+    /// Reasons that are a stand-in, not a reason (compared whole, ignoring case and the
+    /// punctuation around them).
+    static let stubReasons: Set<String> = [
+        "placeholder", "tbd", "tba", "tbc", "n/a", "na", "none", "null", "nil", "todo", "to do", "reason",
+        "no reason", "example", "lorem ipsum", "to be determined", "to be added", "xxx", "test", "same", "etc",
+    ]
+
+    /// True when the reason is missing, empty, or a stub such as "placeholder" or "TBD".
+    static func isStubReason(_ reason: String?) -> Bool {
+        let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters).union(.symbols)
+        let core = (reason ?? "").lowercased().trimmingCharacters(in: trim)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if core.isEmpty || stubReasons.contains(core) { return true }
+        return core.hasPrefix("placeholder") || core.hasPrefix("lorem ipsum")
+    }
+
+    /// A pick worth looking up: artist, album and a real reason.
+    static func isUsable(_ pick: RecommendationPick) -> Bool {
+        !pick.artist.isEmpty && !pick.album.isEmpty && !isStubReason(pick.reason)
     }
 
     /// The outermost JSON object or array in `text`, if it parses.
@@ -224,6 +283,10 @@ enum RecommendationLog {
 
     private static func flat(_ s: String) -> String { s.replacingOccurrences(of: "\n", with: "\\n") }
 
+    static func restLine(turn index: Int, usable: Int, asking: Int) -> String {
+        "turn \(index + 1): usable=\(usable) of asked=\(asking); asking once for the rest"
+    }
+
     static func failedLine(turn index: Int, asking: Int, error: RAIdioError) -> String {
         "turn \(index + 1): asked=\(asking) failed=\(error)"
     }
@@ -248,10 +311,11 @@ public enum RecommendationPrompts {
     public static let system = """
     You recommend albums to one listener inside a desktop music player. From their ListenBrainz \
     listening and their own words, suggest real, released albums they probably don't know yet and \
-    are likely to love. Name each album by its artist and title as they are usually credited. \
-    Suggest at most one album per artist in a batch, and never an album from the list of albums \
-    already suggested. Give each a reason of at most 12 words. Never invent albums. Call \
-    submit_albums once with every album.
+    are likely to love. List only albums you are confident exist: name each by its artist and its \
+    exact album title as released. Suggest at most one album per artist in a batch, and never an \
+    album from the list of albums already suggested. Give each a reason: a real phrase of at most \
+    12 words about why this listener may love it, never placeholder text. Never invent albums. \
+    Call submit_albums immediately, with no text before it, once with every album.
     """
 
     public static let nudge = "Please call submit_albums with your albums now."
@@ -260,6 +324,13 @@ public enum RecommendationPrompts {
 
     static func instruction(_ count: Int) -> String {
         "Suggest \(count) albums, then call submit_albums with all \(count)."
+    }
+
+    /// After a reply with too few usable albums: ask once for the rest.
+    static func rest(have: Int, need: Int) -> String {
+        "Only \(have) of those albums had an artist, an album title and a real reason. Call submit_albums "
+            + "again now with \(need) more real, released albums, none of them already suggested, each "
+            + "with a reason of at most 12 words."
     }
 
     static func request(profile: String, exclude: [String], count: Int) -> String {
@@ -271,7 +342,7 @@ public enum RecommendationPrompts {
 
     public static let tool = ToolSpec(
         name: RecommendationAgent.submitAlbums,
-        description: "Submit the album suggestions. Call this once, with every album.",
+        description: "Submit the album suggestions. Call this right away, once, with every album.",
         parameters: [
             "type": "object",
             "properties": [
@@ -282,7 +353,7 @@ public enum RecommendationPrompts {
                         "properties": [
                             "artist": ["type": "string", "description": "The artist."],
                             "album": ["type": "string", "description": "The album title."],
-                            "reason": ["type": "string", "description": "Why this listener may love it, at most 12 words."],
+                            "reason": ["type": "string", "description": "Why this listener may love it: a real phrase of at most 12 words, never placeholder text."],
                         ],
                         "required": ["album", "artist", "reason"],
                     ],
@@ -294,6 +365,7 @@ public enum RecommendationPrompts {
     /// Fixed text that may appear in any request.
     public static var staticTexts: [String] {
         [system, nudge, onlySubmit, alreadySuggested, "Suggest albums, then call submit_albums with all.",
+         "Only of those albums had an artist, an album title and a real reason. Call submit_albums again now with more real, released albums, none of them already suggested, each with a reason of at most 12 words.",
          tool.name, tool.description, tool.parameters.jsonString()] + TasteProfile.Heading.all
     }
 }
