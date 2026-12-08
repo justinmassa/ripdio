@@ -58,6 +58,9 @@ public final class LibraryStore {
     @ObservationIgnored private var artistsFetchedAt: Date?
     @ObservationIgnored private var fullReloadAt: [String: Date] = [:]
     @ObservationIgnored private var editCount = 0
+    /// When (by `editCount`) each URI's heart was last toggled or answered by Spotify here, so a
+    /// sync that started earlier does not overrule it.
+    @ObservationIgnored private var touched: [String: Int] = [:]
     @ObservationIgnored private var albumEdits: [String: Edit<SavedAlbum>] = [:]
     @ObservationIgnored private var trackEdits: [String: Edit<SavedTrack>] = [:]
     @ObservationIgnored private var addedAt: [String: String] = [:]
@@ -175,7 +178,7 @@ public final class LibraryStore {
         artistsFetchedAt = nil; fullReloadAt = [:]
         saved = []; addedAt = [:]; searchKey = [:]; artistKey = [:]; nameKey = [:]
         checking.removeAll(); known.removeAll(); listed.removeAll()
-        albumEdits = [:]; trackEdits = [:]
+        albumEdits = [:]; trackEdits = [:]; touched = [:]
         userID = nil
         lastRefresh = nil
         isLoading = false
@@ -222,6 +225,7 @@ public final class LibraryStore {
             albumEdits = albumEdits.filter { $0.value.stamp > since }
         }
         albumsComplete = outcome.complete
+        if outcome.complete, outcome.rows != nil { dropUnlistedAnswers(prefix: "spotify:album:", since: since) }
     }
 
     private func syncTracks(_ gen: Int) async {
@@ -236,6 +240,15 @@ public final class LibraryStore {
             trackEdits = trackEdits.filter { $0.value.stamp > since }
         }
         tracksComplete = outcome.complete
+        if outcome.complete, outcome.rows != nil { dropUnlistedAnswers(prefix: "spotify:track:", since: since) }
+    }
+
+    /// A list that synced completely is the truth: a heart answered earlier (by a check or a
+    /// toggle) for a URI the list lacks is stale, unless it was touched after this sync started.
+    private func dropUnlistedAnswers(prefix: String, since: Int) {
+        for uri in saved where uri.hasPrefix(prefix) && !listed.contains(uri) && (touched[uri] ?? 0) <= since {
+            saved.remove(uri)
+        }
     }
 
     // MARK: Heart edits during a sync
@@ -301,7 +314,7 @@ public final class LibraryStore {
                     known: [], key: key, identity: identity,
                     progress: { [weak self] in if gen == self?.generation { show($0) } }, fetch: fetch)
                 guard gen == generation else { return nil }
-                return (r.items, true)
+                return (r.items, covers(r))
             }
             let r = try await IncrementalSync.merge(known: rows, key: key, identity: identity, fetch: fetch)
             guard gen == generation else { return nil }
@@ -311,7 +324,7 @@ public final class LibraryStore {
                 fullReloadAt[list] = now()
                 let whole = try await IncrementalSync.merge(known: [], key: key, identity: identity, fetch: fetch)
                 guard gen == generation else { return nil }
-                return (whole.items, true)
+                return (whole.items, covers(whole))
             }
             return (r.items, true)
         } catch {
@@ -320,6 +333,10 @@ public final class LibraryStore {
             return (nil, stage == "incremental" ? complete : false)
         }
     }
+
+    /// A whole read is complete only if it holds at least what Spotify's page one counted: a
+    /// spurious empty page must not mark a real library empty.
+    private func covers<T>(_ r: IncrementalSync.Result<T>) -> Bool { r.items.count >= (r.total ?? 0) }
 
     private func loadArtists(_ gen: Int) async {
         if let at = artistsFetchedAt {
@@ -431,6 +448,7 @@ public final class LibraryStore {
             for (uri, on) in zip(batch, flags) {
                 if on { saved.insert(uri) } else { saved.remove(uri) }
                 known.insert(uri)
+                editCount += 1; touched[uri] = editCount
             }
         }
     }
@@ -523,6 +541,7 @@ public final class LibraryStore {
     private func setSavedLocally(_ uri: String, _ on: Bool) {
         if on { saved.insert(uri) } else { saved.remove(uri) }
         known.insert(uri)
+        editCount += 1; touched[uri] = editCount
     }
 
     // MARK: Filter and sort

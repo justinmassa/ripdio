@@ -8,10 +8,23 @@ private actor HeartsAPI: LibraryAPI {
     var albums: [SavedAlbum]
     private(set) var checks: [[String]] = []
     var answer = false
+    var reportedTotal: Int?
+    private var hold: AsyncStream<Void>?
+    private var release: AsyncStream<Void>.Continuation?
+    private var heldSignal: AsyncStream<Void>.Continuation?
 
     init(tracks: [SavedTrack] = [], albums: [SavedAlbum] = []) { self.tracks = tracks; self.albums = albums }
 
     func setAnswer(_ v: Bool) { answer = v }
+    func set(tracks: [SavedTrack]) { self.tracks = tracks }
+    func set(reportedTotal: Int?) { self.reportedTotal = reportedTotal }
+    /// The next savedTracks call waits until `releaseTracks()`; the stream yields once it waits.
+    func holdNextTracks() -> AsyncStream<Void> {
+        let (h, c) = AsyncStream<Void>.makeStream(); hold = h; release = c
+        let (sig, sc) = AsyncStream<Void>.makeStream(); heldSignal = sc
+        return sig
+    }
+    func releaseTracks() { release?.yield(); release?.finish() }
 
     private func page<T>(_ all: [T], _ offset: Int) -> Page<T> {
         let slice = Array(all.dropFirst(offset).prefix(50))
@@ -19,7 +32,15 @@ private actor HeartsAPI: LibraryAPI {
                     total: all.count)
     }
     func savedAlbums(offset: Int) async throws -> Page<SavedAlbum> { page(albums, offset) }
-    func savedTracks(offset: Int) async throws -> Page<SavedTrack> { page(tracks, offset) }
+    func savedTracks(offset: Int) async throws -> Page<SavedTrack> {
+        if let h = hold {
+            hold = nil
+            heldSignal?.yield(); heldSignal?.finish()
+            for await _ in h { break }
+        }
+        let p = page(tracks, offset)
+        return reportedTotal.map { Page(items: p.items, next: p.next, total: $0) } ?? p
+    }
     func followedArtists(after: String?) async throws -> Page<Artist> { Page(items: [], next: nil, total: 0) }
     func myPlaylists(offset: Int) async throws -> Page<Playlist> { Page(items: [], next: nil, total: 0) }
     func setSaved(_ uris: [String], saved: Bool) async throws {}
@@ -92,16 +113,57 @@ private func uris(_ n: Int, prefix: String = "u") -> [String] { (0..<n).map { "s
         #expect(!s.isSavedKnown("spotify:artist:q"))
     }
 
-    @Test func anExplicitAnswerWinsOverAbsence() async {
+    private final class Clock: @unchecked Sendable { var date = Date(timeIntervalSince1970: 1_800_000_000) }
+
+    @Test func absentFromACompleteListIsNotLikedEvenAfterAnExplicitSaved() async {
         let (s, api) = await store(synced: false)
         await api.setAnswer(true)
-        // Spotify said saved for a song the list will not hold (liked on the phone since).
+        // Incomplete list: Spotify said saved for a song the list will not hold.
         await s.checkSaved(["spotify:track:phone"])
+        #expect(s.isSaved("spotify:track:phone"))
         await s.refresh()
         #expect(s.tracksComplete)
-        #expect(s.isSaved("spotify:track:phone") && s.isSavedKnown("spotify:track:phone"))
-        // Songs never asked about still follow the absence rule.
+        // The song was unliked on the phone since: a complete list is the truth.
+        #expect(!s.isSaved("spotify:track:phone") && s.isSavedKnown("spotify:track:phone"))
         #expect(!s.isSaved("spotify:track:other"))
+    }
+
+    @Test func aHeartMadeDuringASyncSurvivesItsCompletion() async {
+        let (s, api) = await store(synced: false)
+        let held = await api.holdNextTracks()
+        let sync = Task { await s.refresh() }
+        for await _ in held { break }
+        await s.toggleSaved(uri: "spotify:track:mid")  // after the sync started
+        await api.releaseTracks()
+        await sync.value
+        #expect(s.tracksComplete)
+        #expect(s.isSaved("spotify:track:mid"))
+    }
+
+    @Test func aSyncDroppingAListedSongClearsItsHeartWithoutACheck() async {
+        let clock = Clock()
+        let api = HeartsAPI(tracks: ["a", "b"].map(liked))
+        let s = LibraryStore(api: api, now: { clock.date })
+        await s.refresh()
+        #expect(s.isSaved("spotify:track:b"))
+        await api.set(tracks: [liked("a")])
+        clock.date += 25 * 3600  // a full reload is allowed again
+        await s.refresh()
+        #expect(s.tracksComplete)
+        #expect(!s.isSaved("spotify:track:b") && s.isSavedKnown("spotify:track:b"))
+        await s.checkSaved(["spotify:track:b"])
+        #expect(await api.checks.isEmpty)
+    }
+
+    @Test func aSpuriousEmptyPageNeverMarksALibraryComplete() async {
+        let api = HeartsAPI(tracks: [])
+        await api.set(reportedTotal: 5)
+        let s = LibraryStore(api: api)
+        await s.refresh()
+        #expect(!s.tracksComplete && !s.isSavedKnown("spotify:track:x"))
+        // A genuinely empty library (total 0) is complete.
+        let (empty, _) = await store(synced: true, liked: [])
+        #expect(empty.tracksComplete)
     }
 
     @Test func toggleKeepsKnownState() async {

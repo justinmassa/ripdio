@@ -15,6 +15,8 @@ enum IncrementalSync {
         var complete: Bool
         var needsFullReload: Bool
         var requests: Int
+        /// Page one's `total`, when Spotify gave one.
+        var total: Int?
     }
 
     /// Fetches newest-first pages until an item whose key is in `known` appears; returns new + known.
@@ -54,6 +56,6 @@ enum IncrementalSync {
             items = items.filter { seen.insert(identity($0)).inserted }
         }
         return Result(items: items, complete: true,
-                      needsFullReload: (total ?? items.count) != items.count, requests: requests)
+                      needsFullReload: (total ?? items.count) != items.count, requests: requests, total: total)
     }
 }
