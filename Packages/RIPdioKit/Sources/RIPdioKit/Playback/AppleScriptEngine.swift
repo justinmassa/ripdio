@@ -56,12 +56,20 @@ public actor AppleScriptEngine: PlaybackEngine {
     /// Sends `play track`, then reads state every 0.25 s until Spotify reports that song (at
     /// most 3 s); sends it once more if it never shows. Still not there: a song with the
     /// expected name and artist counts (Spotify played a region-relinked copy under another
-    /// ID); otherwise `notFound` (the coordinator skips the song), or `deviceNotFound` when
-    /// Spotify never took either send. A start position is applied once the song has landed.
+    /// ID). Otherwise it depends on where Spotify is: moved on to another song is `notFound`
+    /// (the song can't play; the coordinator skips it); still stopped or still on the song it
+    /// had is `spotifyNotReady` (nothing skips); `deviceNotFound` when Spotify never took either
+    /// send. While an ad plays nothing is sent (`adPlaying`). A start position is applied once
+    /// the song has landed.
     public func play(trackURIs: [String], startMs: Int, expecting: ExpectedTrack?) async throws {
         guard let uri = trackURIs.first else { return }
+        let wasRunning = runner.isRunning()
         try await launchIfNeeded()
         try await ensurePermission()
+        // What Spotify shows before the send, to tell "didn't move" from "moved elsewhere". A
+        // just-launched Spotify has nothing yet. One local read, no request.
+        let before = wasRunning ? (try? await state())?.item?.uri : nil
+        if PlaybackEngineError.isAd(before) { throw PlaybackEngineError.adPlaying }
         if let expecting, expecting.durationMs != nil { expected = (uri, expecting) } else { expected = nil }
         keepSpotifyBack()
         var landed = false
@@ -76,12 +84,21 @@ public actor AppleScriptEngine: PlaybackEngine {
             landed = try await confirm(uri)
             Self.log.notice("play track \(uri, privacy: .public): landed=\(landed)")
         }
-        if !landed, let expecting, let playing = try? await state()?.item, expecting.matches(playing) {
-            Self.log.info("Accepted relinked song: sent \(uri, privacy: .public), playing \(playing.uri, privacy: .public)")
-            landed = true
-        }
-        guard landed else {
-            throw accepted ? SpotifyError.notFound : PlaybackEngineError.deviceNotFound(waitedSeconds: Self.launchWaitSeconds)
+        if !landed {
+            let playing = (try? await state())?.item
+            if let expecting, let playing, expecting.matches(playing) {
+                Self.log.info("Accepted relinked song: sent \(uri, privacy: .public), playing \(playing.uri, privacy: .public)")
+                landed = true
+            } else if !accepted {
+                throw PlaybackEngineError.deviceNotFound(waitedSeconds: Self.launchWaitSeconds)
+            } else if PlaybackEngineError.isAd(playing?.uri) {
+                throw PlaybackEngineError.adPlaying
+            } else if playing == nil || playing?.uri == before {
+                Self.log.notice("play track \(uri, privacy: .public): Spotify didn't move; not ready")
+                throw PlaybackEngineError.spotifyNotReady
+            } else {
+                throw SpotifyError.notFound
+            }
         }
         if startMs > 0 { _ = try await script(SpotifyScript.seek(seconds: Double(startMs) / 1000)) }
     }

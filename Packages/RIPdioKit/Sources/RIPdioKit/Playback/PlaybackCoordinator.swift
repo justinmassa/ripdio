@@ -100,6 +100,15 @@ public final class PlaybackCoordinator {
     @ObservationIgnored var sentQueueURI: String?
     /// A local read has shown the sent song since the play.
     @ObservationIgnored var sentSeen = false
+    /// The song URI the last read showed (nil: nothing playing), and what showed when the
+    /// latest play was sent: still that after the grace window means Spotify never moved.
+    @ObservationIgnored var lastSeenURI: String?
+    @ObservationIgnored var prePlayURI: String?
+    /// The latest play never landed ("Spotify isn't ready"); cleared if the song shows up late.
+    @ObservationIgnored var landingFailed = false
+    /// An ad is playing (a free account): nothing is sent until it ends. Then the sent song is
+    /// played again if it never showed, else the queue moves on.
+    @ObservationIgnored var inAdBreak = false
 
     /// Whether the engine reads state locally, as of the last poll (nil before the first).
     @ObservationIgnored var engineIsLocal: Bool?
@@ -390,6 +399,10 @@ public final class PlaybackCoordinator {
         sentQueueURI = nil
         sentSeen = false
         lookupCache = nil
+        lastSeenURI = nil
+        prePlayURI = nil
+        landingFailed = false
+        inAdBreak = false
         queueStore.remove()
         playLog.remove()
         syncActivity()
@@ -484,6 +497,9 @@ public final class PlaybackCoordinator {
                 sentExpected = expecting
                 sentQueueURI = uri
                 sentSeen = false
+                prePlayURI = lastSeenURI
+                landingFailed = false
+                inAdBreak = false
                 awaitingSentURI = true
                 graceStart = now()
                 kickPoll()
@@ -499,6 +515,9 @@ public final class PlaybackCoordinator {
                 lastError = nil
                 logCurrentItem()
                 refillStationsIfNeeded()
+                return
+            } catch PlaybackEngineError.adPlaying {
+                waitOutAd(sending: uri, expecting: expecting)
                 return
             } catch SpotifyError.notFound {
                 guard skips < Self.maxConsecutiveSkips else {
@@ -528,6 +547,40 @@ public final class PlaybackCoordinator {
         }
         isPlaying = false
         stopped = true
+    }
+
+    /// An ad is playing and Spotify ignores plays until it ends: nothing was sent and nothing
+    /// is skipped. `uri` is the song to play once the ad is over (the polls see it end).
+    private func waitOutAd(sending uri: String, expecting: ExpectedTrack?) {
+        playbackLog.notice("ad playing; \(uri, privacy: .public) waits for it to end")
+        sentExpected = expecting
+        sentQueueURI = uri
+        sentURI = uri
+        sentSeen = false
+        inAdBreak = true
+        awaitingSentURI = false
+        landingFailed = false
+        contextURI = nil
+        isPlaying = true
+        suspended = false
+        stopped = false
+        lastProgress = 0
+        lastDuration = 0
+        lastError = nil
+        kickPoll()
+    }
+
+    /// The latest play never landed: Spotify stayed stopped or on the song it had. Shows why and
+    /// stops following the queue (no skipping); Play tries the same song again.
+    func landingDidFail() {
+        playbackLog.notice("play of \(self.sentURI ?? "-", privacy: .public) never landed; Spotify isn't ready")
+        landingFailed = true
+        awaitingSentURI = false
+        lastError = UserFacingError(PlaybackEngineError.spotifyNotReady)
+        isPlaying = false
+        stopped = true
+        lastDuration = 0
+        lastProgress = 0
     }
 
     /// After any failed play: clear the track-end trigger so later polls don't advance again.

@@ -141,6 +141,14 @@ extension PlaybackCoordinator {
     /// play ends, and a stopped Spotify app reads as nothing. Only while playing: a song the user
     /// paused near its end must not start the next one later.
     func handleNoState() async {
+        lastSeenURI = nil
+        if await endAdBreak(showing: nil) { return }
+        if awaitingSentURI, !sentSeen, sentURI != nil, !suspended, !stopped,
+           now().timeIntervalSince(graceStart) >= Self.graceSeconds {
+            // Still nothing playing well after the play: it never landed.
+            landingDidFail()
+            return
+        }
         if mode == .local, isPlaying, !suspended, !stopped, !awaitingSentURI, sentURI != nil, atTrackEnd {
             playbackLog.notice("no state at end -> advance")
             await advanceAndPlay()
@@ -159,10 +167,38 @@ extension PlaybackCoordinator {
             sentURI = item.uri
         }
         let uri = state.item?.uri
+        lastSeenURI = uri
         if let uri, uri == sentURI { sentSeen = true }
+        // A play that "never landed" landed late after all: carry on as normal.
+        if landingFailed, let uri, uri == sentURI {
+            landingFailed = false
+            stopped = false
+            if lastError == UserFacingError(PlaybackEngineError.spotifyNotReady) { lastError = nil }
+        }
+        // An ad (a free account) is never a song end or a takeover: wait it out, send nothing.
+        if PlaybackEngineError.isAd(uri), sentURI != nil, !suspended, !stopped {
+            if !inAdBreak { playbackLog.notice("ad playing; waiting for it to end") }
+            inAdBreak = true
+            awaitingSentURI = false
+            reflect(state)
+            return
+        }
+        if await endAdBreak(showing: state) { return }
         // Within the grace window after a play, ignore every state that isn't the track we sent.
         if awaitingSentURI {
-            if uri == sentURI || !inGrace { awaitingSentURI = false } else { return }
+            if uri == sentURI {
+                awaitingSentURI = false
+            } else if !inGrace {
+                awaitingSentURI = false
+                // Spotify never moved off the song it had: not the song's fault, and not a takeover.
+                if !sentSeen, uri == prePlayURI, sentURI != nil, !suspended, !stopped {
+                    landingDidFail()
+                    reflect(state)
+                    return
+                }
+            } else {
+                return
+            }
         }
         if suspended || sentURI == nil || stopped {
             reflect(state)
@@ -187,6 +223,24 @@ extension PlaybackCoordinator {
             return
         }
         reflect(state)
+    }
+
+    /// The ad is over (`state` isn't one; nil: Spotify stopped). True when handled here: the
+    /// sent song plays again if the ad swallowed it, else the queue moves on (the ad came at the
+    /// end of the song). False when there was no ad, or the sent song is playing now.
+    func endAdBreak(showing state: PlaybackState?) async -> Bool {
+        guard inAdBreak else { return false }
+        inAdBreak = false
+        guard let sent = sentURI, !suspended, !stopped, state?.item?.uri != sent else { return false }
+        if let state { reflect(state) }
+        if sentSeen {
+            playbackLog.notice("ad over -> advance")
+            await advanceAndPlay()
+        } else {
+            playbackLog.notice("ad over -> play \(sent, privacy: .public)")
+            await playCurrent()
+        }
+        return true
     }
 
     /// Our track has reached its end by now (within `trackEndMarginMs`): the last read position,

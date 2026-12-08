@@ -56,7 +56,13 @@ actor LocalScriptEngine: PlaybackEngine {
     private func position() -> Int {
         playing ? base + Int((nowBox.value.timeIntervalSince(anchor) * 1000).rounded()) : base
     }
-    private func duration(_ u: String) -> Int { 240_000 }
+    private func duration(_ u: String) -> Int { u.hasPrefix("spotify:ad:") ? adMs : 240_000 }
+    /// The next song end plays an ad of `adMs` first (a free account); Spotify stops after it.
+    private var adPending = false
+    private var adMs = 30_000
+    func setAdBreak(seconds: Int) { adPending = true; adMs = seconds * 1_000 }
+    /// Plays sent while an ad played: refused, as the AppleScript engine refuses them.
+    var refusedPlays: [String] = []
     private func track(_ u: String) -> Track {
         Track(id: u, name: names[u] ?? "Song \(u)", uri: u, durationMs: duration(u), trackNumber: 0,
               explicit: false, artists: [ArtistRef(id: "", name: "Artist", uri: "")],
@@ -69,6 +75,17 @@ actor LocalScriptEngine: PlaybackEngine {
     func state() async throws -> PlaybackState? {
         stateReads += 1
         guard let current = uri else { return nil }
+        if position() >= duration(current), current.hasPrefix("spotify:ad:") {
+            uri = nil; playing = false; base = 0
+            return nil
+        }
+        if position() >= duration(current), adPending {
+            adPending = false
+            base = position() - duration(current); anchor = nowBox.value
+            uri = "spotify:ad:1"
+            return PlaybackState(device: localDevice, isPlaying: true, progressMs: position(), item: track(uri!),
+                                 context: nil, shuffle: false, repeatMode: .off)
+        }
         if position() >= duration(current) {
             let shape = endShapes[songsEnded % endShapes.count]
             songsEnded += 1
@@ -97,6 +114,10 @@ actor LocalScriptEngine: PlaybackEngine {
     }
     func play(trackURIs: [String], startMs: Int, expecting: ExpectedTrack?) async throws {
         guard let u = trackURIs.first else { return }
+        if uri?.hasPrefix("spotify:ad:") == true, playing {
+            refusedPlays.append(u)
+            throw PlaybackEngineError.adPlaying
+        }
         calls.append("play"); plays.append(u); expectations.append(expecting)
         uri = relinks[u] ?? u; playing = true; base = startMs; anchor = nowBox.value
     }

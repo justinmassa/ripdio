@@ -45,6 +45,10 @@ public struct UserFacingError: Sendable, Equatable {
         case PlaybackEngineError.spotifyNotInstalled:
             return UserFacingError(message: "Install Spotify for Mac, open it once and sign in.",
                                    actionTitle: "Open Spotify setup", action: .spotifySetup)
+        case PlaybackEngineError.spotifyNotReady:
+            return UserFacingError(message: "Spotify isn\u{2019}t ready. Open Spotify and make sure you\u{2019}re signed in.")
+        case PlaybackEngineError.adPlaying:
+            return UserFacingError(message: "Spotify is playing an ad. RIPdio carries on when it ends.")
         case PlaybackEngineError.deviceNotFound, SpotifyError.noActiveDevice:
             return UserFacingError(message: "Open Spotify once and sign in, then try again.")
         case SpotifyScriptError.timedOut:

@@ -223,3 +223,144 @@ extension LocalRig {
         #expect(!c.suspended)
     }
 }
+
+// MARK: - I1: a play that never lands is not an unplayable song
+
+@Suite struct PlayThatNeverLandsTests {
+    /// Spotify took the script but stayed on the song it had (not signed in, offline, still
+    /// starting): "isn't ready", never "unplayable", so the coordinator doesn't skip.
+    @Test func stillOnTheOldSongIsNotReady() async throws {
+        let runner = FakeScriptRunner()
+        runner.setStateOutput { _ in "playing|80|spotify:track:old|S|A|B|200000|" }
+        await #expect(throws: PlaybackEngineError.spotifyNotReady) {
+            try await scriptEngine(runner).play(trackURIs: ["spotify:track:a"], startMs: 0)
+        }
+    }
+
+    @Test func stillStoppedIsNotReady() async throws {
+        let runner = FakeScriptRunner()
+        runner.setStateOutput { _ in "stopped|0||||||" }
+        await #expect(throws: PlaybackEngineError.spotifyNotReady) {
+            try await scriptEngine(runner).play(trackURIs: ["spotify:track:a"], startMs: 0)
+        }
+    }
+
+    /// A just-launched Spotify that never plays: not ready either.
+    @Test func justLaunchedAndStoppedIsNotReady() async throws {
+        let runner = FakeScriptRunner(running: false)
+        runner.setStateOutput { _ in "stopped|0||||||" }
+        await #expect(throws: PlaybackEngineError.spotifyNotReady) {
+            try await scriptEngine(runner, ScriptLauncher(runner)).play(trackURIs: ["spotify:track:a"], startMs: 0)
+        }
+    }
+
+    /// Spotify moved on to something else: the song really is unplayable, skip it.
+    @Test func movedToAnotherSongIsNotFound() async throws {
+        let runner = FakeScriptRunner()
+        runner.setStateOutput { _ in
+            runner.commands.isEmpty ? "playing|80|spotify:track:old|S|A|B|200000|"
+                : "playing|0|spotify:track:somethingElse|S|A|B|200000|"
+        }
+        await #expect(throws: SpotifyError.notFound) {
+            try await scriptEngine(runner).play(trackURIs: ["spotify:track:a"], startMs: 0)
+        }
+    }
+
+    /// An ad is playing (a free account): nothing is sent, and it isn't the song's fault.
+    @Test func adPlayingSendsNothing() async throws {
+        let runner = FakeScriptRunner()
+        runner.setStateOutput { _ in "playing|5|spotify:ad:xyz|Advertisement||Spotify|30|" }
+        await #expect(throws: PlaybackEngineError.adPlaying) {
+            try await scriptEngine(runner).play(trackURIs: ["spotify:track:a"], startMs: 0)
+        }
+        #expect(!runner.commands.contains { $0.contains("play track") })
+    }
+
+    @Test func notReadyHasPlainCopy() {
+        #expect(UserFacingError(PlaybackEngineError.spotifyNotReady).message
+                == "Spotify isn\u{2019}t ready. Open Spotify and make sure you\u{2019}re signed in.")
+    }
+}
+
+@MainActor
+@Suite struct NotReadyCoordinatorTests {
+    /// The engine says Spotify isn't ready: one try, the message, no skipping, queue in place.
+    @Test func notReadyNeverSkips() async throws {
+        let rig = Rig(); let c = rig.make()
+        await rig.engine.setPlayErrors([PlaybackEngineError.spotifyNotReady])
+        c.play(album("A", 5), gesture: .plain); await c.actionTask?.value
+        #expect(await rig.engine.plays.count == 1)
+        #expect(c.queue.currentTrackURI == "spotify:track:A1")
+        #expect(c.lastError == UserFacingError(PlaybackEngineError.spotifyNotReady))
+        #expect(!c.isPlaying)
+    }
+
+    /// A Web API start Spotify accepted but never played (it stayed stopped): after the grace
+    /// window the message shows, and nothing skips.
+    @Test func webStartThatNeverLandsShowsNotReady() async throws {
+        let rig = Rig(); let c = rig.make()
+        c.play(album("A", 5), gesture: .plain); await c.actionTask?.value
+        await rig.engine.setStates([nil])
+        for _ in 0..<8 { rig.nowBox.advance(1); await c.tick() }
+        #expect(c.lastError == UserFacingError(PlaybackEngineError.spotifyNotReady))
+        #expect(c.queue.currentTrackURI == "spotify:track:A1")
+        #expect(await rig.engine.plays.count == 1)
+    }
+
+    /// Same, but Spotify stayed on the song it had before the play.
+    @Test func webStartLeftOnTheOldSongShowsNotReady() async throws {
+        let rig = Rig(); let c = rig.make()
+        try await rig.engine.setStates([state(uri: "spotify:track:old", playing: true, progress: 10_000)])
+        await c.tick()
+        c.play(album("A", 5), gesture: .plain); await c.actionTask?.value
+        for _ in 0..<8 { rig.nowBox.advance(1); await c.tick() }
+        #expect(c.lastError == UserFacingError(PlaybackEngineError.spotifyNotReady))
+        #expect(!c.suspended)
+        #expect(await rig.engine.plays.count == 1)
+        // The song shows up after all: the error clears and the queue carries on as normal.
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true, progress: 1_000)])
+        rig.nowBox.advance(1); await c.tick()
+        #expect(c.lastError == nil)
+        #expect(c.isPlaying)
+    }
+}
+
+// MARK: - I3: ads on a free account
+
+@MainActor
+@Suite struct AdBreakTests {
+    /// An ad at a song's end: RIPdio waits it out (no send, no skip), then plays the next song.
+    @Test func adBetweenSongsWaitsThenContinues() async throws {
+        let rig = LocalRig(); let c = rig.make(activity: FakeActivity())
+        await rig.engine.setAdBreak(seconds: 30)
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        await rig.run(c, seconds: 241)
+        #expect(c.nowPlaying?.uri == "spotify:ad:1")
+        await rig.run(c, seconds: 20)
+        #expect(await rig.engine.plays == ["spotify:track:A1"])
+        #expect(await rig.engine.refusedPlays.isEmpty)
+        #expect(!c.suspended)
+        #expect(c.queue.currentTrackURI == "spotify:track:A1")
+        await rig.run(c, seconds: 15)
+        #expect(await rig.engine.plays == ["spotify:track:A1", "spotify:track:A2"])
+        #expect(c.queue.currentTrackURI == "spotify:track:A2")
+        #expect(c.lastError == nil)
+    }
+
+    /// Next during an ad: the queue moves exactly one, nothing is skipped as unplayable, and the
+    /// song plays once the ad is over.
+    @Test func nextDuringAnAdPlaysAfterIt() async throws {
+        let rig = LocalRig(); let c = rig.make(activity: FakeActivity())
+        await rig.engine.setAdBreak(seconds: 30)
+        c.play(album("A", 4), gesture: .plain); await c.actionTask?.value
+        await rig.run(c, seconds: 245)
+        c.next(); await c.actionTask?.value
+        #expect(c.queue.currentTrackURI == "spotify:track:A2")
+        #expect(await rig.engine.refusedPlays == ["spotify:track:A2"])
+        #expect(c.lastError == nil)
+        await rig.run(c, seconds: 40)
+        #expect(await rig.engine.plays == ["spotify:track:A1", "spotify:track:A2"])
+        #expect(c.queue.currentTrackURI == "spotify:track:A2")
+        #expect(!c.suspended)
+    }
+}

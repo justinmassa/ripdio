@@ -163,7 +163,11 @@ import Testing
 
     @Test func differentSongIsStillNotFound() async throws {
         let runner = FakeScriptRunner()
-        runner.setStateOutput { _ in "playing|0|spotify:track:other|Another Song|The Artist|B|200000|" }
+        // Spotify moves off the song it had, to one that isn't the sent song or a relink of it.
+        runner.setStateOutput { _ in
+            runner.commands.isEmpty ? "playing|80|spotify:track:old|Old|Someone|B|200000|"
+                : "playing|0|spotify:track:other|Another Song|The Artist|B|200000|"
+        }
         await #expect(throws: SpotifyError.notFound) {
             try await scriptEngine(runner).play(trackURIs: ["spotify:track:a"], startMs: 0,
                                                 expecting: ExpectedTrack(name: "Song Title", artist: "The Artist"))

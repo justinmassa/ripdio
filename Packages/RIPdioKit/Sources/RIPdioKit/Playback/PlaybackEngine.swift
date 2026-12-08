@@ -76,4 +76,14 @@ public enum PlaybackEngineError: Error, Equatable, Sendable {
     case spotifyNotInstalled
     case deviceNotFound(waitedSeconds: Int)
     case unsupported
+    /// Spotify took the play but never moved: still stopped, or still on the song it had (not
+    /// signed in, offline, still starting up). Not the song's fault, so nothing is skipped.
+    case spotifyNotReady
+    /// An ad is playing (a free account) and Spotify ignores plays until it ends.
+    case adPlaying
+}
+
+extension PlaybackEngineError {
+    /// Spotify's URIs for an ad between songs on a free account.
+    static func isAd(_ uri: String?) -> Bool { uri?.hasPrefix("spotify:ad:") == true }
 }

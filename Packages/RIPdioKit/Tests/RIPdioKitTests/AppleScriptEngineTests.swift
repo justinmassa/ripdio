@@ -330,8 +330,9 @@ func scriptEngine(_ runner: FakeScriptRunner, _ launcher: ScriptLauncher? = nil,
         }
         let log = EngineSleepLog()
         try await scriptEngine(runner, nil, log).play(trackURIs: ["spotify:track:a"], startMs: 0)
+        // The first read is before the send (what Spotify showed), then two confirm reads.
         #expect(runner.stateReads == 3)
-        #expect(log.durations == Array(repeating: .milliseconds(250), count: 3))
+        #expect(log.durations == Array(repeating: .milliseconds(250), count: 2))
         #expect(runner.commands == [SpotifyScript.playTrack("spotify:track:a")])
     }
 
@@ -348,11 +349,14 @@ func scriptEngine(_ runner: FakeScriptRunner, _ launcher: ScriptLauncher? = nil,
         #expect(log.durations.count == 13)
     }
 
-    @Test func playThatNeverLandsThrowsNotFound() async throws {
+    /// Spotify stayed on the song it had through both sends: it isn't ready (signed out,
+    /// offline), which is not the song's fault (before 2026-12-08 this was `notFound` and the
+    /// coordinator skipped five songs).
+    @Test func playThatNeverLandsOnTheOldSongIsNotReady() async throws {
         let runner = FakeScriptRunner()
         runner.setStateOutput { _ in "playing|80|spotify:track:old|S|A|B|200000|" }
         let log = EngineSleepLog()
-        await #expect(throws: SpotifyError.notFound) {
+        await #expect(throws: PlaybackEngineError.spotifyNotReady) {
             try await scriptEngine(runner, nil, log).play(trackURIs: ["spotify:track:a"], startMs: 90_000)
         }
         #expect(runner.commands == [SpotifyScript.playTrack("spotify:track:a"), SpotifyScript.playTrack("spotify:track:a")])
