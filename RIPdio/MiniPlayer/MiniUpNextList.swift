@@ -26,40 +26,58 @@ enum MiniUpNext {
     enum Content {
         /// Whole-playlist playback: RIPdio can't see Spotify's song list.
         case spotifyPicks
-        /// Nothing follows the current song.
+        /// A station is playing: its songs are picked as it goes, so a line saying so, then the
+        /// queued items after it.
+        case station([Row])
+        /// Nothing follows the current song (or nothing with details, once they're settled).
         case nothing
-        /// The rows that have details. Empty while the current item's songs are still loading.
+        /// The rows to show. Empty while the current item's songs are still loading.
         case rows([Row])
     }
+
+    /// How many entries to look at before dropping songs without details, so the list still
+    /// fills to five.
+    private static let lookahead = 15
 
     static func content(for model: AppModel) -> Content {
         let coordinator = model.coordinator
         if coordinator.contextURI != nil { return .spotifyPicks }
         let queue = coordinator.queue
-        let entries = queue.upcoming(limit: MiniUpNextMetric.limit)
-        if entries.isEmpty { return .nothing }
-        let rows: [Row] = entries.compactMap { entry in
-            switch entry {
-            case .song(let index, let uri):
-                // A song whose details aren't loaded is skipped, never shown made up.
-                guard let current = queue.current,
-                      let track = model.queueDetails.track(for: uri, in: current) else { return nil }
-                let length = Durations.short(track.durationMs)
-                return Row(id: "song-\(current.id.uuidString)-\(index)", title: track.name, detail: length,
-                           isSong: true, accessibilityLabel: "Play \(track.name), \(length)") {
-                    coordinator.jump(toTrack: index)
-                }
-            case .item(let item):
-                return Row(id: item.id.uuidString, title: item.title, detail: item.subtitle,
-                           isSong: false, accessibilityLabel: "Play \(item.title)") {
-                    // No queue call plays a waiting item in place: take it out of up next and
-                    // play it now (the playing item goes to history, as with any plain play).
-                    coordinator.remove(id: item.id)
-                    coordinator.play(item, gesture: .plain)
-                }
+        // Queued items with songs, in queue order (`upcoming` skips empty ones the same way).
+        let itemRows = queue.upNext.filter { !$0.trackURIs.isEmpty }.map { itemRow($0, coordinator) }
+        // Nothing current: `upcoming` lists nothing either.
+        guard let current = queue.current else { return .nothing }
+        if case .station = current.kind {
+            return .station(Array(itemRows.prefix(MiniUpNextMetric.limit - 1)))
+        }
+        let entries = queue.upcoming(limit: lookahead)
+        var laterSongs = false
+        let songRows: [Row] = entries.compactMap { entry in
+            guard case .song(let index, let uri) = entry else { return nil }
+            laterSongs = true
+            // A song whose details aren't loaded is skipped, never shown made up.
+            guard let track = model.queueDetails.track(for: uri, in: current) else { return nil }
+            let length = Durations.short(track.durationMs)
+            return Row(id: "song-\(current.id.uuidString)-\(index)", title: track.name, detail: length,
+                       isSong: true, accessibilityLabel: "Play \(track.name), \(length)") {
+                coordinator.jump(toTrack: index)
             }
         }
-        return .rows(rows)
+        // Still loading the current item's songs: keep a blank line rather than show the queued
+        // items first and push them down when the names arrive.
+        if laterSongs, songRows.isEmpty, !model.queueDetails.isSettled(for: current) { return .rows([]) }
+        let rows = Array((songRows + itemRows).prefix(MiniUpNextMetric.limit))
+        return rows.isEmpty ? .nothing : .rows(rows)
+    }
+
+    private static func itemRow(_ item: QueueItem, _ coordinator: PlaybackCoordinator) -> Row {
+        Row(id: item.id.uuidString, title: item.title, detail: item.subtitle,
+            isSong: false, accessibilityLabel: "Play \(item.title)") {
+            // No queue call plays a waiting item in place: take it out of up next and play it
+            // now (the playing item goes to history, as with any plain play).
+            coordinator.remove(id: item.id)
+            coordinator.play(item, gesture: .plain)
+        }
     }
 
     /// The flip side's full height: the strip row, the hairline, the lines and a little space.
@@ -67,6 +85,7 @@ enum MiniUpNext {
         let lines: Int
         switch content {
         case .spotifyPicks, .nothing: lines = 1
+        case .station(let rows): lines = 1 + rows.count
         case .rows(let rows): lines = max(rows.count, 1)
         }
         return MiniPlayerMetric.height + MiniUpNextMetric.hairline
@@ -107,6 +126,9 @@ struct MiniUpNextList<Leading: View>: View {
         switch content {
         case .spotifyPicks:
             message("Spotify picks the next song")
+        case .station(let rows):
+            message("The station picks the next song")
+            ForEach(rows) { MiniUpNextRow(row: $0) }
         case .nothing:
             message("Nothing up next")
         case .rows(let rows):

@@ -24,6 +24,11 @@ final class QueueDetails {
         detailsFor == item.id ? details[uri] : nil
     }
 
+    /// True once `item`'s load has finished, found songs or not (a failed load counts).
+    func isSettled(for item: QueueItem) -> Bool {
+        detailsFor == item.id
+    }
+
     /// Fetches song names and lengths for an album or playlist. Single songs and stations get
     /// none: only what Spotify reports as playing is known for them. A failed load leaves the
     /// item with no details (and isn't retried until the item changes). Nil clears the store.
