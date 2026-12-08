@@ -74,3 +74,7 @@ Other rulings:
 - Sign-out deletes `taste-profile.json` and `recommendations-feed.json`, because they are per-account listening data.
 - Documentation states plainly that Spotify is the only required setup, and what works without ListenBrainz (see README).
 
+
+## 2026-12-08: platforms
+
+Owner decision: RIPdio targets Mac and iPhone only. The core stays in Swift (RIPdioKit runs on iOS as-is); no Rust/UniFFI rewrite. An iPhone version reuses RIPdioKit with new screens and Spotify's iOS playback toolkit (iOS can't remote-control a hidden Spotify app). Android/Windows are out of scope.
