@@ -1,4 +1,7 @@
 import Foundation
+import os
+
+let libraryDiskLog = Logger(subsystem: "app.ripdio", category: "library-disk")
 
 /// The signed-in user's library as it was after the last sync: saved albums and songs (with when
 /// each was added, the key incremental sync compares against), followed artists, playlists, and
@@ -31,7 +34,14 @@ public struct LibraryDiskSnapshot: Codable, Sendable, Equatable {
 /// to it are never touched): `snapshot.json`, plus each playlist's rows and mosaic covers keyed
 /// by the playlist's snapshot ID, so an unchanged playlist costs no request. Files that are
 /// missing, unreadable or another user's load as nil.
+///
+/// Writes and deletes run on one serial queue, off the main thread, in the order they were asked
+/// for, so a sign-out's `removeAll` always runs after writes queued before it. Reads wait for that
+/// queue, so they see every write asked for earlier.
 public struct LibraryDiskStore: Sendable {
+    /// Shared by every instance: two stores on one directory still write in call order.
+    private static let queue = DispatchQueue(label: "app.ripdio.library-disk")
+
     /// ~/Library/Application Support/RIPdio
     public static var defaultDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -56,8 +66,14 @@ public struct LibraryDiskStore: Sendable {
         return s
     }
 
+    /// Encodes now (throws if it can't) and writes in the background; a failed write is logged.
     public func save(_ snapshot: LibraryDiskSnapshot) throws {
         try write(snapshot, to: snapshotURL)
+    }
+
+    /// Returns once every write and delete asked for so far has finished.
+    public func flush() {
+        Self.queue.sync {}
     }
 
     // MARK: Playlists
@@ -87,7 +103,8 @@ public struct LibraryDiskStore: Sendable {
 
     /// Deletes the snapshot and every cached playlist (sign-out).
     public func removeAll() {
-        try? FileManager.default.removeItem(at: root)
+        let root = root
+        Self.queue.async { try? FileManager.default.removeItem(at: root) }
     }
 
     // MARK: Files
@@ -100,7 +117,9 @@ public struct LibraryDiskStore: Sendable {
 
     private func storeKeyed<T: Codable>(_ value: T, in dir: URL, id: String, snapshotID: String) {
         guard !snapshotID.isEmpty, let url = fileURL(dir, id) else { return }
-        try? write(Keyed(snapshotID: snapshotID, value: value), to: url)
+        do { try write(Keyed(snapshotID: snapshotID, value: value), to: url) } catch {
+            libraryDiskLog.error("Couldn't encode playlist \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// Spotify IDs are base-62; anything else is refused rather than turned into a path.
@@ -110,13 +129,21 @@ public struct LibraryDiskStore: Sendable {
     }
 
     private func read<T: Decodable>(_ url: URL) -> T? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard let data = Self.queue.sync(execute: { try? Data(contentsOf: url) }) else { return nil }
         return try? Self.decoder.decode(T.self, from: data)
     }
 
+    /// Encodes here, writes on the queue.
     private func write<T: Encodable>(_ value: T, to url: URL) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Self.encoder.encode(value).write(to: url, options: .atomic)
+        let data = try Self.encoder.encode(value)
+        Self.queue.async {
+            do {
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: url, options: .atomic)
+            } catch {
+                libraryDiskLog.error("Couldn't write \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
     }
 
     private static var encoder: JSONEncoder {

@@ -54,11 +54,16 @@ extension AppModel {
     /// changed and updates the sidebar's playlist list. The account comes from the profile, or the
     /// one remembered from the last launch when the first load starts before /me answers.
     func refreshLibrary() async {
-        if let id = userID ?? UserDefaults.standard.string(forKey: "profileID") {
-            library.restore(userID: id)
-            syncSidebarPlaylists()
-        }
+        restoreLibrary()
         await library.refresh()
+        syncSidebarPlaylists()
+    }
+
+    /// Names the account to the library: before its first load this shows the copy on disk; after
+    /// a load that ran before the account was known, it lets later syncs be saved.
+    private func restoreLibrary() {
+        guard let id = userID ?? UserDefaults.standard.string(forKey: "profileID") else { return }
+        library.restore(userID: id)
         syncSidebarPlaylists()
     }
 
@@ -66,6 +71,7 @@ extension AppModel {
     /// A sync asks only for what changed, but each one still counts against Spotify's daily limit.
     func refreshLibraryIfStale() async {
         guard isSpotifyConfigured || isPreview else { return }
+        restoreLibrary()
         await library.refreshIfStale(olderThan: .seconds(3 * 60 * 60))
         syncSidebarPlaylists()
     }

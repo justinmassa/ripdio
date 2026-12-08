@@ -25,7 +25,33 @@ private actor CountingLibraryAPI: LibraryAPI {
     }
 
     func savedAlbums(offset: Int) async throws -> Page<SavedAlbum> { calls["albums", default: 0] += 1; return page(albums, offset) }
-    func savedTracks(offset: Int) async throws -> Page<SavedTrack> { calls["tracks", default: 0] += 1; return page(tracks, offset) }
+    func savedTracks(offset: Int) async throws -> Page<SavedTrack> {
+        calls["tracks", default: 0] += 1
+        if let tracksError { throw tracksError }
+        if calls["tracks"] == failTracksOnCall { throw SpotifyError.server(500) }
+        if let h = tracksHold {
+            tracksHold = nil
+            tracksHeld?.yield(); tracksHeld?.finish()
+            for await _ in h { break }
+        }
+        return page(tracks, offset)
+    }
+
+    var tracksError: Error?
+    /// The Nth savedTracks call throws.
+    var failTracksOnCall: Int?
+    private var tracksHold: AsyncStream<Void>?
+    private var tracksRelease: AsyncStream<Void>.Continuation?
+    private var tracksHeld: AsyncStream<Void>.Continuation?
+    func set(tracksError: Error?) { self.tracksError = tracksError }
+    func set(failTracksOnCall: Int?) { self.failTracksOnCall = failTracksOnCall }
+    /// The next savedTracks call waits until `releaseTracks()`; the stream yields once it is waiting.
+    func holdNextTracks() -> AsyncStream<Void> {
+        let (s, c) = AsyncStream<Void>.makeStream(); tracksHold = s; tracksRelease = c
+        let (held, hc) = AsyncStream<Void>.makeStream(); tracksHeld = hc
+        return held
+    }
+    func releaseTracks() { tracksRelease?.yield(); tracksRelease?.finish() }
     func followedArtists(after: String?) async throws -> Page<Artist> {
         calls["artists", default: 0] += 1
         return Page(items: artists, next: nil, total: artists.count)
@@ -177,6 +203,7 @@ private final class TestClock: @unchecked Sendable {
         disk.storePlaylistItems([], id: "p1", snapshotID: "s1")
         disk.storeMosaicCovers([URL(string: "https://i/1")!], id: "p1", snapshotID: "s1")
         // Files the library doesn't own stay.
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let queue = dir.appendingPathComponent("queue.json")
         try Data("{}".utf8).write(to: queue)
         let lib = store(CountingLibraryAPI())
@@ -290,6 +317,103 @@ private final class TestClock: @unchecked Sendable {
         lib.noteSnapshot("s9", playlistID: "p1")
         #expect(lib.playlists.first?.snapshotID == "s9")
         #expect(disk.load(userID: "me")?.playlists.first?.snapshotID == "s9")
+    }
+
+    // MARK: Fix round 1
+
+    /// A heart confirmed while a sync is out survives the sync's answer, on screen and on disk.
+    @Test func heartDuringASyncSurvivesIt() async throws {
+        let s = snapshot()
+        try disk.save(s)
+        let api = api(matching: s)
+        let lib = store(api)
+        lib.restore(userID: "me")
+        let held = await api.holdNextTracks()
+        let sync = Task { await lib.refresh() }
+        for await _ in held { break }
+        // Spotify takes the like, but the sync's page was read before it.
+        await lib.toggleSaved(makeTrack("h", "Hearted"))
+        await api.releaseTracks()
+        await sync.value
+        #expect(lib.isSaved("spotify:track:h"))
+        #expect(lib.tracks.first?.id == "h")
+        #expect(disk.load(userID: "me")?.tracks.first?.track.id == "h")
+        // The next sync, which sees Spotify's row, costs one request and agrees.
+        await api.set(tracks: [savedTrack("h", "2026-05-01T00:00:00Z")] + s.tracks)
+        await api.resetCalls()
+        await lib.refresh()
+        #expect(await api.count("tracks") == 1)
+        #expect(lib.tracks.count == 121 && lib.tracksComplete)
+    }
+
+    /// The mirror: an unheart during a sync stays unhearted and costs no full reload.
+    @Test func unheartDuringASyncSurvivesIt() async throws {
+        let s = snapshot()
+        try disk.save(s)
+        let api = api(matching: s)
+        let lib = store(api)
+        lib.restore(userID: "me")
+        let held = await api.holdNextTracks()
+        let sync = Task { await lib.refresh() }
+        for await _ in held { break }
+        await lib.toggleSaved(uri: "spotify:track:t3")
+        await api.releaseTracks()
+        await sync.value
+        #expect(!lib.isSaved("spotify:track:t3"))
+        #expect(!lib.tracks.contains { $0.id == "t3" })
+        #expect(disk.load(userID: "me")?.tracks.contains { $0.track.id == "t3" } == false)
+        await api.set(tracks: s.tracks.filter { $0.track.id != "t3" })
+        await api.resetCalls()
+        await lib.refresh()
+        #expect(await api.count("tracks") == 1)
+        #expect(lib.tracksComplete && lib.tracks.count == 119)
+    }
+
+    /// A failed or blocked sync never wipes or downgrades what is on screen and on disk.
+    @Test(arguments: [SpotifyError.server(500), SpotifyError.rateLimited(retryAfter: 3600, quotaExceeded: true)])
+    func failedSyncKeepsTheLibrary(error: SpotifyError) async throws {
+        let s = snapshot()
+        try disk.save(s)
+        let api = api(matching: s)
+        await api.set(tracksError: error)
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()
+        #expect(lib.tracks.count == 120)
+        #expect(lib.isSaved("spotify:track:t5"))
+        #expect(lib.tracksComplete)
+        #expect(lib.loadError != nil)
+        #expect(disk.load(userID: "me") == s)
+    }
+
+    /// A count mismatch whose whole reload fails on page 2: the old rows stay, marked incomplete.
+    @Test func failedFullReloadKeepsOldRowsIncomplete() async throws {
+        let s = snapshot()
+        try disk.save(s)
+        let api = api(matching: s)
+        await api.set(tracks: s.tracks.filter { $0.track.id != "t60" })
+        // Call 1 is the incremental check, call 2 the reload's page one, call 3 its page two.
+        await api.set(failTracksOnCall: 3)
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()
+        #expect(lib.tracks.count == 120)
+        #expect(!lib.tracksComplete)
+        #expect(lib.loadError != nil)
+        #expect(disk.load(userID: "me")?.tracks.count == 120)
+        #expect(disk.load(userID: "me")?.tracksComplete == false)
+    }
+
+    /// A first load that ran before the account was known is saved by the next sync once it is.
+    @Test func userNamedAfterFirstLoadEnablesSaving() async {
+        let api = CountingLibraryAPI(tracks: [savedTrack("t")])
+        let lib = store(api)
+        await lib.refresh()
+        #expect(disk.load(userID: "me") == nil)
+        lib.restore(userID: "me")
+        #expect(lib.tracks.map(\.id) == ["t"])
+        await lib.refresh()
+        #expect(disk.load(userID: "me")?.tracks.count == 1)
     }
 
     @Test func corruptFileLoadsAsNil() throws {

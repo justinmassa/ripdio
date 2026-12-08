@@ -57,6 +57,9 @@ public final class LibraryStore {
     @ObservationIgnored private var trackRows: [SavedTrack] = []
     @ObservationIgnored private var artistsFetchedAt: Date?
     @ObservationIgnored private var fullReloadAt: [String: Date] = [:]
+    @ObservationIgnored private var editCount = 0
+    @ObservationIgnored private var albumEdits: [String: Edit<SavedAlbum>] = [:]
+    @ObservationIgnored private var trackEdits: [String: Edit<SavedTrack>] = [:]
     @ObservationIgnored private var addedAt: [String: String] = [:]
     @ObservationIgnored private var searchKey: [String: String] = [:]
     @ObservationIgnored private var artistKey: [String: String] = [:]
@@ -140,10 +143,14 @@ public final class LibraryStore {
     /// Writes the library for the user it belongs to; nothing before `restore` names them.
     private func persist() {
         guard let disk, let userID else { return }
-        try? disk.save(LibraryDiskSnapshot(
-            userID: userID, albums: albumRows, tracks: trackRows, artists: artists, playlists: playlists,
-            albumsComplete: albumsComplete, tracksComplete: tracksComplete,
-            artistsFetchedAt: artistsFetchedAt, fullReloadAt: fullReloadAt))
+        do {
+            try disk.save(LibraryDiskSnapshot(
+                userID: userID, albums: albumRows, tracks: trackRows, artists: artists, playlists: playlists,
+                albumsComplete: albumsComplete, tracksComplete: tracksComplete,
+                artistsFetchedAt: artistsFetchedAt, fullReloadAt: fullReloadAt))
+        } catch {
+            libraryDiskLog.error("Couldn't save the library: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// An edit RIPdio made handed back the playlist's new version, so its cached rows are found
@@ -166,6 +173,7 @@ public final class LibraryStore {
         artistsFetchedAt = nil; fullReloadAt = [:]
         saved = []; addedAt = [:]; searchKey = [:]; artistKey = [:]; nameKey = [:]
         checking.removeAll(); known.removeAll()
+        albumEdits = [:]; trackEdits = [:]
         userID = nil
         lastRefresh = nil
         isLoading = false
@@ -201,23 +209,69 @@ public final class LibraryStore {
     }
 
     private func syncAlbums(_ gen: Int) async {
+        let since = editCount
         let outcome = await sync("albums", gen, rows: albumRows, complete: albumsComplete,
                                  key: { "\($0.album.uri)|\($0.addedAt)" }, identity: { $0.album.uri },
-                                 show: { [weak self] in self?.setAlbumRows($0, appending: true) },
+                                 show: { [weak self] in self?.applyAlbums($0, since: since, progressive: true) },
                                  fetch: { [api] in try await api.savedAlbums(offset: $0) })
         guard let outcome else { return }
-        if let rows = outcome.rows { setAlbumRows(rows) }
+        if let rows = outcome.rows {
+            applyAlbums(rows, since: since)
+            albumEdits = albumEdits.filter { $0.value.stamp > since }
+        }
         albumsComplete = outcome.complete
     }
 
     private func syncTracks(_ gen: Int) async {
+        let since = editCount
         let outcome = await sync("tracks", gen, rows: trackRows, complete: tracksComplete,
                                  key: { "\($0.track.uri)|\($0.addedAt)" }, identity: { $0.track.uri },
-                                 show: { [weak self] in self?.setTrackRows($0) },
+                                 show: { [weak self] in self?.applyTracks($0, since: since) },
                                  fetch: { [api] in try await api.savedTracks(offset: $0) })
         guard let outcome else { return }
-        if let rows = outcome.rows { setTrackRows(rows) }
+        if let rows = outcome.rows {
+            applyTracks(rows, since: since)
+            trackEdits = trackEdits.filter { $0.value.stamp > since }
+        }
         tracksComplete = outcome.complete
+    }
+
+    // MARK: Heart edits during a sync
+
+    /// A heart confirmed by Spotify: the row it added, or nil for a removal, numbered in order.
+    private struct Edit<Row> { var stamp: Int; var row: Row? }
+
+    /// Hearts confirmed while a sync may be running. A sync's rows were read when it started, so
+    /// the edits made after that are applied again on top of what it returns; once a sync that
+    /// started after an edit lands, the edit is in Spotify's answer and is dropped.
+    private func noteEdit(album uri: String, _ row: SavedAlbum?) {
+        editCount += 1
+        albumEdits[uri] = Edit(stamp: editCount, row: row)
+    }
+
+    private func noteEdit(track uri: String, _ row: SavedTrack?) {
+        editCount += 1
+        trackEdits[uri] = Edit(stamp: editCount, row: row)
+    }
+
+    private func applyAlbums(_ fetched: [SavedAlbum], since: Int, progressive: Bool = false) {
+        let edits = albumEdits.filter { $0.value.stamp > since }.sorted { $0.value.stamp < $1.value.stamp }
+        guard !edits.isEmpty else { setAlbumRows(fetched, appending: progressive); return }
+        var rows = fetched
+        for (uri, e) in edits {
+            rows.removeAll { $0.album.uri == uri }
+            if let r = e.row { rows.insert(r, at: 0) }
+        }
+        setAlbumRows(rows)
+    }
+
+    private func applyTracks(_ fetched: [SavedTrack], since: Int) {
+        var rows = fetched
+        for (uri, e) in trackEdits.filter({ $0.value.stamp > since }).sorted(by: { $0.value.stamp < $1.value.stamp }) {
+            rows.removeAll { $0.track.uri == uri }
+            if let r = e.row { rows.insert(r, at: 0) }
+        }
+        setTrackRows(rows)
     }
 
     private func fullReloadAllowed(_ list: String) -> Bool {
@@ -387,7 +441,9 @@ public final class LibraryStore {
         guard let nowSaved = await toggle(album.uri) else { return }
         var rows = albumRows.filter { $0.album.uri != album.uri }
         // Kept with today's date until Spotify's own row replaces it at the next sync.
-        if nowSaved { rows.insert(SavedAlbum(addedAt: stamp(), album: album), at: 0) }
+        let row = nowSaved ? SavedAlbum(addedAt: stamp(), album: album) : nil
+        if let row { rows.insert(row, at: 0) }
+        noteEdit(album: album.uri, row)
         setAlbumRows(rows)
         persist()
     }
@@ -396,7 +452,9 @@ public final class LibraryStore {
     public func toggleSaved(_ track: Track) async {
         guard let nowSaved = await toggle(track.uri) else { return }
         var rows = trackRows.filter { $0.track.uri != track.uri }
-        if nowSaved { rows.insert(SavedTrack(addedAt: stamp(), track: track), at: 0) }
+        let row = nowSaved ? SavedTrack(addedAt: stamp(), track: track) : nil
+        if let row { rows.insert(row, at: 0) }
+        noteEdit(track: track.uri, row)
         setTrackRows(rows)
         persist()
     }
@@ -405,6 +463,7 @@ public final class LibraryStore {
     /// An unsaved album or song also leaves Favorites (and the copy on disk).
     public func toggleSaved(uri: String) async {
         guard await toggle(uri) == false else { return }
+        if uri.hasPrefix("spotify:album:") { noteEdit(album: uri, nil) } else { noteEdit(track: uri, nil) }
         if albumRows.contains(where: { $0.album.uri == uri }) {
             setAlbumRows(albumRows.filter { $0.album.uri != uri })
         }
