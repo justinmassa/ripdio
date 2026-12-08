@@ -32,7 +32,7 @@ Verification commands used below:
 
 ## Review Focus
 
-1. Spotify not running and the user hasn't pressed play (RIPdio just launched, or quit Spotify): no Apple Event is sent and Spotify doesn't open. Test in Task 2 (`stateWhenNotRunningSendsNothing`).
+1. A queued song that Spotify can't play (region-locked, removed), or a play that Spotify ignores right after launching: AppleScript reports no error, so RIPdio must notice the sent song never became current and skip it like today, not stall or read it as a takeover. Test in Task 2 (`playThatNeverLandsThrowsNotFound`).
 2. The user clicks "Don't Allow", or turns the permission off later in System Settings while music plays: the next action falls back to Connect and still works; no endless error loop. Test in Task 2 (`deniedFallsBackToConnectAndRetries`).
 3. The user moves playback to their phone from the Spotify app: within about 3 s RIPdio shows the remote bar. Test in Task 3 (`unexpectedLocalStopProbesRemote`).
 4. A song un-liked on the phone: the next sync notices (total mismatch) and the heart goes empty; a new like on the phone shows up with one request. Tests in Task 4.
@@ -41,6 +41,8 @@ Verification commands used below:
 ---
 
 ### Task 1: Per-endpoint counts, group blocking and plain "blocked" messages
+
+**Never launch RIPdio or any app in this task;** verify with `swift test` and xcodebuild only.
 
 **Files:**
 - Modify: `Packages/RIPdioKit/Sources/RIPdioKit/Spotify/SpotifyQuota.swift`, `Packages/RIPdioKit/Sources/RIPdioKit/Spotify/SpotifyAPI.swift` (`perform` passes the path to `recordRequest`), `Packages/RIPdioKit/Sources/RIPdioKit/Playback/PlaybackCoordinator+Errors.swift`, `Packages/RIPdioKit/Sources/RIPdioKit/Library/LibraryStore.swift` (heart and check errors)
@@ -90,6 +92,8 @@ Verification commands used below:
 - [ ] **Step 7: Commit** `feat: count Spotify requests per endpoint, block by group, say plainly when blocked`
 
 ### Task 2: AppleScript engine with Connect fallback
+
+**Never launch RIPdio or any app in this task;** verify with `swift test` and xcodebuild only.
 
 **Files:**
 - Create: `Packages/RIPdioKit/Sources/RIPdioKit/Playback/SpotifyScripting.swift` (protocol, errors, script text, output parser), `Packages/RIPdioKit/Sources/RIPdioKit/Playback/AppleScriptEngine.swift`, `Packages/RIPdioKit/Sources/RIPdioKit/Playback/SelectingEngine.swift`
@@ -157,6 +161,11 @@ Verification commands used below:
   - `stoppedWithNoTrackIsNil`: `"stopped|0||||||"` → nil.
   - `seekVolumeShuffleScripts`: `seek(ms: 61_500)` → `SpotifyScript.seek(seconds: 61.5)`; `setVolume(40)` → `volume(40)`; `playContext("spotify:playlist:p", shuffle: true)` → `playTrack("spotify:playlist:p")`, `shuffle(true)`, `next` in that order.
   - `permissionAskedOnFirstUseNotAtInit`: constructing the engine runs nothing; the first `play` calls `permission(askIfNeeded: true)` once.
+  - `permissionAskedAfterSpotifyRunning`: not running → call order is launch, wait until `isRunning`, `permission(askIfNeeded: true)`, then `playTrack`. The permission wait is not under the 2 s script timeout.
+  - `resumeWhenNotRunningThrowsNoActiveDevice`: not running → `resume()` throws `SpotifyError.noActiveDevice` (so the coordinator's `resumeOrReplay` replays the track); running but state `stopped` with no track → same.
+  - `playConfirmsSentURI`: after `playTrack`, the engine reads state every 0.25 s (injected sleep) until the current URI equals the sent one, for at most 3 s → returns once it matches.
+  - `playThatNeverLandsRetriesOnce`: current URI never matches → `playTrack` sent a second time, then confirmed.
+  - `playThatNeverLandsThrowsNotFound`: still no match after the retry → throws `SpotifyError.notFound` (the coordinator's existing skip path).
 - [ ] **Step 2: Failing tests** in `SelectingEngineTests` (fake runner + `ConnectEngine` over the existing fake `SpotifyPlayerAPI` used by `ConnectEngineTests`):
   - `localPlaybackUsesNoWebAPI`: play, pause, resume, seek, state, nextTrack → fake API call count == 0; `kind() == .appleScript`.
   - `deniedFallsBackToConnectAndRetries`: runner throws `.notPermitted` on `play` → the same `play` goes to the fake API once, `kind() == .connect`, later calls skip the runner.
@@ -164,6 +173,7 @@ Verification commands used below:
   - `remoteCallsGoToConnect`: `devices()`, `transferHere()`, `sendToActiveDevice(.pause)`, `remoteState()` → fake API, runner untouched.
   - `isLocalDeviceRecognisesBothIDs`: `isLocalDevice` true for `AppleScriptEngine.localDeviceID`, for a device named `localDeviceName`, false for `"Justin’s iPhone"`.
   - `stateIsLocalFollowsKind`: true before fallback, false after.
+  - `timeoutIsNotDenial`: runner throws `.timedOut` → the call throws, `kind()` stays `.appleScript`.
 - [ ] **Step 3:** `swift test --filter "AppleScriptEngineTests|SelectingEngineTests"` → FAIL (types missing).
 - [ ] **Step 4: Implement** the Kit types. `SpotifyScript.state` guards with `if player state is stopped` and joins fields with `|`; strip `|` from names (replace with `/`). Every source is wrapped `with timeout of 2 seconds ... end timeout`. Add the memberwise inits (public) without changing the decoders.
 - [ ] **Step 5: Implement the real runner** `final class AppleEventSpotifyRunner: SpotifyScripting, @unchecked Sendable` in the app target: `isRunning` via `NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client")`; `permission` via `AEDeterminePermissionToAutomateTarget` (`errAEEventNotPermitted` → `.denied`, `errAEEventWouldRequireUserConsent` → `.notDetermined`) on its private serial `DispatchQueue`; `run` compiles and executes `NSAppleScript` on that same queue via `withCheckedThrowingContinuation`, mapping `NSAppleScriptErrorNumber` to `SpotifyScriptError`.
@@ -172,6 +182,8 @@ Verification commands used below:
 - [ ] **Step 8: Commit** `feat: AppleScript engine controls the Spotify app directly, Connect as fallback`
 
 ### Task 3: Coordinator polls locally, probes remote sparingly
+
+**Never launch RIPdio or any app in this task;** verify with `swift test` and xcodebuild only.
 
 **Files:**
 - Create: `Packages/RIPdioKit/Sources/RIPdioKit/Playback/RemoteProbePolicy.swift`, `Packages/RIPdioKit/Sources/RIPdioKit/Art/AlbumUPCCache.swift`
@@ -219,18 +231,21 @@ Verification commands used below:
   - `takeoverInSpotifyAppSuspends`: a different URI mid-song → `suspended == true`, queue unchanged.
   - `unexpectedLocalStopProbesRemote`: playing, then local state paused without a RIPdio pause; advance 3 s → one `remoteState()` call; it returns a phone device → `mode == .remote(deviceName: "Phone")`.
   - `ownPauseDoesNotProbe`: `togglePlay()` pause → no `remoteState()` call.
+  - `trackEndIsNotUnexpectedStop`: the sent song reaches its end and local state shows paused at 0 (or stopped) → the coordinator advances, no `remoteState()` call.
   - `remotePollsOnlyWhileActive`: remote mode, `setAppActive(false)`, advance 10 min → 0 remote calls; `setAppActive(true)` → 1 call, then 1 per 60 s.
-  - `simulatedDayOfLocalPlayMakesOneRemoteCall`: launch, then 150 songs of 240 s via the fake script state (clock advanced per poll) → `remoteState()` count == 1 (the launch probe), engine Web API count == 0.
+  - `simulatedDayOfLocalPlayMakesOneRemoteCall`: launch, then 150 songs of 240 s via the fake script state (clock advanced per poll), alternating both end shapes (paused at 0; a different track appearing at the end) → `remoteState()` count == 1 (the launch probe), engine Web API count == 0.
   - `contextSkipUsesLocalNextTrack`: `playContext` then `next()` in local mode → `nextTrack()` called, `sendToActiveDevice` not.
   - `nowPlayingUsesTrackLookup`: `trackLookup` returns a full Track for the URI → `nowPlaying?.album?.id == "alb"` even though the local state had an empty album ID.
 - [ ] **Step 3: Failing tests** in `AlbumUPCCacheTests`: `storesAndReadsUPC`, `remembersAlbumWithoutUPC` (`upc(albumID:) == .some(nil)`), `unknownIsNil` (`== nil`), using a temp directory.
 - [ ] **Step 4:** `swift test --filter "RemoteProbePolicyTests|CoordinatorLocalPollingTests|AlbumUPCCacheTests"` → FAIL.
-- [ ] **Step 5: Implement.** `pollInterval` branches on a cached `stateIsLocal` (read once per tick). `pollOnce` uses `engine.state()` for local reads and `engine.remoteState()` only when the policy says so; `pollBackoffUntil` gates only `remoteState()` and Web API plays. Remember RIPdio-sent pauses (a flag set by `togglePlay`/`stop`) so only other stops count as unexpected. `isLocal` delegates to `engine.isLocalDevice`. Behaviour with a non-local engine (Connect fallback) stays exactly as today: existing `PlaybackCoordinatorTests` and `CoordinatorFixWaveTests` must pass unchanged.
+- [ ] **Step 5: Implement.** `pollInterval` branches on a cached `stateIsLocal` (read once per tick). `pollOnce` uses `engine.state()` for local reads and `engine.remoteState()` only when the policy says so; `pollBackoffUntil` gates only `remoteState()` and Web API plays. A stop is unexpected only when RIPdio didn't send a pause, the sent song was not `atTrackEnd` on the previous read, and it was mid-song (progress below duration minus 2 s); a track end never probes. `isLocal` delegates to `engine.isLocalDevice`. Behaviour with a non-local engine (Connect fallback) stays exactly as today: existing `PlaybackCoordinatorTests` and `CoordinatorFixWaveTests` must pass unchanged.
 - [ ] **Step 6: App.** `MainWindow` calls `model.coordinator.setAppActive(true/false)` on `didBecomeActive`/`didResignActive`. `AppModel` sets `coordinator.trackLookup` to look in `library.tracks` and the shared song-details store. `refreshBlur` keys on `album.id`, or the cover URL when the ID is empty; reads the UPC from `AlbumUPCCache` (directory `SpotifyResolver.defaultCacheDirectory`) before calling `api.album(id:)`, and skips the lookup when there is no album ID.
 - [ ] **Step 7:** Kit tests → all pass; app build → `** BUILD SUCCEEDED **`.
 - [ ] **Step 8: Commit** `feat: coordinator reads Spotify locally every second and probes other devices sparingly`
 
 ### Task 4: Library on disk with incremental sync
+
+**Never launch RIPdio or any app in this task;** verify with `swift test` and xcodebuild only.
 
 **Files:**
 - Create: `Packages/RIPdioKit/Sources/RIPdioKit/Library/LibraryDiskStore.swift` (snapshot + playlist items cache), `Packages/RIPdioKit/Sources/RIPdioKit/Library/IncrementalSync.swift`
@@ -304,6 +319,8 @@ Verification commands used below:
 
 ### Task 5: Hearts from the local library
 
+**Never launch RIPdio or any app in this task;** verify with `swift test` and xcodebuild only.
+
 **Files:**
 - Modify: `Packages/RIPdioKit/Sources/RIPdioKit/Library/LibraryStore.swift` (`isSavedKnown`, `checkSaved`)
 - Test: `Packages/RIPdioKit/Tests/RIPdioKitTests/LibraryHeartsTests.swift`
@@ -324,6 +341,8 @@ Verification commands used below:
 - [ ] **Step 5: Commit** `feat: hearts come from the local library; Spotify is asked only about unknown songs`
 
 ### Task 6: README and rulings
+
+**Never launch RIPdio or any app in this task;** verify with `swift test` and xcodebuild only.
 
 **Files:**
 - Modify: `README.md`, `docs/build-rulings.md`

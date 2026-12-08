@@ -6,8 +6,8 @@ Date: 2026-12-08. Owner: Justin. Status: approach approved by the owner 2026-12-
 
 Spotify blocked RIPdio on 2026-12-08: every `/me/*` library endpoint answered 429 QUOTA_EXCEEDED
 at about 10:58, after about 1,400 requests by midday. The quota is per developer account,
-unpublished, and its buckets are unknown (research: `research-quota.md` in the session scratchpad,
-summarised below). RIPdio has to live inside it. A full day, 10 hours of listening plus normal
+unpublished, and its buckets are unknown (research notes from 2026-12-08, kept in a session
+scratchpad that will be cleared; the findings that matter are summarised here). RIPdio has to live inside it. A full day, 10 hours of listening plus normal
 browsing, should cost under about 100 Web API requests.
 
 Where today's requests go: the Connect engine polls `GET /me/player` about 20 times per song
@@ -64,7 +64,8 @@ them with real numbers.
 
 Not in the totals, reported separately:
 
-- Discovery, stations, AutoPlay and rAIdio: unchanged, cached already; the counts will show them.
+- Discovery, stations, AutoPlay and rAIdio: unchanged and unmeasured (each station refill resolves
+  songs through cached Spotify search); the new counts will show them.
 - Remote mirroring: about 60 per hour while another device plays and a RIPdio window is in front;
   0 while RIPdio is in the background.
 - A song or album removed in another app: the next sync sees the total change and reloads that
@@ -144,6 +145,9 @@ Not in the totals, reported separately:
 - Whether ad-hoc signed Debug builds re-prompt for permission after each rebuild (likely, since
   macOS keys the grant to the code signature). If so, note it in the README's developer section.
 - The Settings layout of the per-endpoint list (sorted by count, top entries plus "show all").
+- Owner live check: pressing play in RIPdio while a phone is the active Spotify device. Connect
+  targeted the Mac by ID; AppleScript `play track` may start on the phone instead. If it does,
+  RIPdio transfers to the Mac first (one Web API call) when the last probe saw another device.
 
 ## How we'll measure
 
