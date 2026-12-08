@@ -25,6 +25,8 @@ struct MiniPlayerView: View {
     @State private var turning = false
     /// The content height the window was last sized to (the window's ideal height).
     @State private var shownHeight = MiniPlayerMetric.height
+    /// What runs once the window reaches `shownHeight` (the next step of a flip).
+    @State private var afterResize: (@MainActor () -> Void)?
 
     private var coordinator: PlaybackCoordinator { model.coordinator }
 
@@ -39,8 +41,9 @@ struct MiniPlayerView: View {
                 .modifier(FlipFace(angle: angle, isBack: true, reduceMotion: reduceMotion))
         }
         .frame(width: MiniPlayerMetric.width)
-        .frame(minHeight: MiniPlayerMetric.height, idealHeight: shownHeight,
-               maxHeight: MiniPlayerMetric.flippedMaxHeight, alignment: .top)
+        // Exactly the height the window is given: never a range, or the window can open at any
+        // height in it with nothing drawn below the content.
+        .frame(height: shownHeight, alignment: .top)
         .clipped()
         .background {
             ZStack {
@@ -50,7 +53,13 @@ struct MiniPlayerView: View {
         }
         .environment(\.colorScheme, .dark)
         .ignoresSafeArea(.container, edges: .top)
-        .background(MiniPlayerWindowConfigurator(model: model))
+        .background(MiniPlayerWindowConfigurator(model: model, contentHeight: shownHeight,
+                                                 animated: !reduceMotion) { height in
+            guard height == shownHeight else { return }
+            let done = afterResize
+            afterResize = nil
+            done?()
+        })
         .environment(\.artDataLoader, model.artLoader)
         // macOS may restore only the strip at launch: the model still needs a way to open the
         // big window, or "Back to full app" would have nothing to show.
@@ -141,10 +150,14 @@ struct MiniPlayerView: View {
 
     /// Sizes the window's content to `height`, top edge fixed; at once with Reduce Motion.
     private func resize(to height: CGFloat, then done: @escaping @MainActor () -> Void) {
+        // The configurator resizes the window when `shownHeight` changes and reports back.
+        guard height != shownHeight, model.miniWindow != nil else {
+            shownHeight = height
+            done()
+            return
+        }
+        afterResize = done
         shownHeight = height
-        guard let window = model.miniWindow else { done(); return }
-        MiniPlayerWindowConfigurator.animateHeight(to: height, of: window, animated: !reduceMotion,
-                                                   completion: done)
     }
 
     // MARK: Transport (the player bar's glyphs and calls, tighter)
