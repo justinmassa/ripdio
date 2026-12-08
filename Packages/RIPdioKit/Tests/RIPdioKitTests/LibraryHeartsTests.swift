@@ -9,6 +9,9 @@ private actor HeartsAPI: LibraryAPI {
     private(set) var checks: [[String]] = []
     var answer = false
     var reportedTotal: Int?
+    /// Null rows Spotify counts after the last song (dropped by `Page`).
+    var nullRows = 0
+    private(set) var trackCalls = 0
     private var hold: AsyncStream<Void>?
     private var release: AsyncStream<Void>.Continuation?
     private var heldSignal: AsyncStream<Void>.Continuation?
@@ -18,6 +21,7 @@ private actor HeartsAPI: LibraryAPI {
     func setAnswer(_ v: Bool) { answer = v }
     func set(tracks: [SavedTrack]) { self.tracks = tracks }
     func set(reportedTotal: Int?) { self.reportedTotal = reportedTotal }
+    func set(nullRows: Int) { self.nullRows = nullRows }
     /// The next savedTracks call waits until `releaseTracks()`; the stream yields once it waits.
     func holdNextTracks() -> AsyncStream<Void> {
         let (h, c) = AsyncStream<Void>.makeStream(); hold = h; release = c
@@ -38,7 +42,13 @@ private actor HeartsAPI: LibraryAPI {
             heldSignal?.yield(); heldSignal?.finish()
             for await _ in h { break }
         }
+        trackCalls += 1
         let p = page(tracks, offset)
+        if nullRows > 0 {
+            let last = p.next == nil
+            return Page(items: p.items, next: p.next, total: tracks.count + nullRows,
+                        rows: p.items.count + (last ? nullRows : 0))
+        }
         return reportedTotal.map { Page(items: p.items, next: p.next, total: $0) } ?? p
     }
     func followedArtists(after: String?) async throws -> Page<Artist> { Page(items: [], next: nil, total: 0) }
@@ -176,6 +186,72 @@ private func uris(_ n: Int, prefix: String = "u") -> [String] { (0..<n).map { "s
         #expect(!s.tracks.contains { $0.uri == t.uri })
         #expect(!s.isSaved(t.uri) && s.isSavedKnown(t.uri))
         await s.checkSaved([t.uri])
+        #expect(await api.checks.isEmpty)
+    }
+    // MARK: Request budget fix wave (I1)
+
+    /// While Liked Songs is incomplete, a song is asked about once per sync, not once per play.
+    @Test func incompleteListAsksAboutASongOncePerSync() async {
+        let api = HeartsAPI(tracks: [liked("a")])
+        await api.set(reportedTotal: 5)  // Spotify counts more than it returns: stays incomplete
+        let s = LibraryStore(api: api)
+        await s.refresh()
+        #expect(!s.tracksComplete)
+        await s.checkSaved(["spotify:track:x"])
+        await s.checkSaved(["spotify:track:x"])
+        #expect(await api.checks.count == 1)
+        #expect(s.isSavedKnown("spotify:track:x"))
+        // The next sync forgets the answer, so a song liked on the phone meanwhile heals.
+        await s.refresh()
+        #expect(!s.tracksComplete)
+        await s.checkSaved(["spotify:track:x"])
+        #expect(await api.checks.count == 2)
+    }
+
+    /// A heart toggled here is an answer too: the player bar doesn't ask about it again.
+    @Test func aToggleCountsAsChecked() async {
+        let (s, api) = await store(synced: false)
+        await s.toggleSaved(uri: "spotify:track:mine")
+        await s.checkSaved(["spotify:track:mine"])
+        #expect(await api.checks.isEmpty)
+    }
+
+    /// A whole read that finished but doesn't cover Spotify's count is still stamped: the next
+    /// sync the same day costs one request, not another whole read.
+    @Test func aFinishedReadThatFallsShortIsNotRepeatedTheSameDay() async {
+        let api = HeartsAPI(tracks: (0..<120).map { liked("t\($0)") })
+        await api.set(reportedTotal: 125)
+        let s = LibraryStore(api: api)
+        await s.refresh()
+        #expect(await api.trackCalls == 3)
+        #expect(!s.tracksComplete)
+        await s.refresh()
+        #expect(await api.trackCalls == 4)
+    }
+
+    /// Spotify's total counts null rows that `Page` drops: the list is still complete, on later
+    /// incremental syncs and after a relaunch.
+    @Test func nullRowsDontLeaveLikedSongsIncomplete() async {
+        let clock = Clock()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ripdio-nulls-\(UUID().uuidString)")
+        let disk = LibraryDiskStore(directory: dir)
+        let api = HeartsAPI(tracks: ["a", "b"].map(liked))
+        await api.set(nullRows: 1)
+        let s = LibraryStore(api: api, disk: disk, now: { clock.date })
+        s.restore(userID: "me")
+        await s.refresh()
+        #expect(s.tracksComplete)
+        clock.date += 4 * 3600
+        await s.refresh()
+        #expect(await api.trackCalls == 2)  // incremental: one page
+        #expect(s.tracksComplete)
+        disk.flush()
+        let again = LibraryStore(api: api, disk: disk, now: { clock.date })
+        again.restore(userID: "me")
+        await again.refresh()
+        #expect(await api.trackCalls == 3)
+        #expect(again.tracksComplete)
+        await again.checkSaved(["spotify:track:x"])
         #expect(await api.checks.isEmpty)
     }
 }

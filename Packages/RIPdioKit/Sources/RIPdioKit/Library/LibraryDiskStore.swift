@@ -19,13 +19,16 @@ public struct LibraryDiskSnapshot: Codable, Sendable, Equatable {
     public var artistsFetchedAt: Date?
     /// "albums" / "tracks" → last full reload, for the once-a-day limit.
     public var fullReloadAt: [String: Date]
+    /// "albums" / "tracks" → null rows the last whole read skipped (Spotify's count includes
+    /// them). Optional so files written before it existed still load.
+    public var skippedRows: [String: Int]?
 
     public init(userID: String, albums: [SavedAlbum] = [], tracks: [SavedTrack] = [], artists: [Artist] = [],
                 playlists: [Playlist] = [], albumsComplete: Bool = false, tracksComplete: Bool = false,
-                artistsFetchedAt: Date? = nil, fullReloadAt: [String: Date] = [:]) {
+                artistsFetchedAt: Date? = nil, fullReloadAt: [String: Date] = [:], skippedRows: [String: Int]? = nil) {
         self.userID = userID; self.albums = albums; self.tracks = tracks; self.artists = artists
         self.playlists = playlists; self.albumsComplete = albumsComplete; self.tracksComplete = tracksComplete
-        self.artistsFetchedAt = artistsFetchedAt; self.fullReloadAt = fullReloadAt
+        self.artistsFetchedAt = artistsFetchedAt; self.fullReloadAt = fullReloadAt; self.skippedRows = skippedRows
     }
 }
 

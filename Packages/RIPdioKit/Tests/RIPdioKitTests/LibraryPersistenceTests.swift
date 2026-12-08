@@ -174,8 +174,12 @@ private final class TestClock: @unchecked Sendable {
         await api.set(tracks: s.tracks.filter { $0.track.id != "t60" && $0.track.id != "t70" })
         await lib.refresh()
         #expect(await api.count("tracks") == 1)
-        // Known to be out of step until tomorrow's reload, so hearts don't trust it.
-        #expect(!lib.tracksComplete)
+        // Only a removal: the list still holds every liked song (t70's heart stays until
+        // tomorrow's reload), so a song not in it is still not liked and needs no check.
+        #expect(lib.tracksComplete)
+        #expect(lib.isSaved("spotify:track:t70"))
+        await lib.checkSaved(["spotify:track:elsewhere"])
+        #expect(await api.count("isSaved") == 0)
 
         await api.resetCalls()
         clock.advance(hours: 21)
@@ -420,5 +424,53 @@ private final class TestClock: @unchecked Sendable {
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("library"), withIntermediateDirectories: true)
         try Data("not json".utf8).write(to: dir.appendingPathComponent("library/snapshot.json"))
         #expect(disk.load(userID: "me") == nil)
+    }
+    // MARK: Request budget fix wave (I2)
+
+    /// A first load that fails on page 2 isn't stamped as the day's whole reload: the next sync
+    /// (the same day) reads the whole list again and ends complete. The error stays on screen
+    /// while that retry runs, and a clean sync clears it.
+    @Test func interruptedFirstLoadRetriesWholeTheSameDay() async throws {
+        let api = CountingLibraryAPI(tracks: (0..<120).map { savedTrack("t\($0)") })
+        await api.set(failTracksOnCall: 2)
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()
+        #expect(lib.tracks.count == 50)
+        #expect(!lib.tracksComplete)
+        #expect(lib.loadError != nil)
+        let saved = disk.load(userID: "me")
+        #expect(saved?.tracksComplete == false)
+        #expect(saved?.fullReloadAt["tracks"] == nil)
+
+        let held = await api.holdNextTracks()
+        let retry = Task { await lib.refresh() }
+        for await _ in held { break }
+        #expect(lib.loadError != nil)
+        await api.releaseTracks()
+        await retry.value
+        #expect(lib.tracks.count == 120)
+        #expect(lib.tracksComplete)
+        #expect(lib.loadError == nil)
+        #expect(disk.load(userID: "me")?.tracksComplete == true)
+    }
+
+    /// The same after a relaunch: the partial copy on disk is marked incomplete and unstamped.
+    @Test func interruptedFirstLoadRetriesWholeAfterRelaunch() async throws {
+        let api = CountingLibraryAPI(tracks: (0..<120).map { savedTrack("t\($0)") })
+        await api.set(failTracksOnCall: 2)
+        let first = store(api)
+        first.restore(userID: "me")
+        await first.refresh()
+        #expect(!first.tracksComplete)
+        disk.flush()
+
+        let lib = store(api)
+        lib.restore(userID: "me")
+        #expect(lib.tracks.count == 50 && !lib.tracksComplete)
+        await lib.refresh()
+        #expect(lib.tracks.count == 120)
+        #expect(lib.tracksComplete)
+        #expect(lib.loadError == nil)
     }
 }

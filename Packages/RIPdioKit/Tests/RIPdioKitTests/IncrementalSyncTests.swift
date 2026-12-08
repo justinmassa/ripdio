@@ -101,4 +101,54 @@ private func key(_ s: SavedTrack) -> String { "\(s.track.uri)|\(s.addedAt)" }
         #expect(r.items == [spotifys] + known)
         #expect(!r.needsFullReload)
     }
+    // MARK: Null rows
+
+    /// Spotify counts a null row (an unavailable song) in `total` and in its offsets, but `Page`
+    /// drops it: the next page starts after it, and the whole read still covers the count.
+    @Test func nullRowsCountTowardOffsetAndTotal() async throws {
+        let real = (0..<59).map { savedTrack("r\($0)") }
+        let raw: [SavedTrack?] = Array(real.prefix(10)) + [nil] + Array(real.dropFirst(10))
+        let list = NullPagedList(raw)
+        let r = try await IncrementalSync.merge(known: [], key: key) { try list.fetch($0) }
+        #expect(list.offsets == [0, 50])
+        #expect(r.items == real)
+        #expect(r.skipped == 1)
+        #expect(!r.needsFullReload)
+    }
+
+    /// An incremental read compares the merged rows plus the nulls the last whole read skipped.
+    @Test func knownSkippedRowsKeepAnIncrementalReadInStep() async throws {
+        let real = (0..<59).map { savedTrack("r\($0)") }
+        let raw: [SavedTrack?] = Array(real.prefix(10)) + [nil] + Array(real.dropFirst(10))
+        let list = NullPagedList(raw)
+        let r = try await IncrementalSync.merge(known: real, knownSkipped: 1, key: key) { try list.fetch($0) }
+        #expect(r.requests == 1)
+        #expect(!r.needsFullReload)
+        let without = try await IncrementalSync.merge(known: real, key: key) { try list.fetch($0) }
+        #expect(without.needsFullReload)
+    }
+
+    @Test func pageDecodeCountsNullRows() throws {
+        let json = #"{"items":[null,{"id":"x","name":"X","uri":"spotify:artist:x","images":[],"genres":[]}],"total":2,"next":null}"#
+        let page = try SpotifyAPI.decoder.decode(Page<Artist>.self, from: Data(json.utf8))
+        #expect(page.items.count == 1)
+        #expect(page.rows == 2)
+        #expect(Page(items: page.items, next: nil, total: 1).rows == 1)
+    }
+}
+
+/// A newest-first list whose raw rows include nulls, as Spotify sends them, 50 a page.
+@MainActor
+private final class NullPagedList {
+    let raw: [SavedTrack?]
+    private(set) var offsets: [Int] = []
+    init(_ raw: [SavedTrack?]) { self.raw = raw }
+
+    func fetch(_ offset: Int) throws -> Page<SavedTrack> {
+        offsets.append(offset)
+        let slice = Array(raw.dropFirst(offset).prefix(50))
+        let more = offset + slice.count < raw.count
+        return Page(items: slice.compactMap { $0 }, next: more ? URL(string: "https://x/next") : nil,
+                    total: raw.count, rows: slice.count)
+    }
 }

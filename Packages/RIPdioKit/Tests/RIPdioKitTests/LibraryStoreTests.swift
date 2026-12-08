@@ -165,9 +165,10 @@ actor FakeLibraryAPI: LibraryAPI {
         await api.releaseCheck()
         await first.value
         #expect(await api.isSavedCalls == 1)
-        // Once answered, a later check asks again (the song may have been saved elsewhere).
+        // Once answered, it isn't asked again until the next sync (which forgets the answer, so a
+        // song saved elsewhere heals then: LibraryHeartsTests.incompleteListAsksAboutASongOncePerSync).
         await s.checkSaved(["spotify:track:1"])
-        #expect(await api.isSavedCalls == 2)
+        #expect(await api.isSavedCalls == 1)
     }
 
     /// Signing out while a check is out: the next library asks about the song again.

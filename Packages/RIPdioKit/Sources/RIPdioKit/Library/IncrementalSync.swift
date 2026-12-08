@@ -17,6 +17,9 @@ enum IncrementalSync {
         var requests: Int
         /// Page one's `total`, when Spotify gave one.
         var total: Int?
+        /// Null rows Spotify counted but `Page` dropped: in a whole read, all of them; in an
+        /// incremental one, `knownSkipped` plus those on pages read through.
+        var skipped: Int = 0
     }
 
     /// Fetches newest-first pages until an item whose key is in `known` appears; returns new + known.
@@ -27,7 +30,9 @@ enum IncrementalSync {
     ///   - identity: when given, merged items with the same identity keep only the first (newest):
     ///     an item saved in the app is kept with a local date until Spotify's copy arrives.
     ///   - progress: during a whole-list read, everything fetched so far after each page.
-    static func merge<T: Codable & Sendable>(known: [T], key: (T) -> String,
+    ///   - knownSkipped: null rows the last whole read skipped, which `known` lacks but Spotify's
+    ///     `total` still counts.
+    static func merge<T: Codable & Sendable>(known: [T], knownSkipped: Int = 0, key: (T) -> String,
                                              identity: ((T) -> String)? = nil,
                                              progress: (([T]) -> Void)? = nil,
                                              fetch: (Int) async throws -> Page<T>) async throws -> Result<T> {
@@ -37,6 +42,7 @@ enum IncrementalSync {
         var requests = 0
         var metKnown = false
         var offset = 0
+        var skipped = 0
         while true {
             let page = try await fetch(offset)
             requests += 1
@@ -45,17 +51,23 @@ enum IncrementalSync {
                 if knownKeys.contains(key(item)) { metKnown = true; break }
                 fresh.append(item)
             }
+            // Where a page's nulls sat is unknown, so only pages read through count theirs. A new
+            // null above a known item reads as a mismatch: a whole reload, which counts it.
             if metKnown { break }
+            skipped += max(page.rows - page.items.count, 0)
             if knownKeys.isEmpty { progress?(fresh) }
-            offset += page.items.count
-            if page.next == nil || page.items.isEmpty { break }
+            // Spotify's offsets count null rows too.
+            offset += page.rows
+            if page.next == nil || page.rows == 0 { break }
         }
         var items = metKnown ? fresh + known : fresh
+        if metKnown { skipped += knownSkipped }
         if let identity {
             var seen = Set<String>()
             items = items.filter { seen.insert(identity($0)).inserted }
         }
         return Result(items: items, complete: true,
-                      needsFullReload: (total ?? items.count) != items.count, requests: requests, total: total)
+                      needsFullReload: (total ?? items.count + skipped) != items.count + skipped,
+                      requests: requests, total: total, skipped: skipped)
     }
 }

@@ -1,5 +1,8 @@
 import Foundation
 import Observation
+import os
+
+let libraryLog = Logger(subsystem: "app.ripdio", category: "library")
 
 /// The Spotify calls `LibraryStore` needs, so tests can supply a fake.
 public protocol LibraryAPI: Sendable {
@@ -45,8 +48,9 @@ public final class LibraryStore {
     public private(set) var albumsComplete = false
     /// Set when a save or unsave fails (after the heart is put back). The UI clears it.
     public var lastError: UserFacingError?
-    /// Set when a library load stops early (whatever loaded stays on screen). Cleared when the
-    /// next refresh starts; the UI may also dismiss it.
+    /// Set when a library load stops early (whatever loaded stays on screen). Stays while the
+    /// next refresh runs and is cleared once a refresh ends with nothing failing; the UI may also
+    /// dismiss it.
     public var loadError: UserFacingError?
 
     /// Every URI known to be in the library (albums, tracks), for hearts.
@@ -56,7 +60,13 @@ public final class LibraryStore {
     @ObservationIgnored private var albumRows: [SavedAlbum] = []
     @ObservationIgnored private var trackRows: [SavedTrack] = []
     @ObservationIgnored private var artistsFetchedAt: Date?
+    /// When each list was last read whole, to the end. A read that failed partway sets nothing,
+    /// so the next sync tries again.
     @ObservationIgnored private var fullReloadAt: [String: Date] = [:]
+    /// Null rows the last whole read of each list skipped: Spotify's `total` counts them.
+    @ObservationIgnored private var skippedRows: [String: Int] = [:]
+    /// Something in the refresh running now failed (its error is in `loadError`).
+    @ObservationIgnored private var refreshFailed = false
     @ObservationIgnored private var editCount = 0
     /// When (by `editCount`) each URI's heart was last toggled or answered by Spotify here, so a
     /// sync that started earlier does not overrule it.
@@ -81,6 +91,10 @@ public final class LibraryStore {
     @ObservationIgnored private var known: Set<String> = []
     /// URIs in the saved albums and Liked Songs lists themselves: their state needs no check.
     @ObservationIgnored private var listed: Set<String> = []
+    /// URIs Spotify answered for (or the user toggled) since their list last synced: not asked
+    /// again until the next sync, so an incomplete list costs one check per song, not per play.
+    /// A sync forgets them, so a heart changed on the phone heals at the next check.
+    @ObservationIgnored private var checkedSinceSync: Set<String> = []
 
     /// When the library group's daily allowance comes back, from the app's quota record.
     @ObservationIgnored private let quotaBlockedUntil: @Sendable () -> Date?
@@ -143,6 +157,7 @@ public final class LibraryStore {
         tracksComplete = s.tracksComplete
         artistsFetchedAt = s.artistsFetchedAt
         fullReloadAt = s.fullReloadAt
+        skippedRows = s.skippedRows ?? [:]
     }
 
     /// Writes the library for the user it belongs to; nothing before `restore` names them.
@@ -152,7 +167,8 @@ public final class LibraryStore {
             try disk.save(LibraryDiskSnapshot(
                 userID: userID, albums: albumRows, tracks: trackRows, artists: artists, playlists: playlists,
                 albumsComplete: albumsComplete, tracksComplete: tracksComplete,
-                artistsFetchedAt: artistsFetchedAt, fullReloadAt: fullReloadAt))
+                artistsFetchedAt: artistsFetchedAt, fullReloadAt: fullReloadAt,
+                skippedRows: skippedRows.isEmpty ? nil : skippedRows))
         } catch {
             libraryDiskLog.error("Couldn't save the library: \(error.localizedDescription, privacy: .public)")
         }
@@ -175,9 +191,9 @@ public final class LibraryStore {
         albums = []; tracks = []; artists = []; playlists = []
         albumRows = []; trackRows = []
         albumsComplete = false; tracksComplete = false
-        artistsFetchedAt = nil; fullReloadAt = [:]
+        artistsFetchedAt = nil; fullReloadAt = [:]; skippedRows = [:]; refreshFailed = false
         saved = []; addedAt = [:]; searchKey = [:]; artistKey = [:]; nameKey = [:]
-        checking.removeAll(); known.removeAll(); listed.removeAll()
+        checking.removeAll(); known.removeAll(); listed.removeAll(); checkedSinceSync.removeAll()
         albumEdits = [:]; trackEdits = [:]; touched = [:]
         userID = nil
         lastRefresh = nil
@@ -203,14 +219,17 @@ public final class LibraryStore {
         let gen = generation
         lastRefresh = .now
         isLoading = true
-        loadError = nil
+        refreshFailed = false
         defer { if gen == generation { isLoading = false } }
         async let a: Void = syncAlbums(gen)
         async let t: Void = syncTracks(gen)
         async let r: Void = loadArtists(gen)
         async let p: Void = loadPlaylists(gen)
         _ = await (a, t, r, p)
-        if gen == generation { persist() }
+        guard gen == generation else { return }
+        // The last error stays on screen until a refresh gets through with nothing failing.
+        if !refreshFailed { loadError = nil }
+        persist()
     }
 
     private func syncAlbums(_ gen: Int) async {
@@ -223,6 +242,7 @@ public final class LibraryStore {
         if let rows = outcome.rows {
             applyAlbums(rows, since: since)
             albumEdits = albumEdits.filter { $0.value.stamp > since }
+            forgetChecks(prefix: "spotify:album:", since: since)
         }
         albumsComplete = outcome.complete
         if outcome.complete, outcome.rows != nil { dropUnlistedAnswers(prefix: "spotify:album:", since: since) }
@@ -238,6 +258,7 @@ public final class LibraryStore {
         if let rows = outcome.rows {
             applyTracks(rows, since: since)
             trackEdits = trackEdits.filter { $0.value.stamp > since }
+            forgetChecks(prefix: "spotify:track:", since: since)
         }
         tracksComplete = outcome.complete
         if outcome.complete, outcome.rows != nil { dropUnlistedAnswers(prefix: "spotify:track:", since: since) }
@@ -249,6 +270,12 @@ public final class LibraryStore {
         for uri in saved where uri.hasPrefix(prefix) && !listed.contains(uri) && (touched[uri] ?? 0) <= since {
             saved.remove(uri)
         }
+    }
+
+    /// After a list synced, its songs or albums may be asked about again (answers given after
+    /// the sync started are kept).
+    private func forgetChecks(prefix: String, since: Int) {
+        checkedSinceSync = checkedSinceSync.filter { !$0.hasPrefix(prefix) || (touched[$0] ?? 0) > since }
     }
 
     // MARK: Heart edits during a sync
@@ -297,9 +324,12 @@ public final class LibraryStore {
 
     /// One newest-first list. Empty: read whole, shown page by page. Otherwise only what was added
     /// since; read whole again when the count disagrees with Spotify's or an earlier read stopped
-    /// short, if no whole read happened in the last day. Returns nil when signed out meanwhile;
-    /// `rows` nil keeps the current rows (a failure: whatever had arrived stays, marked incomplete
-    /// unless only an incremental read failed).
+    /// short, if no whole read finished in the last day. A count that only went down (a song
+    /// un-liked elsewhere) keeps a complete list complete when that reload has to wait: every
+    /// liked song is still listed, and the stale heart clears at tomorrow's reload. Returns nil
+    /// when signed out meanwhile; `rows` nil keeps the current rows (a failure: whatever had
+    /// arrived stays, marked incomplete unless only an incremental read failed; no whole-read
+    /// stamp is set, so the next sync reads the list again).
     private func sync<T: Codable & Sendable>(
         _ list: String, _ gen: Int, rows: [T], complete: Bool,
         key: (T) -> String, identity: @escaping (T) -> String,
@@ -309,34 +339,57 @@ public final class LibraryStore {
         var stage = rows.isEmpty ? "full" : "incremental"
         do {
             if rows.isEmpty {
-                fullReloadAt[list] = now()
                 let r = try await IncrementalSync.merge(
                     known: [], key: key, identity: identity,
                     progress: { [weak self] in if gen == self?.generation { show($0) } }, fetch: fetch)
                 guard gen == generation else { return nil }
-                return (r.items, covers(r))
+                return finishWhole(list, r)
             }
-            let r = try await IncrementalSync.merge(known: rows, key: key, identity: identity, fetch: fetch)
+            let r = try await IncrementalSync.merge(known: rows, knownSkipped: skippedRows[list] ?? 0,
+                                                    key: key, identity: identity, fetch: fetch)
             guard gen == generation else { return nil }
             if r.needsFullReload || !complete {
-                guard fullReloadAllowed(list) else { return (r.items, false) }
+                guard fullReloadAllowed(list) else {
+                    // Removals only (Spotify counts no more than the merged list): still complete.
+                    let stillComplete = complete && covers(r)
+                    if !stillComplete { logIncomplete(list, r, why: "whole reload waits for tomorrow") }
+                    return (r.items, stillComplete)
+                }
                 stage = "full"
-                fullReloadAt[list] = now()
                 let whole = try await IncrementalSync.merge(known: [], key: key, identity: identity, fetch: fetch)
                 guard gen == generation else { return nil }
-                return (whole.items, covers(whole))
+                return finishWhole(list, whole)
             }
             return (r.items, true)
         } catch {
             guard gen == generation else { return nil }
             report(error)
+            if stage == "full" { libraryLog.info("\(list, privacy: .public) whole read stopped partway; left incomplete") }
             return (nil, stage == "incremental" ? complete : false)
         }
     }
 
-    /// A whole read is complete only if it holds at least what Spotify's page one counted: a
-    /// spurious empty page must not mark a real library empty.
-    private func covers<T>(_ r: IncrementalSync.Result<T>) -> Bool { r.items.count >= (r.total ?? 0) }
+    /// A whole read reached the end: stamped (even when it falls short of Spotify's count, so a
+    /// list that never matches isn't read whole at every sync), with the null rows it skipped.
+    private func finishWhole<T>(_ list: String, _ r: IncrementalSync.Result<T>) -> (rows: [T]?, complete: Bool) {
+        fullReloadAt[list] = now()
+        skippedRows[list] = r.skipped
+        let complete = covers(r)
+        if !complete { logIncomplete(list, r, why: "whole read falls short of Spotify's count") }
+        return (r.items, complete)
+    }
+
+    /// A read is complete only if it holds at least what Spotify's page one counted (null rows
+    /// included): a spurious empty page must not mark a real library empty.
+    private func covers<T>(_ r: IncrementalSync.Result<T>) -> Bool { r.items.count + r.skipped >= (r.total ?? 0) }
+
+    /// Counts only, never names: an incomplete list costs heart checks, so it should be visible.
+    private func logIncomplete<T>(_ list: String, _ r: IncrementalSync.Result<T>, why: String) {
+        libraryLog.info("""
+            \(list, privacy: .public) incomplete (\(why, privacy: .public)): \(r.items.count) rows + \
+            \(r.skipped) skipped, Spotify counts \(r.total ?? -1)
+            """)
+    }
 
     private func loadArtists(_ gen: Int) async {
         if let at = artistsFetchedAt {
@@ -367,8 +420,8 @@ public final class LibraryStore {
             else { return }
             fresh += page.items
             if progressive { playlists = fresh }
-            offset += page.items.count
-            if page.next == nil || page.items.isEmpty { break }
+            offset += page.rows  // Spotify's offsets count null rows too
+            if page.next == nil || page.rows == 0 { break }
         }
         playlists = fresh
     }
@@ -415,8 +468,10 @@ public final class LibraryStore {
         }
     }
 
+    /// The first failure of a refresh replaces whatever error was showing.
     private func report(_ error: Error) {
-        guard !Self.isCancellation(error), loadError == nil else { return }
+        guard !Self.isCancellation(error), !refreshFailed else { return }
+        refreshFailed = true
         loadError = quotaError(error, .library) ?? UserFacingError(error, fallback: "Couldn't load your library. Check your connection.")
     }
 
@@ -430,8 +485,9 @@ public final class LibraryStore {
         // Songs already being checked (the player bar and the mini player ask about the same
         // song at once) aren't asked about twice.
         // Songs and albums the local library already answers for aren't asked about at all, and
-        // the rest go out at most 40 to a request.
-        let uris = uris.filter { !checking.contains($0) && !libraryAnswers($0) }
+        // the rest go out at most 40 to a request. One answered since its list last synced isn't
+        // asked again (the player bar asks at every song change).
+        let uris = uris.filter { !checking.contains($0) && !libraryAnswers($0) && !checkedSinceSync.contains($0) }
         guard !uris.isEmpty else { return }
         // Blocked: the heart's tooltip says why, so every song change doesn't raise the error again.
         if refreshBlock() { return }
@@ -447,7 +503,7 @@ public final class LibraryStore {
             guard gen == generation else { return }
             for (uri, on) in zip(batch, flags) {
                 if on { saved.insert(uri) } else { saved.remove(uri) }
-                known.insert(uri)
+                known.insert(uri); checkedSinceSync.insert(uri)
                 editCount += 1; touched[uri] = editCount
             }
         }
@@ -540,7 +596,7 @@ public final class LibraryStore {
 
     private func setSavedLocally(_ uri: String, _ on: Bool) {
         if on { saved.insert(uri) } else { saved.remove(uri) }
-        known.insert(uri)
+        known.insert(uri); checkedSinceSync.insert(uri)
         editCount += 1; touched[uri] = editCount
     }
 

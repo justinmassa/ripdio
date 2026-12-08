@@ -263,9 +263,13 @@ public struct Page<T: Codable & Sendable>: Codable, Sendable {
     public let total: Int
     /// Cursor for `GET /me/following` (cursor-paged, not offset-paged).
     public let cursorAfter: String?
+    /// Rows Spotify sent on this page, null ones included. `items` drops nulls, but Spotify's
+    /// `total` and offsets count them, so paging and completeness use this.
+    public let rows: Int
 
-    public init(items: [T], next: URL?, total: Int, cursorAfter: String? = nil) {
+    public init(items: [T], next: URL?, total: Int, cursorAfter: String? = nil, rows: Int? = nil) {
         self.items = items; self.next = next; self.total = total; self.cursorAfter = cursorAfter
+        self.rows = rows ?? items.count
     }
 
     private enum CodingKeys: String, CodingKey { case items, next, total, cursors, cursorAfter }
@@ -274,7 +278,9 @@ public struct Page<T: Codable & Sendable>: Codable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         // Search results can contain null entries (playlists especially); a malformed non-null entry still throws.
-        items = try c.decode([T?].self, forKey: .items).compactMap { $0 }
+        let raw = try c.decode([T?].self, forKey: .items)
+        rows = raw.count
+        items = raw.compactMap { $0 }
         next = try c.decodeIfPresent(URL.self, forKey: .next)
         total = try c.decodeIfPresent(Int.self, forKey: .total) ?? items.count
         cursorAfter = try c.decodeIfPresent(String.self, forKey: .cursorAfter)
