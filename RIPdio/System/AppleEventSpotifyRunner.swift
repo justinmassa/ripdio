@@ -51,6 +51,9 @@ final class AppleEventSpotifyRunner: SpotifyScripting, @unchecked Sendable {
                     self.compiled[source] = made
                     script = made
                 }
+                // `tell application "Spotify"` would open Spotify (visibly) if it quit while this
+                // script waited its turn. Check again right before sending.
+                guard self.isRunning() else { return continuation.resume(throwing: SpotifyScriptError.notRunning) }
                 var runError: NSDictionary?
                 let result = script.executeAndReturnError(&runError)
                 if let runError { return continuation.resume(throwing: Self.error(runError)) }

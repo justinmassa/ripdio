@@ -48,7 +48,9 @@ final class FakeScriptRunner: SpotifyScripting, @unchecked Sendable {
     }
 
     func permission(askIfNeeded: Bool) async -> AutomationPermission {
-        lock.withLock {
+        // Suspends like the real prompt, so a second caller can arrive while the first waits.
+        for _ in 0..<5 { await Task.yield() }
+        return lock.withLock {
             _permissionAsks.append(askIfNeeded)
             _events.append("permission \(askIfNeeded)")
             return _permissionAnswer

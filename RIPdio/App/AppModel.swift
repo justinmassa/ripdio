@@ -585,13 +585,16 @@ final class AppModel {
             blurSource = nil
             return
         }
-        guard blurKey != album.id else { return }
-        blurKey = album.id
+        // A song read from the Spotify app over AppleScript has no album ID: key on the cover.
+        let key = Self.blurKey(album)
+        guard blurKey != key else { return }
+        blurKey = key
         let coverURL = album.images.first.flatMap { URL(string: $0.url) }
         let cache = artCache
         // A track's album has no UPC; the full album does, and the UPC lookup matches best.
-        let upc = (try? await api.album(id: album.id))?.upc
-        guard blurKey == album.id else { return }
+        // Without an album ID there is nothing to look up (and no request is sent).
+        let upc = album.id.isEmpty ? nil : (try? await api.album(id: album.id))?.upc
+        guard blurKey == key else { return }
         let source = await blurArt.blurSource(upc: upc,
                                               artist: track.artists.first?.name ?? "",
                                               album: album.name) {
@@ -599,6 +602,12 @@ final class AppModel {
                   let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
             return CGImageSourceCreateImageAtIndex(src, 0, nil)
         }
-        if blurKey == album.id { blurSource = source }
+        if blurKey == key { blurSource = source }
+    }
+
+    /// The album ID, or the cover URL (then the album name) when there is no ID.
+    static func blurKey(_ album: AlbumRef) -> String {
+        if !album.id.isEmpty { return album.id }
+        return album.images.first?.url ?? album.name
     }
 }

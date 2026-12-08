@@ -58,7 +58,7 @@ struct MainWindow: View {
         .task { model.start() }
         .task(id: model.searchText) { await suggestions.update(model.searchText, catalog: model.catalog) }
         .onChange(of: model.route) { model.actionMenu = nil }
-        .task(id: model.coordinator.nowPlaying?.album?.id) {
+        .task(id: model.coordinator.nowPlaying?.album.map(AppModel.blurKey)) {
             await model.refreshBlur(for: model.coordinator.nowPlaying)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

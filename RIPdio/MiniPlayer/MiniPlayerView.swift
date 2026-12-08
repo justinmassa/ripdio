@@ -57,7 +57,7 @@ struct MiniPlayerView: View {
         .onAppear { model.stripViewAppeared(openWindow) }
         // Idempotent: the strip doesn't rely on the hidden big window's view tree being updated.
         .task { model.start() }
-        .task(id: coordinator.nowPlaying?.album?.id) {
+        .task(id: coordinator.nowPlaying?.album.map(AppModel.blurKey)) {
             await model.refreshBlur(for: coordinator.nowPlaying)
         }
         // The current item's song names, only while Up next shows (never cleared from here: now
