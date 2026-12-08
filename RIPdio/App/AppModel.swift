@@ -3,6 +3,7 @@ import CoreGraphics
 import ImageIO
 import Observation
 import RIPdioKit
+import SwiftUI
 
 @MainActor @Observable
 final class AppModel {
@@ -61,6 +62,16 @@ final class AppModel {
     var autoPlay: Bool { didSet { var s = Settings(); s.autoPlay = autoPlay } }
     /// True while a station's first songs are being found.
     var isBuildingStation = false
+    /// Mini player mode: the strip shows in place of the big window. Remembered across quits
+    /// (`MiniPlayerModeStore`); never read or written by the DEBUG preview.
+    private(set) var isMiniPlayer: Bool { didSet { if !isPreview { miniStore.isMini = isMiniPlayer } } }
+    /// Settings switch: the strip stays on top of other windows (on by default).
+    var miniPlayerFloats: Bool {
+        didSet {
+            if !isPreview { miniStore.floats = miniPlayerFloats }
+            miniWindow?.level = miniPlayerFloats ? .floating : .normal
+        }
+    }
 
     @ObservationIgnored let artLoader: ArtDataLoader
     @ObservationIgnored private let engine: any PlaybackEngine
@@ -81,6 +92,18 @@ final class AppModel {
     /// The first library load; discovery waits on it so saved albums and followed artists are known.
     @ObservationIgnored var libraryLoad: Task<Void, Never>?
     @ObservationIgnored var stationTask: Task<Void, Never>?
+    @ObservationIgnored private let miniStore = MiniPlayerModeStore(defaults: .standard)
+    /// The big window, kept alive (ordered out, never closed) while the strip shows, so its frame
+    /// and page survive.
+    @ObservationIgnored private(set) weak var mainWindow: NSWindow?
+    @ObservationIgnored private(set) weak var miniWindow: NSWindow?
+    /// SwiftUI's `openWindow`, handed over by the main window's view (the model can't reach it).
+    @ObservationIgnored var openWindowAction: OpenWindowAction?
+    /// The next strip to appear comes up without becoming key (the launch restore).
+    @ObservationIgnored private(set) var miniOpensQuietly = false
+    @ObservationIgnored private var launchRestoreDone = false
+    /// Set when the app starts quitting: windows closing after that don't change the mode.
+    @ObservationIgnored var isTerminating = false
 
     init(api: SpotifyAPI, catalog: (any CatalogAPI)? = nil, engine: any PlaybackEngine,
                  coordinator: PlaybackCoordinator, tokens: SpotifyTokenSwitch, secrets: SecretStore,
@@ -107,6 +130,9 @@ final class AppModel {
         if CommandLine.arguments.contains("-RIPdioModern") { modern = true }
         #endif
         self.modernChrome = modern
+        let mini = MiniPlayerModeStore(defaults: .standard)
+        self.isMiniPlayer = preview ? false : mini.isMini
+        self.miniPlayerFloats = preview ? true : mini.floats
         self.engine = engine
         self.coordinator = coordinator
         self.tokens = tokens
@@ -197,7 +223,112 @@ final class AppModel {
     }
 
     func willTerminate() {
+        isTerminating = true
         coordinator.flush()
+    }
+
+    // MARK: - Mini player
+
+    /// ⌥⌘M, Window ▸ Mini Player, the player bar's icon: hides the big window and shows the strip.
+    /// Does nothing while the setup wizard is open (it lives in the big window).
+    func enterMiniPlayer() {
+        guard !showOnboarding else { return }
+        guard !isMiniPlayer else { showMiniWindow(activating: true); return }
+        isMiniPlayer = true
+        mainWindow?.orderOut(nil)
+        showMiniWindow(activating: true)
+    }
+
+    /// "Back to full app", the strip's close button, ⌥⌘M again: the big window comes back where
+    /// it was, on the page it was on, then the strip closes.
+    func exitMiniPlayer() {
+        guard isMiniPlayer else { return }
+        isMiniPlayer = false
+        // The big window shows first, so closing the strip never leaves RIPdio with no window.
+        if let mainWindow {
+            mainWindow.makeKeyAndOrderFront(nil)
+        } else {
+            openWindowAction?(id: "main")
+        }
+        NSApp.activate()
+        let strip = miniWindow
+        miniWindow = nil
+        strip?.close()
+    }
+
+    func toggleMiniPlayer() {
+        isMiniPlayer ? exitMiniPlayer() : enterMiniPlayer()
+    }
+
+    /// Shows the strip: makes it key when opened on purpose; on the launch restore (and the Dock
+    /// icon) it only orders front, so it never takes keyboard focus from another app.
+    func showMiniWindow(activating: Bool) {
+        if let miniWindow, miniWindow.isVisible || miniWindow.isMiniaturized {
+            if miniWindow.isMiniaturized { miniWindow.deminiaturize(nil) }
+            if activating { miniWindow.makeKeyAndOrderFront(nil) } else { miniWindow.orderFrontRegardless() }
+            return
+        }
+        miniOpensQuietly = !activating
+        openWindowAction?(id: "mini")
+    }
+
+    /// The big window's configurator reports its window. On the first launch in mini mode it is
+    /// hidden again and the strip opens in its place.
+    func attachMainWindow(_ window: NSWindow) {
+        mainWindow = window
+        restoreMiniPlayerIfNeeded()
+    }
+
+    /// Runs once, when both the big window and `openWindow` are known.
+    func restoreMiniPlayerIfNeeded() {
+        guard !launchRestoreDone, let window = mainWindow, openWindowAction != nil else { return }
+        launchRestoreDone = true
+        guard isMiniPlayer else { return }
+        // The setup wizard lives in the big window: never hide it behind the strip.
+        guard !showOnboarding else { isMiniPlayer = false; return }
+        // SwiftUI shows (and keys) the big window itself after this; hide it now and again on the
+        // next turn, transparent in between so it doesn't flash.
+        window.alphaValue = 0
+        window.orderOut(nil)
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let window else { return }
+            if self?.isMiniPlayer == true { window.orderOut(nil) }
+            window.alphaValue = 1
+        }
+        showMiniWindow(activating: false)
+    }
+
+    /// The strip's configurator reports its window. A strip the system brought back while RIPdio
+    /// isn't in mini mode (window restoration) is closed.
+    func attachMiniWindow(_ window: NSWindow) -> Bool {
+        guard isMiniPlayer else {
+            DispatchQueue.main.async { window.close() }
+            return false
+        }
+        miniWindow = window
+        return true
+    }
+
+    /// Takes the quiet-open request for the strip that is appearing now.
+    func consumeMiniOpensQuietly() -> Bool {
+        defer { miniOpensQuietly = false }
+        return miniOpensQuietly
+    }
+
+    /// The strip is closing. From its close button (or ⌘W) that means back to the full app; when
+    /// RIPdio is quitting, the mode is left as it was so the next launch comes back the same way.
+    func miniWindowWillClose(_ window: NSWindow) {
+        if miniWindow === window { miniWindow = nil }
+        guard !isTerminating, isMiniPlayer else { return }
+        exitMiniPlayer()
+    }
+
+    /// Dock icon clicked while in mini mode: show the strip, not the big window. Returns whether
+    /// AppKit should go on with its usual reopen.
+    func handleReopen() -> Bool {
+        guard isMiniPlayer else { return true }
+        showMiniWindow(activating: true)
+        return false
     }
 
     // MARK: - Navigation
@@ -228,12 +359,15 @@ final class AppModel {
     /// Cmd-U. Does nothing while the setup wizard covers the window.
     func toggleNowPlaying() {
         guard !showOnboarding else { return }
+        // From the mini player: back to the big window, showing now playing.
+        if isMiniPlayer { exitMiniPlayer(); showNowPlaying = true; return }
         showNowPlaying.toggle()
     }
 
     /// Cmd-F. Does nothing while the setup wizard covers the window.
     func focusSearch() {
         guard !showOnboarding else { return }
+        exitMiniPlayer()
         searchFocusRequest += 1
     }
     func dismissSearch() { searchDismissRequest += 1 }

@@ -84,23 +84,40 @@ struct ShellCommands: Commands {
         // lone `Window` scene gets no File menu at all, so the group is filled explicitly.
         CommandGroup(replacing: .newItem) {
             Button("Close") {
-                (NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible && $0.canBecomeMain })?
-                    .performClose(nil)
+                let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible && $0.canBecomeMain }
+                // The strip hides its standard close button, so closing it is the mode switch.
+                if let window, window === model.miniWindow {
+                    model.exitMiniPlayer()
+                } else {
+                    window?.performClose(nil)
+                }
             }
             .keyboardShortcut("w", modifiers: .command)
         }
         CommandGroup(replacing: .saveItem) {}
         CommandGroup(replacing: .appSettings) {
-            Button("Settings\u{2026}") { if !model.showOnboarding { model.navigate(.settings) } }
+            Button("Settings\u{2026}") {
+                guard !model.showOnboarding else { return }
+                model.exitMiniPlayer()
+                model.navigate(.settings)
+            }
                 .keyboardShortcut(",", modifiers: .command)
                 .disabled(model.showOnboarding)
         }
         CommandGroup(after: .appInfo) {
-            Button("How RIPdio works") { if !model.showOnboarding { model.navigate(.howItWorks) } }
+            Button("How RIPdio works") {
+                guard !model.showOnboarding else { return }
+                model.exitMiniPlayer()
+                model.navigate(.howItWorks)
+            }
                 .disabled(model.showOnboarding)
             Button("Check for updates\u{2026}") { Updater.shared.checkForUpdates() }
                 .disabled(!Updater.shared.isEnabled)
                 .help(Updater.shared.isEnabled ? "" : "Updates turn on with the first signed release")
+        }
+        CommandGroup(before: .windowArrangement) {
+            MiniPlayerCommand(model: model)
+            Divider()
         }
         CommandMenu("Controls") {
             Button("Play/pause") { model.coordinator.togglePlay() }

@@ -5,6 +5,7 @@ import RIPdioKit
 /// The whole window: toolbar row, sidebar and content, remote bar, player bar.
 struct MainWindow: View {
     let model: AppModel
+    @Environment(\.openWindow) private var openWindow
     @State private var suggestions = SearchSuggestions()
     private var chrome: ChromeStyle { ChromeStyle(modern: model.modernChrome) }
 
@@ -48,7 +49,12 @@ struct MainWindow: View {
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 940, minHeight: 600)
         .background(Color.rdio(.page))
-        .background(WindowConfigurator())
+        .background(WindowConfigurator { model.attachMainWindow($0) })
+        .onAppear {
+            // The model opens the mini player strip through SwiftUI's openWindow.
+            model.openWindowAction = openWindow
+            model.restoreMiniPlayerIfNeeded()
+        }
         .environment(\.artDataLoader, model.artLoader)
         .task { model.start() }
         .task(id: model.searchText) { await suggestions.update(model.searchText, catalog: model.catalog) }
@@ -206,10 +212,18 @@ private struct ErrorStrip: View {
 /// Window chrome AppKit has to do: hidden title, full-size content, and the traffic lights
 /// re-centred in the 41pt toolbar row.
 struct WindowConfigurator: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { ConfiguringView() }
+    /// Called with the window once the view is in it (the model keeps it to hide and show it).
+    var onWindow: @MainActor (NSWindow) -> Void = { _ in }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = ConfiguringView()
+        view.onWindow = onWindow
+        return view
+    }
     func updateNSView(_ nsView: NSView, context: Context) {}
 
     final class ConfiguringView: NSView {
+        var onWindow: @MainActor (NSWindow) -> Void = { _ in }
         private var observers: [NSObjectProtocol] = []
 
         override func viewDidMoveToWindow() {
@@ -233,6 +247,7 @@ struct WindowConfigurator: NSViewRepresentable {
             }
             centerTrafficLights()
             DispatchQueue.main.async { [weak self] in self?.centerTrafficLights() }
+            onWindow(window)
         }
 
         /// Moves close/minimise/zoom so their centres sit halfway down the toolbar row.

@@ -46,6 +46,12 @@ struct SettingsView: View {
                     .toggleStyle(.switch)
                     .fixedSize()
                     AdventurousnessSlider(value: $model.adventurousness)
+                    Toggle(isOn: $model.miniPlayerFloats) {
+                        labelled("Mini player stays on top of other windows",
+                                 "Keeps the mini player (\u{2325}\u{2318}M) above other apps.")
+                    }
+                    .toggleStyle(.switch)
+                    .fixedSize()
                 }
                 section("Appearance") {
                     Picker("Theme", selection: $appearance) {

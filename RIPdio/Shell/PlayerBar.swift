@@ -150,6 +150,17 @@ struct PlayerBar: View {
 
     private var trailing: some View {
         HStack(spacing: 34) {
+            Button { model.enterMiniPlayer() } label: {
+                Image(systemName: "arrow.down.right.and.arrow.up.left")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.white)
+                    .frame(width: 24, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Mini player")
+            .help("Mini player (\u{2325}\u{2318}M)")
+            .disabled(model.showOnboarding)
             if let track = coordinator.nowPlaying {
                 SaveTrackButton(model: model, track: track)
             }
@@ -171,7 +182,7 @@ struct PlayerBar: View {
 }
 
 /// Thin white progress line; drag or click to seek (applied when the drag ends).
-private struct Scrubber: View {
+struct Scrubber: View {
     let fraction: Double
     let onChange: (Double) -> Void
     let onEnd: (Double) -> Void
@@ -253,7 +264,7 @@ private struct QueueThumbnail: View {
 
 /// Rdio's heart for the playing song, at the volume icon's size: saves it to Spotify's Liked
 /// Songs (white outline, red when saved). Right-click adds it to one of your Spotify playlists.
-private struct SaveTrackButton: View {
+struct SaveTrackButton: View {
     let model: AppModel
     let track: Track
 
