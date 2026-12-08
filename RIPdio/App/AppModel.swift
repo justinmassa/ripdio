@@ -89,6 +89,8 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var setupChecks: SetupChecks = makeSetupChecks()
     @ObservationIgnored private let artCache: ArtCache
     @ObservationIgnored private let blurArt: BlurArtSource
+    /// Each album's UPC for the blur, on disk: `/albums/{id}` is asked once per album, ever.
+    @ObservationIgnored private let upcCache = AlbumUPCCache(directory: SpotifyResolver.defaultCacheDirectory)
     @ObservationIgnored let isPreview: Bool
     @ObservationIgnored private var started = false
     @ObservationIgnored private var bridge: NowPlayingBridge?
@@ -163,6 +165,14 @@ final class AppModel {
         self.blurArt = BlurArtSource(cache: cache)
         self.artLoader = artLoader ?? ArtDataLoader { try await cache.data(for: $0) }
         wireStations(builder)
+        // Now playing's full song (album ID included) and every play's expected song come from
+        // what RIPdio already knows: the library, then the current item's loaded songs.
+        let details = self.queueDetails
+        coordinator.trackLookup = { [weak library, weak details, weak coordinator] uri in
+            if let track = library?.tracks.first(where: { $0.uri == uri }) { return track }
+            guard let item = coordinator?.queue.current else { return nil }
+            return details?.track(for: uri, in: item)
+        }
         // Recommendations skip albums you saved without a lookup, so they wait for the library.
         self.discovery.prepareRecommendations = { [weak self] in await self?.awaitLibrary() }
     }
@@ -593,7 +603,7 @@ final class AppModel {
         let cache = artCache
         // A track's album has no UPC; the full album does, and the UPC lookup matches best.
         // Without an album ID there is nothing to look up (and no request is sent).
-        let upc = album.id.isEmpty ? nil : (try? await api.album(id: album.id))?.upc
+        let upc = await albumUPC(album.id)
         guard blurKey == key else { return }
         let source = await blurArt.blurSource(upc: upc,
                                               artist: track.artists.first?.name ?? "",
@@ -603,6 +613,16 @@ final class AppModel {
             return CGImageSourceCreateImageAtIndex(src, 0, nil)
         }
         if blurKey == key { blurSource = source }
+    }
+
+    /// The album's UPC: from disk, else one `/albums/{id}` request whose answer is kept (a UPC or
+    /// "none"). A failed request is not kept, so a 429 never marks an album as having no UPC.
+    private func albumUPC(_ albumID: String) async -> String? {
+        guard !albumID.isEmpty else { return nil }
+        if let known = upcCache.upc(albumID: albumID) { return known }
+        guard let album = try? await api.album(id: albumID) else { return nil }
+        upcCache.store(album.upc, albumID: albumID)
+        return album.upc
     }
 
     /// The album ID, or the cover URL (then the album name) when there is no ID.

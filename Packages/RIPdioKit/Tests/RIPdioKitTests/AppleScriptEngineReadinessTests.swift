@@ -111,6 +111,41 @@ import Testing
         #expect(try await scriptEngine(runner).state()?.item?.durationMs == 20_000)
     }
 
+    /// The unit is settled on the first read of a song whose catalog length is known: a 20 s
+    /// first song reported as 20000 is 20 s, not 5.5 hours.
+    @Test func firstReadSettlesMsAgainstTheCatalogLength() async throws {
+        let runner = FakeScriptRunner()
+        runner.setStateOutput { played in "playing|0|\(played ?? "")|S|A|B|20000|" }
+        let e = scriptEngine(runner)
+        try await e.play(trackURIs: ["spotify:track:a"], startMs: 0,
+                         expecting: ExpectedTrack(name: "S", artist: "A", durationMs: 20_000))
+        #expect(try await e.state()?.item?.durationMs == 20_000)
+        // Settled for the session: a later song with no known length is read as ms too.
+        runner.setStateOutput { _ in "playing|0|spotify:track:b|S|A|B|30000|" }
+        #expect(try await e.state()?.item?.durationMs == 30_000)
+    }
+
+    @Test func firstReadSettlesSecondsAgainstTheCatalogLength() async throws {
+        let runner = FakeScriptRunner()
+        runner.setStateOutput { played in "playing|0|\(played ?? "")|S|A|B|245|" }
+        let e = scriptEngine(runner)
+        try await e.play(trackURIs: ["spotify:track:a"], startMs: 0,
+                         expecting: ExpectedTrack(name: "S", artist: "A", durationMs: 245_000))
+        #expect(try await e.state()?.item?.durationMs == 245_000)
+        runner.setStateOutput { _ in "playing|0|spotify:track:b|S|A|B|20|" }
+        #expect(try await e.state()?.item?.durationMs == 20_000)
+    }
+
+    /// A catalog length that fits neither unit settles nothing; the >36,000 rule still applies.
+    @Test func catalogLengthThatFitsNeitherUnitFallsBack() async throws {
+        let runner = FakeScriptRunner()
+        runner.setStateOutput { played in "playing|0|\(played ?? "")|S|A|B|20000|" }
+        let e = scriptEngine(runner)
+        try await e.play(trackURIs: ["spotify:track:a"], startMs: 0,
+                         expecting: ExpectedTrack(name: "S", artist: "A", durationMs: 90_000))
+        #expect(try await e.state()?.item?.durationMs == 20_000_000)
+    }
+
     // MARK: Relinked songs
 
     @Test func relinkedSongIsAcceptedByNameAndArtist() async throws {

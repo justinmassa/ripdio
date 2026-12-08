@@ -81,6 +81,32 @@ public final class PlaybackCoordinator {
     @ObservationIgnored var pollBackoffUntil: Date?
     static let maxPollBackoff: TimeInterval = 60
 
+    /// The full song for a URI when RIPdio already knows it (the library, the current item's
+    /// loaded songs): names the song for every play, and fills in now playing (the album ID the
+    /// Spotify app's AppleScript can't give). The app sets it; nil in tests that don't need it.
+    @ObservationIgnored public var trackLookup: (@MainActor (String) -> Track?)?
+    /// The last lookup, so the once-a-second local read doesn't search the library each time.
+    @ObservationIgnored var lookupCache: (uri: String, track: Track?)?
+    /// What `trackLookup` (or now playing) said the sent song is, for recognising a region-relinked
+    /// copy Spotify plays under another URI.
+    @ObservationIgnored var sentExpected: ExpectedTrack?
+    /// The queue's URI for the song sent; `sentURI` becomes Spotify's own URI after a relink.
+    @ObservationIgnored var sentQueueURI: String?
+    /// A local read has shown the sent song since the play.
+    @ObservationIgnored var sentSeen = false
+
+    // Remote probes (the AppleScript engine only; see RemoteProbePolicy).
+    @ObservationIgnored var probePolicy = RemoteProbePolicy()
+    /// RIPdio is the active app; remote polling runs only then. MainWindow keeps it current.
+    @ObservationIgnored var appActive = true
+    /// Set by the first `start()`; the next poll probes once. Never re-armed by `kickPoll`.
+    @ObservationIgnored var launchProbeArmed = false
+    @ObservationIgnored var launchProbePending = false
+    /// When the one probe after an unexpected local stop is due.
+    @ObservationIgnored var pendingStopProbe: Date?
+    /// Whether the engine reads state locally, as of the last poll (nil before the first).
+    @ObservationIgnored var engineIsLocal: Bool?
+
     public init(engine: any PlaybackEngine,
                 queueStore: QueueStore = QueueStore(),
                 playLog: PlayLog = PlayLog(),
@@ -239,9 +265,20 @@ public final class PlaybackCoordinator {
         }
     }
 
+    /// Playing locally through AppleScript, Spotify's own next/previous costs nothing; otherwise
+    /// it goes to the active device over the Web API.
     private func skipInContext(_ command: ActiveDeviceCommand) {
         runAction { c in
-            if await c.send({ try await c.engine.sendToActiveDevice(command) }) {
+            let engineLocal = await c.engine.stateIsLocal()
+            let local = c.mode == .local && engineLocal
+            let ok = await c.send {
+                switch (local, command) {
+                case (true, .next): try await c.engine.nextTrack()
+                case (true, .previous): try await c.engine.previousTrack()
+                default: try await c.engine.sendToActiveDevice(command)
+                }
+            }
+            if ok {
                 c.graceStart = c.now()
                 c.kickPoll()
             }
@@ -319,6 +356,14 @@ public final class PlaybackCoordinator {
         lastProgress = 0
         lastDuration = 0
         loggedItemID = nil
+        sentExpected = nil
+        sentQueueURI = nil
+        sentSeen = false
+        lookupCache = nil
+        probePolicy = RemoteProbePolicy()
+        launchProbeArmed = false
+        launchProbePending = false
+        pendingStopProbe = nil
         queueStore.remove()
         playLog.remove()
     }
@@ -378,12 +423,22 @@ public final class PlaybackCoordinator {
         Set(queue.history.first?.trackURIs ?? [])
     }
 
-    /// The song's name and artist when the coordinator knows them (today: replaying the song
-    /// already showing), so the engine can accept a region-relinked copy. Task 3's `trackLookup`
-    /// widens this to songs from the library.
+    /// The song's name, artist and catalog length when RIPdio knows them (`trackLookup`, else the
+    /// song already showing), so the engine can accept a region-relinked copy and settle
+    /// Spotify's duration unit.
     func expectedTrack(_ uri: String) -> ExpectedTrack? {
-        guard let t = nowPlaying, t.uri == uri, let artist = t.artists.first?.name else { return nil }
-        return ExpectedTrack(name: t.name, artist: artist)
+        let known = lookup(uri) ?? nowPlaying.flatMap { $0.uri == uri ? $0 : nil }
+        guard let t = known, let artist = t.artists.first?.name else { return nil }
+        return ExpectedTrack(name: t.name, artist: artist, durationMs: t.durationMs > 0 ? t.durationMs : nil)
+    }
+
+    func lookup(_ uri: String) -> Track? {
+        guard let trackLookup else { return nil }
+        if let lookupCache, lookupCache.uri == uri, let hit = lookupCache.track { return hit }
+        // A miss isn't kept: the library may finish loading later.
+        let track = trackLookup(uri)
+        lookupCache = (uri, track)
+        return track
     }
 
     /// Plays the queue's current track, skipping unplayable ones (bounded).
@@ -392,8 +447,14 @@ public final class PlaybackCoordinator {
         var start = startMs
         while let uri = queue.currentTrackURI {
             playGeneration += 1
+            let expecting = expectedTrack(uri)
             do {
-                try await engine.play(trackURIs: [uri], startMs: start, expecting: expectedTrack(uri))
+                try await engine.play(trackURIs: [uri], startMs: start, expecting: expecting)
+                // Over AppleScript a landed play is on this Mac, whatever was playing elsewhere.
+                if await engine.stateIsLocal() { mode = .local }
+                sentExpected = expecting
+                sentQueueURI = uri
+                sentSeen = false
                 awaitingSentURI = true
                 graceStart = now()
                 kickPoll()

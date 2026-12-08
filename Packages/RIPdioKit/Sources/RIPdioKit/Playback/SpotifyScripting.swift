@@ -45,7 +45,11 @@ extension SpotifyScripting {
 public struct ExpectedTrack: Sendable, Equatable {
     public let name: String
     public let artist: String
-    public init(name: String, artist: String) { self.name = name; self.artist = artist }
+    /// The catalog's length, when known: the engine settles Spotify's duration unit with it.
+    public let durationMs: Int?
+    public init(name: String, artist: String, durationMs: Int? = nil) {
+        self.name = name; self.artist = artist; self.durationMs = durationMs
+    }
 
     /// Same name, and the state's artist text names `artist` (case and accents ignored).
     func matches(_ track: Track) -> Bool {

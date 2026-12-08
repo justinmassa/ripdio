@@ -18,9 +18,14 @@ public actor AppleScriptEngine: PlaybackEngine {
     private var permissionGranted = false
     /// The question in flight, shared so two first calls ask macOS once.
     private var permissionQuestion: Task<AutomationPermission, Never>?
-    /// Set once Spotify has reported a duration only milliseconds can explain; from then on
-    /// every duration is read as ms (a 20 s song's 20000 would otherwise read as 5.5 hours).
-    private var durationsInMs = false
+    /// Spotify's duration unit, settled once for the session: on the first read of a song whose
+    /// catalog length the coordinator supplied, by which unit fits it; failing that, as ms once a
+    /// value only milliseconds can explain (> 36,000) shows up. Until settled, a value is read as
+    /// seconds unless it is over 36,000 (a 20 s song's 20000 would otherwise read as 5.5 hours).
+    private enum DurationUnit { case seconds, milliseconds }
+    private var durationUnit: DurationUnit?
+    /// The song last sent and its catalog length, for settling `durationUnit`.
+    private var expected: (uri: String, track: ExpectedTrack)?
     private static let log = Logger(subsystem: "app.ripdio", category: "applescript")
 
     public init(runner: any SpotifyScripting, launcher: any SpotifyAppLaunching = SpotifyAppLauncher(),
@@ -57,6 +62,7 @@ public actor AppleScriptEngine: PlaybackEngine {
         guard let uri = trackURIs.first else { return }
         try await launchIfNeeded()
         try await ensurePermission()
+        if let expecting, expecting.durationMs != nil { expected = (uri, expecting) } else { expected = nil }
         var landed = false
         var accepted = false
         for _ in 0..<2 where !landed {
@@ -110,8 +116,19 @@ public actor AppleScriptEngine: PlaybackEngine {
         try await ensurePermission()
         let output: String
         do { output = try await script(SpotifyScript.state) } catch SpotifyScriptError.notRunning { return nil }
-        if let raw = SpotifyScript.rawDuration(output), raw > 36_000 { durationsInMs = true }
-        return SpotifyScript.parseState(output, device: localDevice, durationsInMs: durationsInMs)
+        let parsed = SpotifyScript.parseState(output, device: localDevice, durationsInMs: durationUnit == .milliseconds)
+        guard durationUnit == nil, let raw = SpotifyScript.rawDuration(output), raw > 0 else { return parsed }
+        if let expected, let ms = expected.track.durationMs, ms > 0, let item = parsed?.item,
+           item.uri == expected.uri || expected.track.matches(item) {
+            // Within 10% of the catalog length in one unit settles it.
+            let asMs = abs(raw - Double(ms)), asSeconds = abs(raw * 1000 - Double(ms))
+            if min(asMs, asSeconds) <= Double(ms) * 0.1 {
+                durationUnit = asMs <= asSeconds ? .milliseconds : .seconds
+            }
+        }
+        if durationUnit == nil, raw > 36_000 { durationUnit = .milliseconds }
+        return durationUnit == nil ? parsed
+            : SpotifyScript.parseState(output, device: localDevice, durationsInMs: durationUnit == .milliseconds)
     }
 
     /// AppleScript sees only this Mac.

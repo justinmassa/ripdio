@@ -62,7 +62,12 @@ struct MainWindow: View {
             await model.refreshBlur(for: model.coordinator.nowPlaying)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.coordinator.setAppActive(true)
             Task { await model.refreshLibraryIfStale() }
+        }
+        // Remote polling (another device playing) runs only while RIPdio is the active app.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            model.coordinator.setAppActive(false)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             model.willTerminate()
