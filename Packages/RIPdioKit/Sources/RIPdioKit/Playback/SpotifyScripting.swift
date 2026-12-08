@@ -31,6 +31,28 @@ public protocol SpotifyScripting: Sendable {
     func permission(askIfNeeded: Bool) async -> AutomationPermission
     /// Runs AppleScript source against Spotify; returns the result as text.
     func run(_ source: String) async throws -> String
+    /// Whether the running Spotify answers Apple Events yet (a just-launched one may not).
+    /// Never shows a prompt.
+    func acceptsEvents() async -> Bool
+}
+
+extension SpotifyScripting {
+    public func acceptsEvents() async -> Bool { isRunning() }
+}
+
+/// The song RIPdio meant to play, for recognising Spotify's substitute when it plays a
+/// region-relinked copy with a different ID.
+public struct ExpectedTrack: Sendable, Equatable {
+    public let name: String
+    public let artist: String
+    public init(name: String, artist: String) { self.name = name; self.artist = artist }
+
+    /// Same name, and the state's artist text names `artist` (case and accents ignored).
+    func matches(_ track: Track) -> Bool {
+        let fold: (String) -> String = { $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+        guard !name.isEmpty, !artist.isEmpty, fold(track.name) == fold(name) else { return false }
+        return track.artists.contains { fold($0.name).contains(fold(artist)) }
+    }
 }
 
 /// The AppleScript RIPdio sends, from Spotify's own dictionary (`Spotify.sdef`). Each script
@@ -80,12 +102,24 @@ public enum SpotifyScript {
     public static func volume(_ percent: Int) -> String { wrap("set sound volume to \(min(100, max(0, percent)))") }
     public static func shuffle(_ on: Bool) -> String { wrap("set shuffling to \(on)") }
 
+    /// The scripts that never change, worth keeping compiled. Parameterised ones (a URI, a
+    /// position, a volume) are compiled each time so the cache can't grow without bound.
+    public static let fixed: Set<String> = [state, play, pause, next, previous]
+
+    /// The raw duration field of a `state` line, for spotting a version that reports ms.
+    static func rawDuration(_ output: String) -> Double? {
+        let f = fields(output)
+        guard f.count >= 8 else { return nil }
+        return Double(f[6].replacingOccurrences(of: ",", with: "."))
+    }
+
     /// Parses `state` output. Nil for "stopped" with no track, or output that isn't a state line.
-    /// Duration: Spotify's dictionary says seconds, but some versions report milliseconds, so
-    /// values over 36_000 (ten hours in seconds) are read as ms, anything else as seconds.
-    static func parseState(_ output: String, device: Device) -> PlaybackState? {
-        let f = output.trimmingCharacters(in: .whitespacesAndNewlines)
-            .split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+    /// Duration: Spotify's dictionary says seconds, but some versions report milliseconds.
+    /// A value over 36_000 (ten hours in seconds) can only be ms; once one has been seen the
+    /// engine passes `durationsInMs` so short songs are read as ms too. Until then a value is
+    /// read as ms only when over 36_000.
+    static func parseState(_ output: String, device: Device, durationsInMs: Bool = false) -> PlaybackState? {
+        let f = fields(output)
         guard f.count >= 8, ["playing", "paused", "stopped"].contains(f[0]) else { return nil }
         let uri = f[2]
         if f[0] == "stopped" && uri.isEmpty { return nil }
@@ -93,7 +127,7 @@ public enum SpotifyScript {
         var item: Track?
         if !uri.isEmpty {
             let rawDuration = Double(f[6].replacingOccurrences(of: ",", with: ".")) ?? 0
-            let durationMs = rawDuration > 36_000 ? Int(rawDuration) : Int((rawDuration * 1000).rounded())
+            let durationMs = (durationsInMs || rawDuration > 36_000) ? Int(rawDuration) : Int((rawDuration * 1000).rounded())
             let artwork = f[7]
             let album: AlbumRef? = f[5].isEmpty && artwork.isEmpty ? nil
                 // No album ID over AppleScript; callers that need one look it up.
@@ -106,6 +140,11 @@ public enum SpotifyScript {
         return PlaybackState(device: device, isPlaying: f[0] == "playing",
                              progressMs: Int((seconds * 1000).rounded()), item: item, context: nil,
                              shuffle: false, repeatMode: .off)
+    }
+
+    private static func fields(_ output: String) -> [String] {
+        output.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: "|", omittingEmptySubsequences: false).map(String.init)
     }
 
     private static func wrap(_ body: String) -> String {

@@ -4,6 +4,8 @@ public protocol PlaybackEngine: Sendable {
     /// Makes sure a playback target exists on this Mac and returns it.
     func prepare() async throws -> Device
     func play(trackURIs: [String], startMs: Int) async throws
+    /// `play`, naming the song so an engine can recognise a region-relinked copy of it.
+    func play(trackURIs: [String], startMs: Int, expecting: ExpectedTrack?) async throws
     func pause() async throws
     func resume() async throws
     func seek(ms: Int) async throws
@@ -51,6 +53,10 @@ extension PlaybackEngine {
     /// Plays a whole Spotify playlist on this Mac, Spotify choosing the songs. For playlists
     /// whose song list Spotify won't show RIPdio (other people's, since February 2026).
     public func playContext(_ uri: String, shuffle: Bool) async throws { throw PlaybackEngineError.unsupported }
+
+    public func play(trackURIs: [String], startMs: Int, expecting: ExpectedTrack?) async throws {
+        try await play(trackURIs: trackURIs, startMs: startMs)
+    }
 
     public func stateIsLocal() async -> Bool { false }
     public func remoteState() async throws -> PlaybackState? { try await state() }

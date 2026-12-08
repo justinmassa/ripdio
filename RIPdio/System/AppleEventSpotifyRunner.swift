@@ -8,6 +8,7 @@ import RIPdioKit
 final class AppleEventSpotifyRunner: SpotifyScripting, @unchecked Sendable {
     private static let bundleID = "com.spotify.client"
     private let queue = DispatchQueue(label: "app.ripdio.spotify-applescript", qos: .userInitiated)
+    /// The fixed scripts only (`SpotifyScript.fixed`), so the cache stays five entries.
     /// Touched only on `queue`.
     private var compiled: [String: NSAppleScript] = [:]
 
@@ -34,6 +35,20 @@ final class AppleEventSpotifyRunner: SpotifyScripting, @unchecked Sendable {
         }
     }
 
+    /// A just-launched Spotify answers "no such process" (-600) until it handles Apple Events.
+    /// Asking without a prompt never shows one.
+    func acceptsEvents() async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                let target = NSAppleEventDescriptor(bundleIdentifier: Self.bundleID)
+                guard let desc = target.aeDesc else { return continuation.resume(returning: false) }
+                let status = AEDeterminePermissionToAutomateTarget(
+                    desc, AEEventClass(typeWildCard), AEEventID(typeWildCard), false)
+                continuation.resume(returning: Int(status) != Int(procNotFound))
+            }
+        }
+    }
+
     func run(_ source: String) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
@@ -48,7 +63,7 @@ final class AppleEventSpotifyRunner: SpotifyScripting, @unchecked Sendable {
                     guard made.compileAndReturnError(&compileError) else {
                         return continuation.resume(throwing: Self.error(compileError))
                     }
-                    self.compiled[source] = made
+                    if SpotifyScript.fixed.contains(source) { self.compiled[source] = made }
                     script = made
                 }
                 // `tell application "Spotify"` would open Spotify (visibly) if it quit while this

@@ -47,6 +47,14 @@ public struct UserFacingError: Sendable, Equatable {
                                    actionTitle: "Open Spotify setup", action: .spotifySetup)
         case PlaybackEngineError.deviceNotFound, SpotifyError.noActiveDevice:
             return UserFacingError(message: "Open Spotify once and sign in, then try again.")
+        case SpotifyScriptError.timedOut:
+            return UserFacingError(message: "Spotify didn\u{2019}t answer in time. Try again in a moment.")
+        case SpotifyScriptError.notRunning:
+            return UserFacingError(message: "Spotify isn\u{2019}t open. Press play to start it again.")
+        case SpotifyScriptError.notPermitted:
+            return UserFacingError(message: "RIPdio isn\u{2019}t allowed to control Spotify. Allow it in System Settings, Privacy & Security, Automation.")
+        case SpotifyScriptError.failed:
+            return UserFacingError(message: "Spotify didn\u{2019}t do that. Try again, or quit and reopen Spotify.")
         case SpotifyError.rateLimited(let seconds, quotaExceeded: true):
             return UserFacingError(message: quotaMessage(resetIn: seconds))
         case SpotifyError.rateLimited:

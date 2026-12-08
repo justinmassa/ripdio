@@ -378,6 +378,14 @@ public final class PlaybackCoordinator {
         Set(queue.history.first?.trackURIs ?? [])
     }
 
+    /// The song's name and artist when the coordinator knows them (today: replaying the song
+    /// already showing), so the engine can accept a region-relinked copy. Task 3's `trackLookup`
+    /// widens this to songs from the library.
+    func expectedTrack(_ uri: String) -> ExpectedTrack? {
+        guard let t = nowPlaying, t.uri == uri, let artist = t.artists.first?.name else { return nil }
+        return ExpectedTrack(name: t.name, artist: artist)
+    }
+
     /// Plays the queue's current track, skipping unplayable ones (bounded).
     func playCurrent(startMs: Int = 0) async {
         var skips = 0
@@ -385,7 +393,7 @@ public final class PlaybackCoordinator {
         while let uri = queue.currentTrackURI {
             playGeneration += 1
             do {
-                try await engine.play(trackURIs: [uri], startMs: start)
+                try await engine.play(trackURIs: [uri], startMs: start, expecting: expectedTrack(uri))
                 awaitingSentURI = true
                 graceStart = now()
                 kickPoll()

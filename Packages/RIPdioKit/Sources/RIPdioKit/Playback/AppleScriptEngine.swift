@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Controls the Spotify Mac app directly with AppleScript: no Web API request for local
 /// playback. Never launches Spotify except to play (`prepare`, `play`, `playContext`), and then
@@ -17,6 +18,10 @@ public actor AppleScriptEngine: PlaybackEngine {
     private var permissionGranted = false
     /// The question in flight, shared so two first calls ask macOS once.
     private var permissionQuestion: Task<AutomationPermission, Never>?
+    /// Set once Spotify has reported a duration only milliseconds can explain; from then on
+    /// every duration is read as ms (a 20 s song's 20000 would otherwise read as 5.5 hours).
+    private var durationsInMs = false
+    private static let log = Logger(subsystem: "app.ripdio", category: "applescript")
 
     public init(runner: any SpotifyScripting, launcher: any SpotifyAppLaunching = SpotifyAppLauncher(),
                 localDeviceName: String,
@@ -39,23 +44,37 @@ public actor AppleScriptEngine: PlaybackEngine {
         return localDevice
     }
 
-    /// Sends `play track`, then reads state every 0.25 s until Spotify reports that song (at
-    /// most 3 s); sends it once more if it never shows, then gives up with `notFound` (the
-    /// coordinator skips the song). A start position is applied once the song has landed.
     public func play(trackURIs: [String], startMs: Int) async throws {
+        try await play(trackURIs: trackURIs, startMs: startMs, expecting: nil)
+    }
+
+    /// Sends `play track`, then reads state every 0.25 s until Spotify reports that song (at
+    /// most 3 s); sends it once more if it never shows. Still not there: a song with the
+    /// expected name and artist counts (Spotify played a region-relinked copy under another
+    /// ID); otherwise `notFound` (the coordinator skips the song), or `deviceNotFound` when
+    /// Spotify never took either send. A start position is applied once the song has landed.
+    public func play(trackURIs: [String], startMs: Int, expecting: ExpectedTrack?) async throws {
         guard let uri = trackURIs.first else { return }
         try await launchIfNeeded()
         try await ensurePermission()
         var landed = false
-        for attempt in 0..<2 where !landed {
+        var accepted = false
+        for _ in 0..<2 where !landed {
             do {
                 _ = try await script(SpotifyScript.playTrack(uri))
-            } catch let e as SpotifyScriptError where e != .notPermitted && attempt == 0 {
-                // Spotify may still be starting up; the confirmation wait and the resend cover it.
+                accepted = true
+            } catch let e as SpotifyScriptError where e != .notPermitted {
+                // Spotify still starting up, or a slow answer: the wait and the resend cover it.
             }
             landed = try await confirm(uri)
         }
-        guard landed else { throw SpotifyError.notFound }
+        if !landed, let expecting, let playing = try? await state()?.item, expecting.matches(playing) {
+            Self.log.info("Accepted relinked song: sent \(uri, privacy: .public), playing \(playing.uri, privacy: .public)")
+            landed = true
+        }
+        guard landed else {
+            throw accepted ? SpotifyError.notFound : PlaybackEngineError.deviceNotFound(waitedSeconds: Self.launchWaitSeconds)
+        }
         if startMs > 0 { _ = try await script(SpotifyScript.seek(seconds: Double(startMs) / 1000)) }
     }
 
@@ -70,7 +89,9 @@ public actor AppleScriptEngine: PlaybackEngine {
     public func resume() async throws {
         guard runner.isRunning() else { throw SpotifyError.noActiveDevice }
         guard try await state()?.item != nil else { throw SpotifyError.noActiveDevice }
-        _ = try await script(SpotifyScript.play)
+        do { _ = try await script(SpotifyScript.play) } catch SpotifyScriptError.notRunning {
+            throw SpotifyError.noActiveDevice
+        }
     }
 
     public func seek(ms: Int) async throws {
@@ -89,7 +110,8 @@ public actor AppleScriptEngine: PlaybackEngine {
         try await ensurePermission()
         let output: String
         do { output = try await script(SpotifyScript.state) } catch SpotifyScriptError.notRunning { return nil }
-        return SpotifyScript.parseState(output, device: localDevice)
+        if let raw = SpotifyScript.rawDuration(output), raw > 36_000 { durationsInMs = true }
+        return SpotifyScript.parseState(output, device: localDevice, durationsInMs: durationsInMs)
     }
 
     /// AppleScript sees only this Mac.
@@ -127,11 +149,13 @@ public actor AppleScriptEngine: PlaybackEngine {
 
     // MARK: - Private
 
-    /// A transport command that needs a running Spotify.
+    /// A transport command that needs a running Spotify; a quit Spotify is `noActiveDevice`.
     private func command(_ source: String) async throws {
         guard runner.isRunning() else { throw SpotifyError.noActiveDevice }
         try await ensurePermission()
-        _ = try await script(source)
+        do { _ = try await script(source) } catch SpotifyScriptError.notRunning {
+            throw SpotifyError.noActiveDevice
+        }
     }
 
     private func script(_ source: String) async throws -> String {
@@ -148,12 +172,23 @@ public actor AppleScriptEngine: PlaybackEngine {
         if runner.isRunning() { return }
         guard launcher.isInstalled() else { throw PlaybackEngineError.spotifyNotInstalled }
         try await launcher.launchHidden()
-        let checks = Self.launchWaitSeconds * 4
-        for _ in 0..<checks {
-            if runner.isRunning() { return }
+        // The process appears before it answers Apple Events: wait for both, 10 s in all.
+        for _ in 0..<(Self.launchWaitSeconds * 4) {
+            if runner.isRunning(), await answers() { return }
             await sleep(Self.pollInterval)
         }
         throw PlaybackEngineError.deviceNotFound(waitedSeconds: Self.launchWaitSeconds)
+    }
+
+    /// A just-launched Spotify is ready once a state read succeeds. Before the user has
+    /// answered the permission prompt a script would raise it under a 2 s timeout, so then
+    /// readiness is asked of macOS without prompting.
+    private func answers() async -> Bool {
+        switch await runner.permission(askIfNeeded: false) {
+        case .granted: return (try? await runner.run(SpotifyScript.state)) != nil
+        case .denied: return true  // Nothing will be sent; the caller falls back to Connect.
+        case .notDetermined: return await runner.acceptsEvents()
+        }
     }
 
     /// Asks once, at first use and only once Spotify is running (macOS can't ask about an app

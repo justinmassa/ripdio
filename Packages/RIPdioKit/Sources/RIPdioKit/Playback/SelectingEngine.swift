@@ -26,6 +26,9 @@ public actor SelectingEngine: PlaybackEngine {
     public func play(trackURIs: [String], startMs: Int) async throws {
         try await routed { try await $0.play(trackURIs: trackURIs, startMs: startMs) }
     }
+    public func play(trackURIs: [String], startMs: Int, expecting: ExpectedTrack?) async throws {
+        try await routed { try await $0.play(trackURIs: trackURIs, startMs: startMs, expecting: expecting) }
+    }
     public func pause() async throws { try await routed { try await $0.pause() } }
     public func resume() async throws { try await routed { try await $0.resume() } }
     public func seek(ms: Int) async throws { try await routed { try await $0.seek(ms: ms) } }

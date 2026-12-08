@@ -14,6 +14,10 @@ final class FakeScriptRunner: SpotifyScripting, @unchecked Sendable {
     private var _events: [String] = []
     private var _permissionAsks: [Bool] = []
     private var _permissionAnswer: AutomationPermission = .granted
+    /// The answer to the no-prompt question, when it differs (a first run: not asked yet).
+    private var _silentAnswer: AutomationPermission?
+    /// After a launch, this many readiness probes (scripts or `acceptsEvents`) fail first.
+    private var _unreadyProbes = 0
     private var _lastPlayed: String?
     private var _stateOutput: (@Sendable (String?) -> String)?
     private var _error: (@Sendable (String) -> SpotifyScriptError?)?
@@ -29,12 +33,23 @@ final class FakeScriptRunner: SpotifyScripting, @unchecked Sendable {
 
     func setRunning(_ on: Bool) { lock.withLock { _running = on } }
     func setPermission(_ p: AutomationPermission) { lock.withLock { _permissionAnswer = p } }
+    func setSilentPermission(_ p: AutomationPermission) { lock.withLock { _silentAnswer = p } }
     func setStateOutput(_ f: @escaping @Sendable (String?) -> String) { lock.withLock { _stateOutput = f } }
     func setError(_ f: @escaping @Sendable (String) -> SpotifyScriptError?) { lock.withLock { _error = f } }
 
     /// Called by `ScriptLauncher`.
-    func launched(runningAfterChecks: Int) {
-        lock.withLock { _events.append("launch"); _runningAfterChecks = runningAfterChecks }
+    func launched(runningAfterChecks: Int, unreadyProbes: Int) {
+        lock.withLock {
+            _events.append("launch"); _runningAfterChecks = runningAfterChecks; _unreadyProbes = unreadyProbes
+        }
+    }
+
+    func acceptsEvents() async -> Bool {
+        lock.withLock {
+            _events.append("accepts?")
+            if _unreadyProbes > 0 { _unreadyProbes -= 1; return false }
+            return _running
+        }
     }
 
     func isRunning() -> Bool {
@@ -53,7 +68,7 @@ final class FakeScriptRunner: SpotifyScripting, @unchecked Sendable {
         return lock.withLock {
             _permissionAsks.append(askIfNeeded)
             _events.append("permission \(askIfNeeded)")
-            return _permissionAnswer
+            return askIfNeeded ? _permissionAnswer : (_silentAnswer ?? _permissionAnswer)
         }
     }
 
@@ -61,8 +76,11 @@ final class FakeScriptRunner: SpotifyScripting, @unchecked Sendable {
         let (error, output, last): (SpotifyScriptError?, (@Sendable (String?) -> String)?, String?) = lock.withLock {
             _sources.append(source)
             _events.append(source == SpotifyScript.state ? "state" : "run")
-            if let uri = Self.playedURI(source) { _lastPlayed = uri }
-            return (_error?(source), _stateOutput, _lastPlayed)
+            if _unreadyProbes > 0 { _unreadyProbes -= 1; return (.notRunning, nil, nil) }
+            let error = _error?(source)
+            // A send that failed plays nothing.
+            if error == nil, let uri = Self.playedURI(source) { _lastPlayed = uri }
+            return (error, _stateOutput, _lastPlayed)
         }
         // Outside the lock: a test's state closure may read `commands`.
         if let error { throw error }
@@ -84,16 +102,17 @@ final class FakeScriptRunner: SpotifyScripting, @unchecked Sendable {
 final class ScriptLauncher: SpotifyAppLaunching, @unchecked Sendable {
     let runner: FakeScriptRunner
     let runningAfterChecks: Int
+    let unreadyProbes: Int
     private let lock = NSLock()
     private var _count = 0
     var launchCount: Int { lock.withLock { _count } }
-    init(_ runner: FakeScriptRunner, runningAfterChecks: Int = 1) {
-        self.runner = runner; self.runningAfterChecks = runningAfterChecks
+    init(_ runner: FakeScriptRunner, runningAfterChecks: Int = 1, unreadyProbes: Int = 0) {
+        self.runner = runner; self.runningAfterChecks = runningAfterChecks; self.unreadyProbes = unreadyProbes
     }
     func isInstalled() -> Bool { true }
     func launchHidden() async throws {
         lock.withLock { _count += 1 }
-        runner.launched(runningAfterChecks: runningAfterChecks)
+        runner.launched(runningAfterChecks: runningAfterChecks, unreadyProbes: unreadyProbes)
     }
 }
 
@@ -239,7 +258,8 @@ func scriptEngine(_ runner: FakeScriptRunner, _ launcher: ScriptLauncher? = nil,
         let launcher = ScriptLauncher(runner, runningAfterChecks: 3)
         let log = EngineSleepLog()
         try await scriptEngine(runner, launcher, log).play(trackURIs: ["spotify:track:a"], startMs: 0)
-        #expect(Array(runner.events.prefix(4)) == ["launch", "running", "permission true", "run"])
+        #expect(Array(runner.events.prefix(6)) ==
+                ["launch", "running", "permission false", "state", "permission true", "run"])
         #expect(runner.commands.first == SpotifyScript.playTrack("spotify:track:a"))
         // The permission question is its own call, never inside a timed script.
         #expect(!runner.sources.contains { $0.localizedCaseInsensitiveContains("permission") })
