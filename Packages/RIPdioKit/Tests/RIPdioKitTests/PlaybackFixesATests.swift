@@ -364,3 +364,72 @@ extension LocalRig {
         #expect(!c.suspended)
     }
 }
+
+// MARK: - I4: quitting pauses what RIPdio started
+
+/// Pause takes far longer than quit may wait.
+actor SlowPauseEngine: PlaybackEngine {
+    var pauses = 0
+    func prepare() async throws -> Device { Device(id: "d", name: "RIPdio Mac", type: "Computer", isActive: true, volumePercent: nil) }
+    func play(trackURIs: [String], startMs: Int) async throws {}
+    func pause() async throws { pauses += 1; try await Task.sleep(for: .seconds(30)) }
+    func resume() async throws {}
+    func seek(ms: Int) async throws {}
+    func setVolume(_ percent: Int) async throws {}
+    func state() async throws -> PlaybackState? { nil }
+    func devices() async throws -> [Device] { [] }
+    func transferHere() async throws {}
+    func stateIsLocal() async -> Bool { true }
+}
+
+@MainActor
+@Suite struct PauseOnQuitTests {
+    @Test func quitPausesTheQueueSongRIPdioStarted() async throws {
+        let rig = LocalRig(); let c = rig.make(activity: FakeActivity())
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        await rig.run(c, seconds: 10)
+        c.pauseForQuit()
+        #expect(await rig.engine.calls == ["play", "pause"])
+        #expect(await rig.engine.otherWebCalls == 0)
+    }
+
+    /// The user picked something else in Spotify: that's theirs, keep it playing.
+    @Test func quitLeavesTheUsersOwnPickPlaying() async throws {
+        let rig = LocalRig(); let c = rig.make(activity: FakeActivity())
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        await rig.run(c, seconds: 10)
+        await rig.engine.externalPick("spotify:track:Other")
+        await rig.run(c, seconds: 1)
+        #expect(c.suspended)
+        c.pauseForQuit()
+        #expect(!(await rig.engine.calls.contains("pause")))
+    }
+
+    @Test func quitWhilePausedSendsNothing() async throws {
+        let rig = LocalRig(); let c = rig.make(activity: FakeActivity())
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        c.togglePlay(); await c.actionTask?.value
+        c.pauseForQuit()
+        #expect(await rig.engine.calls == ["play", "pause"])   // only the user's own pause
+    }
+
+    @Test func quitWithNothingSentSendsNothing() async throws {
+        let rig = LocalRig(); let c = rig.make(activity: FakeActivity())
+        c.pauseForQuit()
+        #expect(await rig.engine.calls.isEmpty)
+    }
+
+    /// A Spotify that doesn't answer never holds quit for long.
+    @Test func quitWaitsAtMostTheTimeout() async throws {
+        let engine = SlowPauseEngine()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ripdio-q-\(UUID().uuidString)")
+        let c = PlaybackCoordinator(engine: engine, queueStore: QueueStore(directory: dir), playLog: PlayLog(directory: dir),
+                                    localDeviceName: "RIPdio Mac", activity: FakeActivity())
+        c.sentURI = "spotify:track:A1"
+        c.isPlaying = true
+        let started = Date()
+        c.pauseForQuit(timeout: 0.3)
+        let waited = Date().timeIntervalSince(started)
+        #expect(waited >= 0.25 && waited < 2)
+    }
+}

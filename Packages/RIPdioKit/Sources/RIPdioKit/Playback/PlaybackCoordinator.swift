@@ -415,6 +415,34 @@ public final class PlaybackCoordinator {
         try? queueStore.save(queue)
     }
 
+    /// RIPdio started what Spotify plays on this Mac (its queue, not a song the user picked in
+    /// Spotify, nor a whole playlist Spotify chose): quitting RIPdio should stop it, since
+    /// Spotify runs hidden.
+    var shouldPauseOnQuit: Bool {
+        isPlaying && sentURI != nil && !suspended && !stopped && contextURI == nil && mode == .local
+    }
+
+    /// App quit: pauses Spotify if RIPdio sent what is playing. Blocks the caller at most
+    /// `timeout` (a hung Spotify can't hold quit) and never launches Spotify: over AppleScript
+    /// a closed Spotify gets nothing; over Connect the pause goes to the active device as is.
+    public func pauseForQuit(timeout: TimeInterval = 1) {
+        guard shouldPauseOnQuit else { return }
+        playbackLog.notice("quit: pausing \(self.sentURI ?? "-", privacy: .public)")
+        let engine = self.engine
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            if await engine.stateIsLocal() {
+                try? await engine.pause()
+            } else {
+                try? await engine.sendToActiveDevice(.pause)
+            }
+            done.signal()
+        }
+        if done.wait(timeout: .now() + timeout) == .timedOut {
+            playbackLog.notice("quit: Spotify didn't answer the pause in time")
+        }
+    }
+
     // MARK: - Driving Spotify
 
     func advanceAndPlay() async {

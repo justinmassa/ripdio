@@ -281,6 +281,9 @@ final class AppModel {
     func willTerminate() {
         isTerminating = true
         coordinator.flush()
+        // Spotify runs hidden: a song RIPdio started mustn't keep playing after RIPdio is gone.
+        // Waits at most a second.
+        coordinator.pauseForQuit()
     }
 
     // MARK: - Mini player
