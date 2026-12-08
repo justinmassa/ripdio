@@ -32,6 +32,7 @@ struct MiniPlayerWindowConfigurator: NSViewRepresentable {
     }
 
     final class ConfiguringView: NSView {
+        override var mouseDownCanMoveWindow: Bool { false }
         weak var model: AppModel?
         private var observers: [NSObjectProtocol] = []
 
@@ -47,7 +48,9 @@ struct MiniPlayerWindowConfigurator: NSViewRepresentable {
             window.titlebarAppearsTransparent = true
             window.styleMask.insert(.fullSizeContentView)
             window.styleMask.remove(.resizable)
-            window.isMovableByWindowBackground = true
+            // Not movable by background: that drags the window from the scrubber too. The strip
+            // moves by its empty areas instead (`MiniDragArea`).
+            window.isMovableByWindowBackground = false
             window.collectionBehavior.insert(.canJoinAllSpaces)
             window.level = model.miniPlayerFloats ? .floating : .normal
             for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
@@ -82,6 +85,20 @@ struct MiniPlayerWindowConfigurator: NSViewRepresentable {
                                 display: false)
             }
             window.setFrameAutosaveName(MiniPlayerMetric.frameAutosaveName)
+        }
+    }
+}
+
+/// Behind the strip's controls: dragging an empty part of the strip moves the window. Buttons and
+/// the scrubber sit above it, so they keep their clicks and drags.
+struct MiniDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { DragView() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    final class DragView: NSView {
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func mouseDown(with event: NSEvent) {
+            window?.performDrag(with: event)
         }
     }
 }

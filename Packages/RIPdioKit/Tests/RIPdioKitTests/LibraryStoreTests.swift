@@ -93,7 +93,17 @@ actor FakeLibraryAPI: LibraryAPI {
         if let h = hold { hold = nil; for await _ in h { break } }
         if failSave { throw SpotifyError.server(500) }
     }
-    func isSaved(_ uris: [String]) async throws -> [Bool] { uris.map { _ in false } }
+    private(set) var isSavedCalls = 0
+    private var checkHold: AsyncStream<Void>?
+    private var checkRelease: AsyncStream<Void>.Continuation?
+    /// The next `isSaved` waits until `releaseCheck()`.
+    func holdNextCheck() { let (s, c) = AsyncStream<Void>.makeStream(); checkHold = s; checkRelease = c }
+    func releaseCheck() { checkRelease?.yield(); checkRelease?.finish() }
+    func isSaved(_ uris: [String]) async throws -> [Bool] {
+        isSavedCalls += 1
+        if let h = checkHold { checkHold = nil; for await _ in h { break } }
+        return uris.map { _ in false }
+    }
 }
 
 // MARK: - LibraryStore
@@ -140,6 +150,22 @@ actor FakeLibraryAPI: LibraryAPI {
         // A refresh after the reset loads normally.
         await s.refresh()
         #expect(s.albums.count == 5)
+    }
+
+    /// The player bar and the mini player strip both ask about the playing song: while one
+    /// check is out, the other doesn't send a second request.
+    @Test func checkSavedSkipsASongAlreadyBeingChecked() async {
+        let (s, api) = await store()
+        await api.holdNextCheck()
+        let first = Task { await s.checkSaved(["spotify:track:1"]) }
+        while await api.isSavedCalls == 0 { await Task.yield() }
+        await s.checkSaved(["spotify:track:1"])
+        await api.releaseCheck()
+        await first.value
+        #expect(await api.isSavedCalls == 1)
+        // Once answered, a later check asks again (the song may have been saved elsewhere).
+        await s.checkSaved(["spotify:track:1"])
+        #expect(await api.isSavedCalls == 2)
     }
 
     @Test func aHeartAnsweredAfterAResetChangesNothing() async {

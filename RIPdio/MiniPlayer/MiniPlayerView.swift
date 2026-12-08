@@ -31,7 +31,12 @@ struct MiniPlayerView: View {
                 .padding(.trailing, 10)
         }
         .frame(width: MiniPlayerMetric.width, height: MiniPlayerMetric.height)
-        .background(BlurredArtBackground(source: model.blurSource ?? .mesh([])))
+        .background {
+            ZStack {
+                BlurredArtBackground(source: model.blurSource ?? .mesh([]))
+                MiniDragArea()
+            }
+        }
         .environment(\.colorScheme, .dark)
         .ignoresSafeArea(.container, edges: .top)
         .background(MiniPlayerWindowConfigurator(model: model))

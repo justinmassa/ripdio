@@ -102,6 +102,10 @@ final class AppModel {
     /// The next strip to appear comes up without becoming key (the launch restore).
     @ObservationIgnored private(set) var miniOpensQuietly = false
     @ObservationIgnored private var launchRestoreDone = false
+    /// Until then, the big window showing itself during a mini-mode launch is SwiftUI's own show
+    /// at launch and is hidden again; after it, the person brought it up (Window menu): leave mini.
+    @ObservationIgnored private var launchHideUntil: Date?
+    @ObservationIgnored private var mainKeyObserver: NSObjectProtocol?
     /// Set when the app starts quitting: windows closing after that don't change the mode.
     @ObservationIgnored var isTerminating = false
 
@@ -276,7 +280,22 @@ final class AppModel {
     /// hidden again and the strip opens in its place.
     func attachMainWindow(_ window: NSWindow) {
         mainWindow = window
+        if let mainKeyObserver { NotificationCenter.default.removeObserver(mainKeyObserver) }
+        mainKeyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification,
+                                                                 object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.mainWindowBecameKey() }
+        }
         restoreMiniPlayerIfNeeded()
+    }
+
+    /// The big window became key while the strip is the mode.
+    private func mainWindowBecameKey() {
+        guard isMiniPlayer, let mainWindow else { return }
+        if let until = launchHideUntil, Date() < until {
+            mainWindow.orderOut(nil)
+        } else {
+            exitMiniPlayer()
+        }
     }
 
     /// Runs once, when both the big window and `openWindow` are known.
@@ -289,6 +308,7 @@ final class AppModel {
         // SwiftUI shows (and keys) the big window itself after this; hide it now and again on the
         // next turn, transparent in between so it doesn't flash.
         window.alphaValue = 0
+        launchHideUntil = Date().addingTimeInterval(2)
         window.orderOut(nil)
         DispatchQueue.main.async { [weak self, weak window] in
             guard let window else { return }

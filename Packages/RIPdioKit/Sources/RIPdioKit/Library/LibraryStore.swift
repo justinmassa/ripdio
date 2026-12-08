@@ -51,6 +51,8 @@ public final class LibraryStore {
     @ObservationIgnored private var lastRefresh: ContinuousClock.Instant?
     /// Bumped by `reset()`; a load started before it stops writing.
     @ObservationIgnored private var generation = 0
+    /// Songs whose saved check is out now.
+    @ObservationIgnored private var checking: Set<String> = []
 
     public init(api: any LibraryAPI) {
         self.api = api
@@ -170,7 +172,13 @@ public final class LibraryStore {
     /// Looks up hearts for URIs not seen in the library yet (an album page's tracks).
     public func checkSaved(_ uris: [String]) async {
         let gen = generation
-        guard !uris.isEmpty, let flags = try? await api.isSaved(uris), gen == generation else { return }
+        // Songs already being checked (the player bar and the mini player ask about the same
+        // song at once) aren't asked about twice.
+        let uris = uris.filter { !checking.contains($0) }
+        guard !uris.isEmpty else { return }
+        checking.formUnion(uris)
+        defer { checking.subtract(uris) }
+        guard let flags = try? await api.isSaved(uris), gen == generation else { return }
         for (uri, on) in zip(uris, flags) {
             if on { saved.insert(uri) } else { saved.remove(uri) }
         }
