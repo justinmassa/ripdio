@@ -63,6 +63,10 @@ final class DiscoveryModel {
     private(set) var lazy: [String: LazyAlbums] = [:]
     /// The Recommendations batch shown, or nil before there is one.
     private(set) var recommendations: RecommendationFeedState?
+    /// Whether the last taste profile sent to the AI had little to go on (no typed taste, no
+    /// ListenBrainz top artists or albums); nil until the feed has built one. The empty state
+    /// then suggests describing your taste in Settings.
+    private(set) var recommendationTasteThin: Bool?
     private(set) var states: [String: LoadState] = [:]
     /// Lists with a "More" lookup running (the button shows "Loading…").
     private(set) var loadingMore: Set<String> = []
@@ -132,6 +136,7 @@ final class DiscoveryModel {
         newReleases = NewReleaseSections()
         lazy = [:]
         recommendations = nil
+        recommendationTasteThin = nil
         states = [:]
         loadingMore = []
         failures = [:]
@@ -257,9 +262,9 @@ final class DiscoveryModel {
             if !cached.list.albums.isEmpty { states[key] = .loaded }
         }
         guard generate, gen == generation else { return }
-        if recommendations == nil || recommendations?.list.albums.isEmpty == true, states[key] != .loaded {
-            states[key] = .loading
-        }
+        // Nothing on screen: show "Loading…" while the feed works (it may be buying a new batch
+        // in place of one that came to nothing), never an empty state for work still running.
+        if recommendations?.list.albums.isEmpty ?? true { states[key] = .loading }
         await prepareRecommendations()
         await runFeed(gen, label: "Recommendations") { try await feed.load(force: false) }
     }
@@ -276,6 +281,14 @@ final class DiscoveryModel {
         await runFeed(gen, label: "more recommendations", retry: { [weak self] in
             Task { await self?.moreRecommendations() }
         }) { try await feed.more() }
+    }
+
+    /// "Try again" on the empty page: the current batch's waiting picks first, else a new batch
+    /// (the feed never reuses one that came to nothing).
+    func retryRecommendations() async {
+        clearFailure(Self.recommendationsKey)
+        states[Self.recommendationsKey] = .loading
+        await loadRecommendations(generate: true)
     }
 
     /// The person accepted the note about what goes to their AI: remember it and load.
@@ -297,14 +310,17 @@ final class DiscoveryModel {
             guard let self else { return }
             Task { await self.loadRecommendations(generate: true) }
         }
-        do {
-            let s = try await op()
-            guard gen == generation else { return }
+        let result: Result<RecommendationFeedState, Error>
+        do { result = .success(try await op()) } catch { result = .failure(error) }
+        let thin = await feed?.tasteIsThin
+        guard gen == generation else { return }
+        if let thin { recommendationTasteThin = thin }
+        switch result {
+        case .success(let s):
             recommendations = s
             states[key] = .loaded
             clearFailure(key)
-        } catch {
-            guard gen == generation else { return }
+        case .failure(let error):
             switch error {
             case DiscoveryError.listenBrainzMissing:
                 settleNeeds(.needsListenBrainz(.missing))

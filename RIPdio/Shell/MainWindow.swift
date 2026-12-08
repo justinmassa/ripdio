@@ -100,7 +100,11 @@ private struct ContentArea: View {
                 ErrorStrip(error: error) { model.navigate(.settings) }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // A page wider than its room (a row of fixed-size tiles) overflows and is clipped here,
+        // never pushing the window's stack wider than the window, which centres it and cuts the
+        // sidebar off at the left.
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
         .background(Color.rdio(.page))
     }
 }

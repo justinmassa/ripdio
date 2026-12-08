@@ -78,7 +78,11 @@ struct TileRow<Item, Tile: View>: View {
         HStack(alignment: .top, spacing: RdioTheme.Metric.gridGutter) {
             ForEach(Array(items.prefix(fits).enumerated()), id: \.offset) { tile($0.element) }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // `minWidth: 0`: the row is as wide as the page offers, never as wide as its tiles. Without
+        // it the frame grew to fit the tiles, so a count picked at a wider size (a first layout
+        // at the 1140pt default size, before the window takes its restored 940pt frame) measured
+        // itself, kept four tiles in room for three, and pushed the whole window 97pt left.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .background(GeometryReader { p in
             Color.clear
                 .onAppear { width = p.size.width }

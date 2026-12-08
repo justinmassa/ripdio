@@ -28,7 +28,12 @@ struct RecommendationsView: View {
             } else if case .needsListenBrainz(let reason) = state {
                 NeedsListenBrainzState(model: model, reason: reason, message: Self.needsMessage(reason, inputs))
             } else if albums.isEmpty {
-                DiscoveryStatusNote(model: model, state: state, empty: "No new albums to suggest right now.")
+                if Self.showsLoading(state: state, hasBatch: feed != nil) {
+                    DiscoveryStatusNote(model: model, state: .loading)
+                } else {
+                    RecommendationsEmptyState(model: model,
+                                              thinTaste: Self.thinTaste(discovery.recommendationTasteThin, inputs))
+                }
             } else {
                 if let feed { SourceNote(lines: Self.sourceLines(feed.source, inputs)) }
                 AlbumGrid(model: model, albums: albums) { feed?.reason(for: $0) }
@@ -40,6 +45,23 @@ struct RecommendationsView: View {
             }
         }
         .task { await discovery.loadRecommendations(generate: true) }
+    }
+
+    /// "Loading…" only while a load runs, or before the first one starts. A finished load with
+    /// nothing to show (or a failed one) gets the empty state with "Try again" instead.
+    static func showsLoading(state: LoadState, hasBatch: Bool) -> Bool {
+        switch state {
+        case .loading: true
+        case .idle: !hasBatch
+        default: false
+        }
+    }
+
+    /// Suggest describing your taste when the AI had little to go on: no typed taste and no
+    /// ListenBrainz top artists or albums. Typed taste only reaches an AI, so only with one set up.
+    static func thinTaste(_ reported: Bool?, _ inputs: RecommendationInputs) -> Bool {
+        guard inputs.aiConfigured else { return false }
+        return reported ?? inputs.taste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Under the title: where these came from, and the one thing that would make them better.
@@ -71,6 +93,32 @@ struct RecommendationsView: View {
         case .unknownUser, .notReady:
             return nil
         }
+    }
+}
+
+/// A finished load with no albums: say so plainly and offer another try; when the AI had little
+/// to go on, point to the taste box in Settings.
+private struct RecommendationsEmptyState: View {
+    let model: AppModel
+    let thinTaste: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("No recommendations yet.")
+                .font(.system(size: 13))
+                .foregroundStyle(Color.rdio(.textSecondary))
+            RdioButton(title: "Try again") { Task { await model.discovery.retryRecommendations() } }
+            if thinTaste {
+                Text("Describe your taste in Settings and your AI has more to go on.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.rdio(.textSecondary))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 520, alignment: .leading)
+                    .padding(.top, 8)
+                RdioButton(title: "Open settings") { model.navigate(.settings) }
+            }
+        }
+        .padding(.vertical, 24)
     }
 }
 
