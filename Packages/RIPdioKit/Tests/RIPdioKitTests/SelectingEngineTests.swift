@@ -69,6 +69,20 @@ extension FakePlayerAPI {
         #expect(await e.kind() == .appleScript)
     }
 
+    /// A play from RIPdio while a phone is in charge transfers first: on an engine whose Connect
+    /// half was never prepared (AppleScript plays), that is one device lookup and the transfer.
+    @Test func transferHereFromAppleScriptModeCostsTwoRequests() async throws {
+        let (e, runner, api) = make()
+        try await e.transferHere()
+        #expect(await api.devicesCalls == 1)
+        #expect(await api.transfers.count == 1)
+        #expect(await api.totalCalls == 2)
+        #expect(runner.events.isEmpty)
+        // A second transfer reuses the device it found.
+        try await e.transferHere()
+        #expect(await api.totalCalls == 3)
+    }
+
     @Test func isLocalDeviceRecognisesBothIDs() async throws {
         let (e, _, _) = make()
         let script = Device(id: AppleScriptEngine.localDeviceID, name: "x", type: "Computer", isActive: true, volumePercent: nil)

@@ -252,7 +252,8 @@ public final class PlaybackCoordinator {
     public func playContext(uri: String, shuffle: Bool) {
         userActed()
         runAction { c in
-            guard await c.send({ try await c.engine.playContext(uri, shuffle: shuffle) }) else { return }
+            guard await c.takeOverFromRemote(),
+                  await c.send({ try await c.engine.playContext(uri, shuffle: shuffle) }) else { return }
             c.contextURI = uri
             c.mode = .local
             c.suspended = true
@@ -443,7 +444,7 @@ public final class PlaybackCoordinator {
 
     /// Plays the queue's current track, skipping unplayable ones (bounded).
     func playCurrent(startMs: Int = 0) async {
-        guard await takeOverFromRemote() else { return }
+        if queue.currentTrackURI != nil, !(await takeOverFromRemote()) { return }
         var skips = 0
         var start = startMs
         while let uri = queue.currentTrackURI {
@@ -510,7 +511,7 @@ public final class PlaybackCoordinator {
     /// other device's remote, and the error shows. Kept apart from the play loop, so a transfer's
     /// "not found" never reads as an unplayable song.
     private func takeOverFromRemote() async -> Bool {
-        guard case .remote = mode, await engine.stateIsLocal(), queue.currentTrackURI != nil else { return true }
+        guard case .remote = mode, await engine.stateIsLocal() else { return true }
         do {
             try await engine.transferHere()
         } catch {

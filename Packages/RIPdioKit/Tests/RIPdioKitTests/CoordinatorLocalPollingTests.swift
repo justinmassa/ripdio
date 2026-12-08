@@ -487,4 +487,27 @@ private func fullTrack(_ uri: String) -> Track {
         #expect(c.mode == .local)
         c.stop()
     }
+    /// An unreadable playlist started while the phone is in charge moves playback here first too.
+    @Test func playContextWhilePhoneInChargeTransfersFirst() async throws {
+        let rig = LocalRig(); let c = rig.make()
+        await rig.engine.setRemote(phone())
+        await rig.launch(c)
+        c.playContext(uri: "spotify:playlist:x", shuffle: false); await c.actionTask?.value
+        #expect(await rig.engine.calls == ["transfer", "context"])
+        #expect(c.mode == .local)
+        c.stop()
+    }
+
+    @Test func playContextFailedTransferSendsNoContext() async throws {
+        let rig = LocalRig(); let c = rig.make()
+        await rig.engine.setRemote(phone())
+        await rig.launch(c)
+        await rig.engine.setTransferError(SpotifyError.server(500))
+        c.playContext(uri: "spotify:playlist:x", shuffle: false); await c.actionTask?.value
+        #expect(await rig.engine.calls == ["transfer"])
+        #expect(c.mode == .remote(deviceName: "Phone"))
+        #expect(c.contextURI == nil)
+        #expect(c.lastError != nil)
+        c.stop()
+    }
 }

@@ -364,7 +364,7 @@ public final class LibraryStore {
         } catch {
             guard gen == generation else { return nil }
             report(error)
-            if stage == "full" { libraryLog.info("\(list, privacy: .public) whole read stopped partway; left incomplete") }
+            if stage == "full" { libraryLog.notice("\(list, privacy: .public) whole read stopped partway; left incomplete") }
             return (nil, stage == "incremental" ? complete : false)
         }
     }
@@ -385,7 +385,7 @@ public final class LibraryStore {
 
     /// Counts only, never names: an incomplete list costs heart checks, so it should be visible.
     private func logIncomplete<T>(_ list: String, _ r: IncrementalSync.Result<T>, why: String) {
-        libraryLog.info("""
+        libraryLog.notice("""
             \(list, privacy: .public) incomplete (\(why, privacy: .public)): \(r.items.count) rows + \
             \(r.skipped) skipped, Spotify counts \(r.total ?? -1)
             """)
