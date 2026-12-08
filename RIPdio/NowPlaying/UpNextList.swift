@@ -7,9 +7,6 @@ import RIPdioKit
 /// the current item can't be moved. Every edit goes through the coordinator, which saves it.
 struct UpNextList: View {
     let model: AppModel
-    /// Spotify's song details for the current item, by URI. The queue only stores URIs.
-    @State private var details: [String: Track] = [:]
-    @State private var detailsFor: UUID?
 
     private var coordinator: PlaybackCoordinator { model.coordinator }
     private var queue: QueueModel { coordinator.queue }
@@ -26,7 +23,7 @@ struct UpNextList: View {
         .padding(.trailing, 70)
         .frame(maxWidth: 640, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task(id: queue.current?.id) { await loadDetails() }
+        .task(id: queue.current?.id) { await model.queueDetails.load(for: queue.current) }
     }
 
     private var list: some View {
@@ -112,26 +109,10 @@ struct UpNextList: View {
     /// playing row and the jump target: a playlist can hold the same song twice.
     private func songs(of item: QueueItem) -> [(index: Int, track: Track)] {
         item.trackURIs.enumerated().compactMap { n, uri in
-            let known = detailsFor == item.id ? details[uri] : nil
+            let known = model.queueDetails.track(for: uri, in: item)
             let playing = coordinator.nowPlaying.flatMap { $0.uri == uri ? $0 : nil }
             return (known ?? playing).map { (n, $0) }
         }
-    }
-
-    /// Fetches song names and lengths for an album or playlist. Single songs and stations show
-    /// only what Spotify reports as playing; a failed load leaves just that, never made-up rows.
-    private func loadDetails() async {
-        guard let item = queue.current else { details = [:]; detailsFor = nil; return }
-        guard detailsFor != item.id else { return }
-        var tracks: [Track] = []
-        switch item.kind {
-        case .album(let id): tracks = (try? await model.catalog.allAlbumTracks(id: id)) ?? []
-        case .playlist(let id): tracks = ((try? await model.catalog.allPlaylistItems(id: id)) ?? []).compactMap(\.track)
-        case .track, .station: break
-        }
-        guard !Task.isCancelled else { return }
-        details = Dictionary(tracks.map { ($0.uri, $0) }, uniquingKeysWith: { first, _ in first })
-        detailsFor = item.id
     }
 }
 

@@ -6,32 +6,42 @@ import RIPdioKit
 /// window. Left to right: close and minimize, previous/play/next, the cover, song and artists
 /// over a thin scrubber with elapsed and total time, the heart, and "Back to full app". It reads
 /// the same `PlaybackCoordinator` as the player bar, so remote and whole-playlist playback behave
-/// the same; it never asks Spotify for anything itself.
+/// the same; it never asks Spotify for anything itself (the flip side reads the song names now
+/// playing's Up next list already loads, through the shared `QueueDetails`).
+///
+/// Clicking the cover turns the strip over like a card to the next 5 songs, then the window grows
+/// downward to fit them; clicking it again shrinks the window and turns it back. With Reduce Motion
+/// the sides cross-fade and the window resizes at once.
 struct MiniPlayerView: View {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scrubFraction: Double?
+    /// The side asked for: true once the cover was clicked to show Up next.
+    @State private var flipped = false
+    /// The card's turn: 0 shows the strip, 180 the Up next side.
+    @State private var angle: Double = 0
+    /// True from a cover click until the turn and the resize have both finished.
+    @State private var turning = false
+    /// The content height the window was last sized to (the window's ideal height).
+    @State private var shownHeight = MiniPlayerMetric.height
 
     private var coordinator: PlaybackCoordinator { model.coordinator }
 
     var body: some View {
-        HStack(spacing: 0) {
-            MiniWindowButtons(model: model)
-                .padding(.leading, 12)
-                .padding(.trailing, 12)
-            transport
-            cover
-                .padding(.leading, 12)
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                info(at: context.date)
-            }
-            .padding(.leading, 10)
-            .padding(.trailing, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            trailing
-                .padding(.trailing, 10)
+        let upNext = MiniUpNext.content(for: model)
+        let backHeight = MiniUpNext.height(for: upNext)
+        // Only SwiftUI content turns over; the blurred art and the AppKit drag area stay put.
+        ZStack(alignment: .top) {
+            front
+                .modifier(FlipFace(angle: angle, isBack: false, reduceMotion: reduceMotion))
+            back(upNext)
+                .modifier(FlipFace(angle: angle, isBack: true, reduceMotion: reduceMotion))
         }
-        .frame(width: MiniPlayerMetric.width, height: MiniPlayerMetric.height)
+        .frame(width: MiniPlayerMetric.width)
+        .frame(minHeight: MiniPlayerMetric.height, idealHeight: shownHeight,
+               maxHeight: MiniPlayerMetric.flippedMaxHeight, alignment: .top)
+        .clipped()
         .background {
             ZStack {
                 BlurredArtBackground(source: model.blurSource ?? .mesh([]))
@@ -50,6 +60,91 @@ struct MiniPlayerView: View {
         .task(id: coordinator.nowPlaying?.album?.id) {
             await model.refreshBlur(for: coordinator.nowPlaying)
         }
+        // The current item's song names, only while Up next shows (never cleared from here: now
+        // playing reads the same store).
+        .task(id: flipped ? coordinator.queue.current?.id : nil) {
+            guard flipped, let current = coordinator.queue.current else { return }
+            await model.queueDetails.load(for: current)
+        }
+        // Songs move on and names arrive while Up next shows: keep the window fitting the list.
+        .onChange(of: backHeight) { _, height in
+            guard flipped, !turning else { return }
+            resize(to: height) {}
+        }
+    }
+
+    // MARK: The two sides
+
+    /// The strip: controls, cover, song and position, heart and "Back to full app".
+    private var front: some View {
+        HStack(spacing: 0) {
+            MiniWindowButtons(model: model)
+                .padding(.leading, 12)
+                .padding(.trailing, 12)
+            transport
+            cover
+                .padding(.leading, 12)
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                info(at: context.date)
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            trailing
+                .padding(.trailing, 10)
+        }
+        .frame(width: MiniPlayerMetric.width, height: MiniPlayerMetric.height)
+    }
+
+    /// Up next: the same buttons, transport and cover in the same places (so the cover is still
+    /// under the pointer to turn back), then the list. One VoiceOver container, "Up next".
+    private func back(_ upNext: MiniUpNext.Content) -> some View {
+        MiniUpNextList(content: upNext) {
+            MiniWindowButtons(model: model)
+                .padding(.leading, 12)
+                .padding(.trailing, 12)
+            transport
+            backCover
+                .padding(.leading, 12)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Up next")
+    }
+
+    // MARK: The flip
+
+    private func toggleFlip() {
+        guard !turning else { return }
+        turning = true
+        if flipped {
+            flipped = false
+            resize(to: MiniPlayerMetric.height) {
+                turn(to: 0) { turning = false }
+            }
+        } else {
+            flipped = true
+            turn(to: 180) {
+                resize(to: MiniUpNext.height(for: MiniUpNext.content(for: model))) { turning = false }
+            }
+        }
+    }
+
+    /// Turns the card (about 0.35 s), or cross-fades the sides with Reduce Motion.
+    private func turn(to target: Double, then done: @escaping () -> Void) {
+        let animation: Animation = reduceMotion ? .easeInOut(duration: 0.2) : .easeInOut(duration: 0.35)
+        withAnimation(animation, completionCriteria: .logicallyComplete) {
+            angle = target
+        } completion: {
+            done()
+        }
+    }
+
+    /// Sizes the window's content to `height`, top edge fixed; at once with Reduce Motion.
+    private func resize(to height: CGFloat, then done: @escaping @MainActor () -> Void) {
+        shownHeight = height
+        guard let window = model.miniWindow else { done(); return }
+        MiniPlayerWindowConfigurator.animateHeight(to: height, of: window, animated: !reduceMotion,
+                                                   completion: done)
     }
 
     // MARK: Transport (the player bar's glyphs and calls, tighter)
@@ -84,19 +179,29 @@ struct MiniPlayerView: View {
     @ViewBuilder
     private var cover: some View {
         if let track = coordinator.nowPlaying {
-            Button(action: onCoverTap) {
-                coverImage(track)
-                    .frame(width: Self.coverSize, height: Self.coverSize)
-                    .clipped()
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Album cover")
+            coverButton(track, label: "Show up next")
         }
     }
 
-    /// Clicking the cover. Task 3 replaces this with the flip to Up next; until then it does nothing.
-    private func onCoverTap() {}
+    /// The Up next side's cover: always there (a blank square if the song stops), so the strip
+    /// can always be turned back.
+    private var backCover: some View {
+        coverButton(coordinator.nowPlaying, label: "Hide up next")
+    }
+
+    private func coverButton(_ track: Track?, label: String) -> some View {
+        Button(action: toggleFlip) {
+            Group {
+                if let track { coverImage(track) } else { Color.white.opacity(0.1) }
+            }
+            .frame(width: Self.coverSize, height: Self.coverSize)
+            .clipped()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .help(label)
+    }
 
     @ViewBuilder
     private func coverImage(_ track: Track) -> some View {
@@ -179,6 +284,31 @@ struct MiniPlayerView: View {
             .accessibilityLabel("Back to full app")
             .help("Back to full app (\u{2325}\u{2318}M)")
         }
+    }
+}
+
+/// One side of the turning card. Past 90 degrees the front is hidden and the back shows; the
+/// hidden side takes no clicks and is hidden from VoiceOver. With Reduce Motion the sides only
+/// cross-fade.
+private struct FlipFace: ViewModifier, Animatable {
+    var angle: Double
+    let isBack: Bool
+    let reduceMotion: Bool
+
+    nonisolated var animatableData: Double {
+        get { angle }
+        set { angle = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let visible = (angle > 90) == isBack
+        let fade = angle / 180
+        content
+            .rotation3DEffect(.degrees(reduceMotion ? 0 : (isBack ? angle - 180 : angle)),
+                              axis: (x: 0, y: 1, z: 0), perspective: 0.5)
+            .opacity(reduceMotion ? (isBack ? fade : 1 - fade) : (visible ? 1 : 0))
+            .allowsHitTesting(visible)
+            .accessibilityHidden(!visible)
     }
 }
 

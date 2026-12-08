@@ -17,6 +17,9 @@ struct MiniPlayerWindowConfigurator: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {
         // Applied live when the Settings switch changes.
         nsView.window?.level = model.miniPlayerFloats ? .floating : .normal
+        // The flip lets the content's height range grow, which can make SwiftUI mark the window
+        // resizable again: the strip's height is only ever changed by the flip.
+        nsView.window?.styleMask.remove(.resizable)
     }
 
     /// Grows or shrinks the strip's content to `height`, keeping its top edge where it is (the
@@ -29,6 +32,30 @@ struct MiniPlayerWindowConfigurator: NSViewRepresentable {
                                                             width: content.width, height: height))
         frame.origin.y = window.frame.maxY - frame.height
         window.setFrame(frame, display: true, animate: animated)
+    }
+
+    /// The flip's resize: animates the content to `height` with the top edge fixed (the window
+    /// grows or shrinks at the bottom). Instant when `animated` is false (Reduce Motion).
+    @MainActor
+    static func animateHeight(to height: CGFloat, of window: NSWindow, animated: Bool,
+                              completion: (@MainActor () -> Void)? = nil) {
+        window.styleMask.remove(.resizable)
+        let content = window.contentRect(forFrameRect: window.frame)
+        guard animated, abs(content.height - height) > 0.5 else {
+            setContentHeight(height, of: window, animated: false)
+            completion?()
+            return
+        }
+        var frame = window.frameRect(forContentRect: NSRect(x: content.minX, y: content.maxY - height,
+                                                            width: content.width, height: height))
+        frame.origin.y = window.frame.maxY - frame.height
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.25
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            window.animator().setFrame(frame, display: true)
+        }, completionHandler: {
+            MainActor.assumeIsolated { completion?() }
+        })
     }
 
     final class ConfiguringView: NSView {

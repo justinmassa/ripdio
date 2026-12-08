@@ -15,6 +15,9 @@ final class AppModel {
     let catalog: any CatalogAPI
     let library: LibraryStore
     let coordinator: PlaybackCoordinator
+    /// Song names and lengths for the current queue item, shared by now playing's Up next list
+    /// and the mini player's flip side so they never fetch the same item twice.
+    let queueDetails: QueueDetails
     /// Home, Trending, New Releases, Recommendations and Browse.
     let discovery: DiscoveryModel
     /// Builds artist stations, You FM and AutoPlay (the queue's refills and the Stations screen).
@@ -122,6 +125,7 @@ final class AppModel {
         self.api = api
         let catalog = catalog ?? api
         self.catalog = catalog
+        self.queueDetails = QueueDetails(catalog: catalog)
         let library = LibraryStore(api: catalog)
         self.library = library
         self.requestGuard = requestGuard

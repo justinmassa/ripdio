@@ -1,0 +1,175 @@
+import SwiftUI
+import RIPdioKit
+
+/// The flip side's sizes. The top row is the strip's own height, so the cover stays put.
+enum MiniUpNextMetric {
+    static let rowHeight: CGFloat = 34
+    static let hairline: CGFloat = 1
+    static let bottomPadding: CGFloat = 8
+    /// The spec's "next 5 songs".
+    static let limit = 5
+}
+
+/// What the flip side lists, worked out from the coordinator's state alone (no Spotify calls).
+@MainActor
+enum MiniUpNext {
+    struct Row: Identifiable {
+        let id: String
+        let title: String
+        /// A song's length, or a queued item's subtitle.
+        let detail: String
+        let isSong: Bool
+        let accessibilityLabel: String
+        let play: () -> Void
+    }
+
+    enum Content {
+        /// Whole-playlist playback: RIPdio can't see Spotify's song list.
+        case spotifyPicks
+        /// Nothing follows the current song.
+        case nothing
+        /// The rows that have details. Empty while the current item's songs are still loading.
+        case rows([Row])
+    }
+
+    static func content(for model: AppModel) -> Content {
+        let coordinator = model.coordinator
+        if coordinator.contextURI != nil { return .spotifyPicks }
+        let queue = coordinator.queue
+        let entries = queue.upcoming(limit: MiniUpNextMetric.limit)
+        if entries.isEmpty { return .nothing }
+        let rows: [Row] = entries.compactMap { entry in
+            switch entry {
+            case .song(let index, let uri):
+                // A song whose details aren't loaded is skipped, never shown made up.
+                guard let current = queue.current,
+                      let track = model.queueDetails.track(for: uri, in: current) else { return nil }
+                let length = Durations.short(track.durationMs)
+                return Row(id: "song-\(current.id.uuidString)-\(index)", title: track.name, detail: length,
+                           isSong: true, accessibilityLabel: "Play \(track.name), \(length)") {
+                    coordinator.jump(toTrack: index)
+                }
+            case .item(let item):
+                return Row(id: item.id.uuidString, title: item.title, detail: item.subtitle,
+                           isSong: false, accessibilityLabel: "Play \(item.title)") {
+                    // No queue call plays a waiting item in place: take it out of up next and
+                    // play it now (the playing item goes to history, as with any plain play).
+                    coordinator.remove(id: item.id)
+                    coordinator.play(item, gesture: .plain)
+                }
+            }
+        }
+        return .rows(rows)
+    }
+
+    /// The flip side's full height: the strip row, the hairline, the lines and a little space.
+    static func height(for content: Content) -> CGFloat {
+        let lines: Int
+        switch content {
+        case .spotifyPicks, .nothing: lines = 1
+        case .rows(let rows): lines = max(rows.count, 1)
+        }
+        return MiniPlayerMetric.height + MiniUpNextMetric.hairline
+            + CGFloat(lines) * MiniUpNextMetric.rowHeight + MiniUpNextMetric.bottomPadding
+    }
+}
+
+/// The mini player's flip side: the strip's top row (`leading`, which carries the cover that flips
+/// back) beside the "UP NEXT" header, a hairline, then the next songs. Clicking one plays it.
+struct MiniUpNextList<Leading: View>: View {
+    let content: MiniUpNext.Content
+    @ViewBuilder let leading: Leading
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                leading
+                Text("UP NEXT")
+                    .font(.system(size: RdioTheme.Metric.sectionHeaderSize))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(.leading, 12)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+            }
+            .frame(height: MiniPlayerMetric.height)
+            Rectangle()
+                .fill(.white.opacity(0.25))
+                .frame(height: MiniUpNextMetric.hairline)
+                .padding(.horizontal, 12)
+                .accessibilityHidden(true)
+            lines
+            Spacer(minLength: MiniUpNextMetric.bottomPadding)
+        }
+        .frame(width: MiniPlayerMetric.width, height: MiniUpNext.height(for: content), alignment: .top)
+    }
+
+    @ViewBuilder private var lines: some View {
+        switch content {
+        case .spotifyPicks:
+            message("Spotify picks the next song")
+        case .nothing:
+            message("Nothing up next")
+        case .rows(let rows):
+            if rows.isEmpty {
+                // Still loading the current item's songs: keep the line's space, show nothing.
+                Color.clear.frame(height: MiniUpNextMetric.rowHeight)
+            } else {
+                ForEach(rows) { MiniUpNextRow(row: $0) }
+            }
+        }
+    }
+
+    private func message(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12))
+            .foregroundStyle(.white.opacity(0.6))
+            .padding(.horizontal, 16)
+            .frame(height: MiniUpNextMetric.rowHeight, alignment: .leading)
+    }
+}
+
+/// One line of the flip side: a song's name and length, or a queued item's title over its
+/// subtitle. The whole line is the play button.
+private struct MiniUpNextRow: View {
+    let row: MiniUpNext.Row
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: row.play) {
+            HStack(spacing: 0) {
+                if row.isSong {
+                    Text(row.title)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 12)
+                    Text(row.detail)
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.55))
+                } else {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(row.title)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white)
+                        if !row.detail.isEmpty {
+                            Text(row.detail)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.white.opacity(0.55))
+                        }
+                    }
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    Spacer(minLength: 12)
+                }
+            }
+            .padding(.horizontal, 16)
+            .frame(height: MiniUpNextMetric.rowHeight)
+            .background(.white.opacity(hover ? 0.08 : 0))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .accessibilityLabel(row.accessibilityLabel)
+    }
+}
