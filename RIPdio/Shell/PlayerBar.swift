@@ -273,18 +273,30 @@ struct SaveTrackButton: View {
 
     private var saved: Bool { model.library.isSaved(track.uri) }
     private var myPlaylists: [SidebarPlaylist] { model.playlists.filter(\.editable) }
+    /// When Spotify's daily limit blocks Liked Songs: the plain message, for the tooltip and the click.
+    private var blockedMessage: String? {
+        model.library.heartsBlockedUntil.map { UserFacingError.quotaBlocked(.hearts, until: $0).message }
+    }
 
     var body: some View {
-        Button { model.toggleFavorite(.track(track)) } label: {
+        Button {
+            if let until = model.library.heartsBlockedUntil {
+                model.library.lastError = .quotaBlocked(.hearts, until: until)
+            } else {
+                model.toggleFavorite(.track(track))
+            }
+        } label: {
             Image(systemName: saved ? "heart.fill" : "heart")
                 .font(.system(size: 14))
                 .foregroundStyle(saved ? Color(RdioTheme.Color.explicit) : .white)
+                .opacity(blockedMessage == nil ? 1 : 0.5)
                 .frame(width: 24, height: 30)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(saved ? "Remove from Liked Songs" : "Add to Liked Songs")
-        .help(saved ? "In your Liked Songs. Right-click to add to a playlist" : "Add to Liked Songs. Right-click to add to a playlist")
+        .accessibilityHint(blockedMessage ?? "")
+        .help(blockedMessage ?? (saved ? "In your Liked Songs. Right-click to add to a playlist" : "Add to Liked Songs. Right-click to add to a playlist"))
         .contextMenu {
             if !myPlaylists.isEmpty {
                 Menu("Add to playlist") {

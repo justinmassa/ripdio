@@ -81,3 +81,33 @@ func quotaMessage(resetIn seconds: Int, now: Date = Date()) -> String {
     let when = Calendar.current.isDate(reset, inSameDayAs: now) ? "at \(time)" : "tomorrow at \(time)"
     return "Spotify\u{2019}s daily limit for your developer account is used up. It comes back \(when)."
 }
+
+/// The part of the app a spent Spotify allowance blocks, for the plain "blocked until" message.
+public enum QuotaFeature: String, Sendable {
+    case library, hearts, playlists, search, remotePlayback
+
+    var phrase: String {
+        switch self {
+        case .library: "your library"
+        case .hearts: "Liked Songs"
+        case .playlists: "playlists"
+        case .search: "search"
+        case .remotePlayback: "other devices"
+        }
+    }
+
+    var stillWorks: String {
+        self == .remotePlayback ? "Music on this Mac keeps playing." : "Playing music still works."
+    }
+}
+
+extension UserFacingError {
+    /// "Spotify's daily limit for Liked Songs is used up until 3:40 PM. Playing music still works."
+    /// The time carries a short date when it isn't today.
+    public static func quotaBlocked(_ feature: QuotaFeature, until: Date, now: Date = Date()) -> UserFacingError {
+        let time = until.formatted(date: .omitted, time: .shortened)
+        let when = Calendar.current.isDate(until, inSameDayAs: now)
+            ? time : "\(time) on \(until.formatted(.dateTime.month(.abbreviated).day()))"
+        return UserFacingError(message: "Spotify\u{2019}s daily limit for \(feature.phrase) is used up until \(when). \(feature.stillWorks)")
+    }
+}

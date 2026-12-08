@@ -285,7 +285,7 @@ public actor SpotifyAPI {
             try quota.checkAvailable(path: req.path)
             let token = try await tokens.accessToken()
             let request = try urlRequest(req, token: token)
-            quota.recordRequest()
+            quota.recordRequest(path: req.path)
             let started = Date()
             let (data, resp) = try await session.data(for: request)
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0

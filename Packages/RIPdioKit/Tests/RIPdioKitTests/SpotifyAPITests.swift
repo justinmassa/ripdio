@@ -124,8 +124,8 @@ final class SleepLog: @unchecked Sendable {
     }
 
     @Test func endpointKeysFoldSpotifyIDs() {
-        #expect(SpotifyQuota.endpoint("/albums/1OjG4rVJguph3dmrpLZ5M3/tracks") == "albums/{id}/tracks")
-        #expect(SpotifyQuota.endpoint("/me/player") == "me/player")
+        #expect(SpotifyQuota.endpoint("/albums/1OjG4rVJguph3dmrpLZ5M3/tracks") == "/albums/{id}/tracks")
+        #expect(SpotifyQuota.endpoint("/me/player") == "/me/player")
     }
 
     @Test func rateLimitedWithoutQuotaReason() async throws {

@@ -133,7 +133,8 @@ final class AppModel {
         let catalog = catalog ?? api
         self.catalog = catalog
         self.queueDetails = QueueDetails(catalog: catalog)
-        let library = LibraryStore(api: catalog)
+        let quota = api.quota
+        let library = LibraryStore(api: catalog, quotaBlockedUntil: { quota.blockedUntil(path: "/me/library") })
         self.library = library
         self.requestGuard = requestGuard
         self.discovery = discovery(library)

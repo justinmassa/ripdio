@@ -84,6 +84,8 @@ extension AppModel {
     /// Hearts or un-hearts; Favorites gains or loses the album or song once Spotify agrees.
     func toggleFavorite(_ target: ActionTarget) {
         Task {
+            // Blocked: skip the album lookup too; the store says why nothing happened.
+            if library.heartsBlockedUntil != nil { await library.toggleSaved(uri: target.uri); return }
             switch target {
             case .album(let a):
                 // Discovery tiles can hold a partial album (no track count, sometimes no artists);

@@ -56,8 +56,39 @@ public final class LibraryStore {
     /// URIs whose saved state is known (`saved` holds the ones that are saved).
     @ObservationIgnored private var known: Set<String> = []
 
-    public init(api: any LibraryAPI) {
+    /// When the library group's daily allowance comes back, from the app's quota record.
+    @ObservationIgnored private let quotaBlockedUntil: @Sendable () -> Date?
+    @ObservationIgnored private var blockedUntilStored: Date?
+
+    /// Set while Spotify's daily limit blocks the library group; the heart reads it. Nil when not
+    /// blocked.
+    public var heartsBlockedUntil: Date? {
+        guard let d = blockedUntilStored, d > Date() else { return nil }
+        return d
+    }
+
+    /// - Parameter quotaBlockedUntil: when the library group's daily allowance comes back (the app
+    ///   passes `SpotifyQuota.persistent.blockedUntil(path: "/me/library")`), nil when it isn't spent.
+    public init(api: any LibraryAPI, quotaBlockedUntil: @escaping @Sendable () -> Date? = { nil }) {
         self.api = api
+        self.quotaBlockedUntil = quotaBlockedUntil
+    }
+
+    /// Re-reads the quota record; true while the library group is blocked.
+    @discardableResult
+    private func refreshBlock() -> Bool {
+        if let d = quotaBlockedUntil(), d > Date() { blockedUntilStored = d }
+        else if let d = blockedUntilStored, d <= Date() { blockedUntilStored = nil }
+        return heartsBlockedUntil != nil
+    }
+
+    /// The plain "limit used up until ..." error when `error` is Spotify's daily limit, and the
+    /// library group is remembered as blocked until then.
+    private func quotaError(_ error: Error, _ feature: QuotaFeature) -> UserFacingError? {
+        guard case SpotifyError.rateLimited(let seconds, quotaExceeded: true) = error else { return nil }
+        let until = Date().addingTimeInterval(TimeInterval(seconds))
+        if until > (blockedUntilStored ?? .distantPast) { blockedUntilStored = until }
+        return .quotaBlocked(feature, until: until)
     }
 
     // MARK: Loading
@@ -162,7 +193,7 @@ public final class LibraryStore {
         } catch {
             guard gen == generation, !Self.isCancellation(error) else { return nil }
             if loadError == nil {
-                loadError = UserFacingError(error, fallback: "Couldn't load your library. Check your connection.")
+                loadError = quotaError(error, .library) ?? UserFacingError(error, fallback: "Couldn't load your library. Check your connection.")
             }
             return nil
         }
@@ -179,10 +210,17 @@ public final class LibraryStore {
         // song at once) aren't asked about twice.
         let uris = uris.filter { !checking.contains($0) }
         guard !uris.isEmpty else { return }
+        // Blocked: the heart's tooltip says why, so every song change doesn't raise the error again.
+        if refreshBlock() { return }
         checking.formUnion(uris)
         // A check from before a reset doesn't clear the new library's in-flight marks.
         defer { if gen == generation { checking.subtract(uris) } }
-        guard let flags = try? await api.isSaved(uris), gen == generation else { return }
+        let flags: [Bool]
+        do { flags = try await api.isSaved(uris) } catch {
+            if gen == generation, let e = quotaError(error, .hearts) { lastError = e }
+            return
+        }
+        guard gen == generation else { return }
         for (uri, on) in zip(uris, flags) {
             if on { saved.insert(uri) } else { saved.remove(uri) }
             known.insert(uri)
@@ -223,6 +261,10 @@ public final class LibraryStore {
 
     /// The new saved state, or nil when Spotify refused (heart restored, error set).
     private func toggle(_ uri: String) async -> Bool? {
+        if refreshBlock(), let until = heartsBlockedUntil {
+            lastError = .quotaBlocked(.hearts, until: until)
+            return nil
+        }
         let wasSaved = saved.contains(uri)
         setSavedLocally(uri, !wasSaved)
         let gen = generation
@@ -233,6 +275,7 @@ public final class LibraryStore {
         } catch {
             guard gen == generation else { return nil }
             setSavedLocally(uri, wasSaved)
+            if let e = quotaError(error, .hearts) { lastError = e; return nil }
             lastError = UserFacingError(message: wasSaved
                 ? "Couldn't remove that from your favorites. Try again."
                 : "Couldn't add that to your favorites. Try again.")

@@ -249,7 +249,8 @@ struct NowPlayingHeart: View {
         .opacity(rowHovered || saved ? 1 : 0)
         .allowsHitTesting(rowHovered || saved)
         .accessibilityLabel(saved ? "Remove from Liked Songs" : "Add to Liked Songs")
-        .help(saved ? "In your Spotify Liked Songs" : "Add to Liked Songs")
+        .help(model.library.heartsBlockedUntil.map { UserFacingError.quotaBlocked(.hearts, until: $0).message }
+              ?? (saved ? "In your Spotify Liked Songs" : "Add to Liked Songs"))
     }
 }
 

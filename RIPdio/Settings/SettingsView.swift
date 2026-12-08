@@ -127,14 +127,45 @@ struct SettingsView: View {
 /// today's count, and the reset time once the allowance is spent.
 private struct SpotifyUsageNote: View {
     let quota: SpotifyQuota
+    @State private var showAll = false
+
+    private static let topCount = 8
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { _ in
-            if let until = quota.exhaustedUntil {
-                SetupNote(text: "Requests to Spotify today: \(quota.requestsToday.formatted()). Spotify\u{2019}s daily limit is used up for some features until \(until.formatted(date: .abbreviated, time: .shortened)); everything else, including playing music, keeps working.")
-            } else {
-                SetupNote(text: "Requests to Spotify today: \(quota.requestsToday.formatted()). Spotify limits each developer account per day; listening itself doesn\u{2019}t count.")
+            let counts = quota.countsToday.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+            let blocks = quota.activeBlocks.sorted { $0.key < $1.key }
+            VStack(alignment: .leading, spacing: 6) {
+                if blocks.isEmpty {
+                    SetupNote(text: "Requests to Spotify today: \(quota.requestsToday.formatted()). Spotify limits each developer account per day. With RIPdio controlling Spotify directly, playing music on this Mac doesn\u{2019}t count.")
+                } else {
+                    SetupNote(text: "Requests to Spotify today: \(quota.requestsToday.formatted()). Spotify\u{2019}s daily limit is used up for some features; everything else, including playing music, keeps working.")
+                    ForEach(blocks, id: \.key) { group, until in
+                        Text("Blocked: \(Self.name(group)) until \(until.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.rdio(.textPrimary))
+                    }
+                }
+                ForEach(showAll ? counts : Array(counts.prefix(Self.topCount)), id: \.key) { endpoint, n in
+                    Text("\(endpoint): \(n.formatted())")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Color.rdio(.textSecondary))
+                }
+                if counts.count > Self.topCount {
+                    DisclosureGroup("Show all", isExpanded: $showAll) { EmptyView() }
+                        .font(.system(size: 12))
+                        .frame(maxWidth: 160)
+                }
             }
+        }
+    }
+
+    private static func name(_ group: String) -> String {
+        switch group {
+        case "library": "your library (saved songs, albums, artists, hearts)"
+        case "player": "remote playback on other devices"
+        case "search": "search"
+        default: group
         }
     }
 }
