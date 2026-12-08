@@ -63,6 +63,7 @@ public actor AppleScriptEngine: PlaybackEngine {
         try await launchIfNeeded()
         try await ensurePermission()
         if let expecting, expecting.durationMs != nil { expected = (uri, expecting) } else { expected = nil }
+        keepSpotifyBack()
         var landed = false
         var accepted = false
         for _ in 0..<2 where !landed {
@@ -157,6 +158,7 @@ public actor AppleScriptEngine: PlaybackEngine {
     public func playContext(_ uri: String, shuffle: Bool) async throws {
         try await launchIfNeeded()
         try await ensurePermission()
+        keepSpotifyBack()
         _ = try await script(SpotifyScript.playTrack(uri))
         _ = try await script(SpotifyScript.shuffle(shuffle))
         if shuffle { _ = try await script(SpotifyScript.next) }
@@ -166,6 +168,13 @@ public actor AppleScriptEngine: PlaybackEngine {
     public func previousTrack() async throws { try await command(SpotifyScript.previous) }
 
     // MARK: - Private
+
+    /// `play track` raises Spotify's window. Unless the person is in Spotify already, put it
+    /// back for the next few seconds (the send, a resend, and Spotify's late raise).
+    private func keepSpotifyBack() {
+        guard !launcher.spotifyIsFrontmost() else { return }
+        launcher.keepInBackground(seconds: 8)
+    }
 
     /// A transport command that needs a running Spotify; a quit Spotify is `noActiveDevice`.
     private func command(_ source: String) async throws {

@@ -105,7 +105,14 @@ final class ScriptLauncher: SpotifyAppLaunching, @unchecked Sendable {
     let unreadyProbes: Int
     private let lock = NSLock()
     private var _count = 0
+    private var _front = false
+    private var _guards = 0
     var launchCount: Int { lock.withLock { _count } }
+    /// Times the engine asked to keep Spotify out of the way after a play.
+    var backgroundGuards: Int { lock.withLock { _guards } }
+    func setFront(_ on: Bool) { lock.withLock { _front = on } }
+    func spotifyIsFrontmost() -> Bool { lock.withLock { _front } }
+    func keepInBackground(seconds: Double) { lock.withLock { _guards += 1 } }
     init(_ runner: FakeScriptRunner, runningAfterChecks: Int = 1, unreadyProbes: Int = 0) {
         self.runner = runner; self.runningAfterChecks = runningAfterChecks; self.unreadyProbes = unreadyProbes
     }
@@ -150,6 +157,26 @@ func scriptEngine(_ runner: FakeScriptRunner, _ launcher: ScriptLauncher? = nil,
         try await scriptEngine(runner, launcher).play(trackURIs: ["spotify:track:a"], startMs: 0)
         #expect(launcher.launchCount == 1)
         #expect(runner.commands.last == SpotifyScript.playTrack("spotify:track:a"))
+    }
+
+    /// Spotify's `play track` brings its window forward (2026-12-08): every play RIPdio sends
+    /// while Spotify isn't the front app pushes it back, once per play.
+    @Test func playKeepsSpotifyInTheBackground() async throws {
+        let runner = FakeScriptRunner()
+        let launcher = ScriptLauncher(runner)
+        let e = scriptEngine(runner, launcher)
+        try await e.play(trackURIs: ["spotify:track:A"], startMs: 0)
+        try await e.playContext("spotify:playlist:P", shuffle: false)
+        #expect(launcher.backgroundGuards == 2)
+    }
+
+    /// The person is using Spotify itself: leave it where it is.
+    @Test func playLeavesAFrontSpotifyAlone() async throws {
+        let runner = FakeScriptRunner()
+        let launcher = ScriptLauncher(runner)
+        launcher.setFront(true)
+        try await scriptEngine(runner, launcher).play(trackURIs: ["spotify:track:A"], startMs: 0)
+        #expect(launcher.backgroundGuards == 0)
     }
 
     @Test func playWithStartSeeks() async throws {
