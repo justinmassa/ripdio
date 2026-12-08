@@ -155,7 +155,9 @@ actor FakeLibraryAPI: LibraryAPI {
     /// The player bar and the mini player strip both ask about the playing song: while one
     /// check is out, the other doesn't send a second request.
     @Test func checkSavedSkipsASongAlreadyBeingChecked() async {
-        let (s, api) = await store()
+        // Never synced: a synced Liked Songs list would answer for the song without asking.
+        let api = FakeLibraryAPI()
+        let s = LibraryStore(api: api)
         await api.holdNextCheck()
         let first = Task { await s.checkSaved(["spotify:track:1"]) }
         while await api.isSavedCalls == 0 { await Task.yield() }
@@ -170,7 +172,9 @@ actor FakeLibraryAPI: LibraryAPI {
 
     /// Signing out while a check is out: the next library asks about the song again.
     @Test func resetForgetsChecksInFlight() async {
-        let (s, api) = await store()
+        // Never synced: a synced Liked Songs list would answer for the song without asking.
+        let api = FakeLibraryAPI()
+        let s = LibraryStore(api: api)
         await api.holdNextCheck()
         let first = Task { await s.checkSaved(["spotify:track:1"]) }
         while await api.isSavedCalls == 0 { await Task.yield() }
@@ -183,10 +187,12 @@ actor FakeLibraryAPI: LibraryAPI {
 
     /// The mini player skips its check when the heart's state is already known.
     @Test func savedStateIsKnownOnceCheckedLoadedOrToggled() async {
-        let (s, _) = await store()
+        // Never synced, so nothing is known by absence (a synced library answers for itself).
+        let s = LibraryStore(api: FakeLibraryAPI(albums: [saved(makeAlbum("1", "R", artist: "D"), "2014-09-03T00:00:00Z")]))
         #expect(!s.isSavedKnown("spotify:track:x"))
         await s.checkSaved(["spotify:track:x"])
         #expect(s.isSavedKnown("spotify:track:x"))
+        await s.refresh()
         #expect(s.isSavedKnown("spotify:album:1"))
         await s.toggleSaved(uri: "spotify:track:y")
         #expect(s.isSavedKnown("spotify:track:y"))

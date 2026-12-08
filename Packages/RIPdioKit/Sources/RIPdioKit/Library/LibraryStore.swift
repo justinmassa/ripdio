@@ -76,6 +76,8 @@ public final class LibraryStore {
     @ObservationIgnored private var checking: Set<String> = []
     /// URIs whose saved state is known (`saved` holds the ones that are saved).
     @ObservationIgnored private var known: Set<String> = []
+    /// URIs in the saved albums and Liked Songs lists themselves: their state needs no check.
+    @ObservationIgnored private var listed: Set<String> = []
 
     /// When the library group's daily allowance comes back, from the app's quota record.
     @ObservationIgnored private let quotaBlockedUntil: @Sendable () -> Date?
@@ -172,7 +174,7 @@ public final class LibraryStore {
         albumsComplete = false; tracksComplete = false
         artistsFetchedAt = nil; fullReloadAt = [:]
         saved = []; addedAt = [:]; searchKey = [:]; artistKey = [:]; nameKey = [:]
-        checking.removeAll(); known.removeAll()
+        checking.removeAll(); known.removeAll(); listed.removeAll()
         albumEdits = [:]; trackEdits = [:]
         userID = nil
         lastRefresh = nil
@@ -361,11 +363,12 @@ public final class LibraryStore {
         if start == 0 {
             let gone = Set(albumRows.map(\.album.uri)).subtracting(rows.map(\.album.uri))
             saved.subtract(gone)
+            listed.subtract(gone)
         }
         for s in rows[start...] {
             addedAt[s.album.id] = s.addedAt
             index(s.album)
-            saved.insert(s.album.uri); known.insert(s.album.uri)
+            saved.insert(s.album.uri); known.insert(s.album.uri); listed.insert(s.album.uri)
         }
         albumRows = rows
         albums = rows.map(\.album)
@@ -374,8 +377,9 @@ public final class LibraryStore {
     /// Replaces Liked Songs. Songs no longer in it lose their hearts.
     private func setTrackRows(_ rows: [SavedTrack]) {
         let uris = rows.map(\.track.uri)
-        saved.subtract(Set(trackRows.map(\.track.uri)).subtracting(uris))
-        saved.formUnion(uris); known.formUnion(uris)
+        let gone = Set(trackRows.map(\.track.uri)).subtracting(uris)
+        saved.subtract(gone); listed.subtract(gone)
+        saved.formUnion(uris); known.formUnion(uris); listed.formUnion(uris)
         trackRows = rows
         tracks = rows.map(\.track)
     }
@@ -408,32 +412,49 @@ public final class LibraryStore {
         let gen = generation
         // Songs already being checked (the player bar and the mini player ask about the same
         // song at once) aren't asked about twice.
-        let uris = uris.filter { !checking.contains($0) }
+        // Songs and albums the local library already answers for aren't asked about at all, and
+        // the rest go out at most 40 to a request.
+        let uris = uris.filter { !checking.contains($0) && !libraryAnswers($0) }
         guard !uris.isEmpty else { return }
         // Blocked: the heart's tooltip says why, so every song change doesn't raise the error again.
         if refreshBlock() { return }
         checking.formUnion(uris)
         // A check from before a reset doesn't clear the new library's in-flight marks.
         defer { if gen == generation { checking.subtract(uris) } }
-        let flags: [Bool]
-        do { flags = try await api.isSaved(uris) } catch {
-            if gen == generation, let e = quotaError(error, .hearts) { lastError = e }
-            return
+        for batch in uris.chunked(Self.checkBatch) {
+            let flags: [Bool]
+            do { flags = try await api.isSaved(batch) } catch {
+                if gen == generation, let e = quotaError(error, .hearts) { lastError = e }
+                return
+            }
+            guard gen == generation else { return }
+            for (uri, on) in zip(batch, flags) {
+                if on { saved.insert(uri) } else { saved.remove(uri) }
+                known.insert(uri)
+            }
         }
-        guard gen == generation else { return }
-        for (uri, on) in zip(uris, flags) {
-            if on { saved.insert(uri) } else { saved.remove(uri) }
-            known.insert(uri)
-        }
+    }
+
+    private static let checkBatch = 40
+
+    /// Whether the local library settles this URI: it is in a saved list, or its whole list synced
+    /// and it is not there (then it is not saved).
+    private func libraryAnswers(_ uri: String) -> Bool {
+        if listed.contains(uri) { return true }
+        if uri.hasPrefix("spotify:track:") { return tracksComplete }
+        if uri.hasPrefix("spotify:album:") { return albumsComplete }
+        return false
     }
 
     // MARK: Hearts
 
     public func isSaved(_ uri: String) -> Bool { saved.contains(uri) }
 
-    /// True once the heart's state is known: loaded with the library, checked, or toggled. The
-    /// mini player's heart skips its Spotify check for these.
-    public func isSavedKnown(_ uri: String) -> Bool { known.contains(uri) }
+    /// True once the heart's state is known: loaded with the library, checked, or toggled; or
+    /// answered by a fully synced list (a track not in complete Liked Songs is not liked). An
+    /// answer Spotify gave for one URI stays until the next sync. The mini player's heart skips
+    /// its Spotify check for these.
+    public func isSavedKnown(_ uri: String) -> Bool { known.contains(uri) || libraryAnswers(uri) }
 
     /// Hearts an album and, once Spotify agrees, adds it to (or drops it from) Favorites;
     /// a newly saved album goes to the top of "Recently added".
