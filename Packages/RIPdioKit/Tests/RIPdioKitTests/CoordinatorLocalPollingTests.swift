@@ -151,7 +151,7 @@ struct LocalRig {
         }
     }
 
-    /// `start()` (the launch probe), then waits until the poll loop has parked on the fake clock.
+    /// `start()`, then waits until the poll loop has parked on the fake clock.
     @MainActor func launch(_ c: PlaybackCoordinator) async {
         c.start()
         for _ in 0..<5000 where await clock.durations.isEmpty { await Task.yield() }
@@ -223,32 +223,6 @@ private func fullTrack(_ uri: String) -> Track {
         #expect(await rig.engine.plays.count == 1)
     }
 
-    @Test func unexpectedLocalStopProbesRemote() async throws {
-        let rig = LocalRig(); let c = rig.make()
-        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
-        await rig.run(c, seconds: 10)
-        await rig.engine.externalPause()
-        await rig.run(c, seconds: 1)
-        #expect(!c.isPlaying)
-        #expect(await rig.engine.remoteReads == 0)
-        #expect(c.pollInterval == .seconds(3))   // wakes for the probe, not the 5 s idle poll
-        await rig.engine.setRemote(phone())
-        await rig.run(c, seconds: 3)
-        #expect(await rig.engine.remoteReads == 1)
-        #expect(c.mode == .remote(deviceName: "Phone"))
-        #expect(c.nowPlaying?.uri == "spotify:track:P1")
-    }
-
-    @Test func unexpectedStopProbesOnceOnly() async throws {
-        let rig = LocalRig(); let c = rig.make()
-        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
-        await rig.run(c, seconds: 10)
-        await rig.engine.externalPause()
-        await rig.run(c, seconds: 600)
-        #expect(await rig.engine.remoteReads == 1)
-        #expect(c.mode == .local)
-    }
-
     @Test func ownPauseDoesNotProbe() async throws {
         let rig = LocalRig(); let c = rig.make()
         c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
@@ -269,78 +243,9 @@ private func fullTrack(_ uri: String) -> Track {
         #expect(await rig.engine.remoteReads == 0)
     }
 
-    @Test func remotePollsOnlyWhileActive() async throws {
-        let rig = LocalRig(); let c = rig.make()
-        await rig.engine.setRemote(phone())
-        await rig.launch(c)
-        #expect(await rig.engine.remoteReads == 1)   // the launch probe
-        #expect(c.mode == .remote(deviceName: "Phone"))
-        c.setAppActive(false)
-        await rig.run(c, seconds: 600)
-        #expect(await rig.engine.remoteReads == 1)
-        c.setAppActive(true); await c.actionTask?.value
-        #expect(await rig.engine.remoteReads == 2)
-        await rig.run(c, seconds: 60)
-        #expect(await rig.engine.remoteReads == 3)
-        await rig.run(c, seconds: 60)
-        #expect(await rig.engine.remoteReads == 4)
-        c.stop()
-    }
-
-    /// The "1 h phone in charge" budget: about 60 requests an hour with RIPdio in front, none
-    /// with it in the background.
-    @Test func hourOfPhoneInChargeCostsSixtyActiveNoneInBackground() async throws {
-        let rig = LocalRig(); let c = rig.make()
-        await rig.engine.setRemote(phone())
-        await rig.launch(c)
-        await rig.run(c, seconds: 3_600)
-        let activeHour = await rig.engine.remoteReads
-        #expect(activeHour == 61)   // the launch probe, then one a minute
-        c.setAppActive(false)
-        await rig.run(c, seconds: 3_600)
-        #expect(await rig.engine.remoteReads == activeHour)
-        #expect(await rig.engine.otherWebCalls == 0)
-        c.stop()
-    }
-
-    @Test func phoneStoppingReturnsToLocal() async throws {
-        let rig = LocalRig(); let c = rig.make()
-        await rig.engine.setRemote(phone())
-        await rig.launch(c)
-        #expect(c.mode == .remote(deviceName: "Phone"))
-        await rig.engine.setRemote(nil)
-        await rig.run(c, seconds: 60)
-        #expect(c.mode == .local)
-        c.stop()
-    }
-
-    @Test func activationWhileLocalPlayingSendsNothing() async throws {
-        let rig = LocalRig(); let c = rig.make()
-        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
-        await rig.run(c, seconds: 5)
-        c.setAppActive(false)
-        c.setAppActive(true); await c.actionTask?.value
-        #expect(await rig.engine.remoteReads == 0)
-    }
-
-    /// A probe naming this Mac (Spotify's device for it, by name) keeps RIPdio local.
-    @Test func launchProbeRecognisesThisMac() async throws {
-        let rig = LocalRig(); let c = rig.make()
-        await rig.engine.setRemote(PlaybackState(
-            device: Device(id: "connect-mac", name: "RIPdio Mac", type: "Computer", isActive: true, volumePercent: 50),
-            isPlaying: true, progressMs: 1_000, item: nil, context: nil, shuffle: false, repeatMode: .off))
-        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
-        await rig.launch(c)
-        await rig.run(c, seconds: 10)
-        #expect(await rig.engine.remoteReads == 1)
-        #expect(c.mode == .local)
-        #expect(c.isPlaying)
-        c.stop()
-    }
-
-    /// Reference day: 150 songs of 4 minutes (10 hours), both track-end shapes. One Web API
-    /// request in all, the launch probe.
-    @Test func simulatedDayOfLocalPlayMakesOneRemoteCall() async throws {
+    /// Reference day: 150 songs of 4 minutes (10 hours), both track-end shapes. No Web API
+    /// request at all.
+    @Test func simulatedDayOfLocalPlayMakesNoWebCalls() async throws {
         let rig = LocalRig(); let c = rig.make()
         await rig.engine.setEndShapes([.pausedAtZero, .nextTrack])
         for i in 0..<15 { c.play(album("Alb\(i)x", 10), gesture: .later) }
@@ -354,7 +259,7 @@ private func fullTrack(_ uri: String) -> Track {
         #expect(await rig.engine.plays.count == 150)
         #expect(Set(await rig.engine.plays).count == 150)
         #expect(!c.suspended)
-        #expect(await rig.engine.remoteReads == 1)
+        #expect(await rig.engine.remoteReads == 0)
         #expect(await rig.engine.otherWebCalls == 0)
         c.stop()
     }
@@ -423,50 +328,42 @@ private func fullTrack(_ uri: String) -> Track {
         #expect(!c.suspended)
         #expect(await rig.engine.remoteReads == 0)
     }
-    // MARK: Play while another device is in charge (I3)
+    // MARK: Other devices (owner, 2026-12-08: never watched; one manual move back)
 
-    /// The last probe saw the phone in charge: playing from RIPdio first moves playback to this
-    /// Mac over Connect, then plays the song over AppleScript as usual.
-    @Test func playWhilePhoneInChargeTransfersFirst() async throws {
+    /// Launch, a pause in the Spotify app (as when a phone takes over) and ten idle minutes ask
+    /// the Web API nothing.
+    @Test func otherDevicesAreNeverProbed() async throws {
         let rig = LocalRig(); let c = rig.make()
         await rig.engine.setRemote(phone())
-        await rig.launch(c)
-        #expect(c.mode == .remote(deviceName: "Phone"))
         c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
-        #expect(await rig.engine.calls == ["transfer", "play"])
-        #expect(await rig.engine.plays == ["spotify:track:A1"])
-        #expect(await rig.engine.otherWebCalls == 1)
+        await rig.launch(c)
+        await rig.run(c, seconds: 10)
+        await rig.engine.externalPause()
+        await rig.run(c, seconds: 600)
+        #expect(!c.isPlaying)
         #expect(c.mode == .local)
-        #expect(c.isPlaying)
+        #expect(await rig.engine.remoteReads == 0)
+        #expect(await rig.engine.otherWebCalls == 0)
         c.stop()
     }
 
-    /// A failed transfer sends no play: RIPdio stays the phone's remote and says why.
-    @Test func failedTransferStaysRemote() async throws {
+    /// "Move Spotify to this Mac" transfers once and plays nothing of RIPdio's own.
+    @Test func playOnThisMacTransfersOnce() async throws {
         let rig = LocalRig(); let c = rig.make()
-        await rig.engine.setRemote(phone())
-        await rig.launch(c)
-        await rig.engine.setTransferError(SpotifyError.server(500))
-        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
-        #expect(await rig.engine.plays.isEmpty)
-        #expect(c.mode == .remote(deviceName: "Phone"))
-        #expect(c.lastError != nil)
-        #expect(c.sentURI == nil)
-        c.stop()
-    }
-
-    /// A transfer answering "not found" is not an unplayable song: the queue doesn't skip.
-    @Test func transferNotFoundDoesNotSkipSongs() async throws {
-        let rig = LocalRig(); let c = rig.make()
-        await rig.engine.setRemote(phone())
-        await rig.launch(c)
-        await rig.engine.setTransferError(SpotifyError.notFound)
-        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
-        #expect(c.queue.currentTrackURI == "spotify:track:A1")
+        c.playOnThisMac(); await c.actionTask?.value
         #expect(await rig.engine.calls == ["transfer"])
-        #expect(c.mode == .remote(deviceName: "Phone"))
-        c.stop()
+        #expect(await rig.engine.plays.isEmpty)
+        #expect(c.mode == .local)
+        #expect(c.lastError == nil)
     }
+
+    @Test func playOnThisMacFailureShowsWhy() async throws {
+        let rig = LocalRig(); let c = rig.make()
+        await rig.engine.setTransferError(SpotifyError.server(500))
+        c.playOnThisMac(); await c.actionTask?.value
+        #expect(c.lastError != nil)
+    }
+
 
     /// Local mode never transfers: playing stays free.
     @Test func localPlayNeverTransfers() async throws {
@@ -477,37 +374,4 @@ private func fullTrack(_ uri: String) -> Track {
         #expect(await rig.engine.otherWebCalls == 0)
     }
 
-    /// "Play here instead" transfers once, not twice.
-    @Test func playHereInsteadTransfersOnce() async throws {
-        let rig = LocalRig(); let c = rig.make()
-        await rig.engine.setRemote(phone())
-        await rig.launch(c)
-        await c.playHereInsteadNow()
-        #expect(await rig.engine.calls.filter { $0 == "transfer" }.count == 1)
-        #expect(c.mode == .local)
-        c.stop()
-    }
-    /// An unreadable playlist started while the phone is in charge moves playback here first too.
-    @Test func playContextWhilePhoneInChargeTransfersFirst() async throws {
-        let rig = LocalRig(); let c = rig.make()
-        await rig.engine.setRemote(phone())
-        await rig.launch(c)
-        c.playContext(uri: "spotify:playlist:x", shuffle: false); await c.actionTask?.value
-        #expect(await rig.engine.calls == ["transfer", "context"])
-        #expect(c.mode == .local)
-        c.stop()
-    }
-
-    @Test func playContextFailedTransferSendsNoContext() async throws {
-        let rig = LocalRig(); let c = rig.make()
-        await rig.engine.setRemote(phone())
-        await rig.launch(c)
-        await rig.engine.setTransferError(SpotifyError.server(500))
-        c.playContext(uri: "spotify:playlist:x", shuffle: false); await c.actionTask?.value
-        #expect(await rig.engine.calls == ["transfer"])
-        #expect(c.mode == .remote(deviceName: "Phone"))
-        #expect(c.contextURI == nil)
-        #expect(c.lastError != nil)
-        c.stop()
-    }
 }

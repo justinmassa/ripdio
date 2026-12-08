@@ -123,6 +123,8 @@ struct ShellCommands: Commands {
             Button("Play/pause") { model.coordinator.togglePlay() }
             Button("Next") { model.coordinator.next() }
             Button("Previous") { model.coordinator.previous() }
+            // RIPdio doesn't watch phones or speakers; this brings Spotify back after one took over.
+            Button("Move Spotify to This Mac") { model.coordinator.playOnThisMac() }
             Divider()
             // Both do nothing while the setup wizard is open (see AppModel).
             Button("Now playing") { model.toggleNowPlaying() }

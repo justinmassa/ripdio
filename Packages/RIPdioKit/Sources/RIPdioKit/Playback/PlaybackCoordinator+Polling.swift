@@ -8,10 +8,9 @@ let playbackLog = Logger(subsystem: "app.ripdio", category: "playback")
 ///
 /// With the AppleScript engine (`stateIsLocal`) the state is read from the Spotify app on this
 /// Mac at no request cost: every second while playing, every 5 seconds otherwise, and Spotify's
-/// Retry-After never holds those reads back. Other devices are invisible to AppleScript, so
-/// `GET /me/player` is probed only as `RemoteProbePolicy` allows: at launch, on activation while
-/// nothing plays here, once 3 s after an unexpected local stop, and every 60 s while another
-/// device plays and RIPdio is the active app.
+/// Retry-After never holds those reads back. Other devices are invisible to AppleScript, and
+/// RIPdio doesn't ask the Web API about them (owner, 2026-12-08): playback that moved to a
+/// phone reads as a pause here; Controls > "Move Spotify to This Mac" brings it back.
 ///
 /// With the Connect engine (the user said no to controlling Spotify) every read is a request,
 /// so it asks as rarely as it can: once a second only while a play is landing, else just before
@@ -42,28 +41,7 @@ extension PlaybackCoordinator {
     }
 
     private var localPollInterval: Duration {
-        var seconds = Double(mode == .local && isPlaying ? Self.localPlayingPoll : Self.localIdlePoll)
-        // Wake for the probe after an unexpected stop (held back past a Retry-After).
-        if let due = pendingStopProbe {
-            let at = max(due, pollBackoffUntil ?? due)
-            seconds = min(seconds, max(1, at.timeIntervalSince(now()).rounded(.up)))
-        }
-        return .seconds(Int(seconds))
-    }
-
-    /// RIPdio became (or stopped being) the active app. Remote polling runs only while active;
-    /// activation probes for another device as `RemoteProbePolicy` allows.
-    public func setAppActive(_ active: Bool) {
-        appActive = active
-        guard active, pollTask != nil else { return }
-        enqueue { c in
-            guard await c.engine.stateIsLocal() else { return }
-            let webAllowed = c.pollBackoffUntil.map { c.now() >= $0 } ?? true
-            guard webAllowed, c.probePolicy.shouldProbe(.appActivated, now: c.now(), mode: c.mode,
-                                                        localPlaying: c.mode == .local && c.isPlaying,
-                                                        appActive: true) else { return }
-            await c.probeRemote()
-        }
+        .seconds(mode == .local && isPlaying ? Self.localPlayingPoll : Self.localIdlePoll)
     }
 
     /// The position to show now: the last known one, counted on while playing.
@@ -85,8 +63,6 @@ extension PlaybackCoordinator {
 
     public func start() {
         guard pollTask == nil else { return }
-        // The launch probe: once per sign-in, not on every `kickPoll` restart.
-        if !launchProbeArmed { launchProbeArmed = true; launchProbePending = true }
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
@@ -115,8 +91,6 @@ extension PlaybackCoordinator {
             await pollLocal()
             return
         }
-        launchProbePending = false
-        pendingStopProbe = nil
         if let until = pollBackoffUntil {
             if now() < until { return }
             pollBackoffUntil = nil
@@ -246,32 +220,18 @@ extension PlaybackCoordinator {
 // MARK: - Local polling (AppleScript engine)
 
 extension PlaybackCoordinator {
-    /// One local read and the reaction to it. Web API calls (probes, a rate-limited play's retry)
-    /// wait out Retry-After; the local read never does.
+    /// One local read and the reaction to it. A rate-limited play's retry waits out
+    /// Retry-After; the local read never does.
     func pollLocal() async {
-        let webAllowed: Bool
-        if let until = pollBackoffUntil, now() < until {
-            webAllowed = false
-        } else {
-            pollBackoffUntil = nil
-            webAllowed = true
-        }
         if retryPending {
-            if webAllowed { await retryRateLimitedPlay() }
+            if pollBackoffUntil.map({ now() >= $0 }) ?? true {
+                pollBackoffUntil = nil
+                await retryRateLimitedPlay()
+            }
             return
         }
         transferring = false   // a local read is this Mac by definition
-        if launchProbePending, webAllowed {
-            await probeRemote()
-            if case .remote = mode { return }
-        }
-        if case .remote = mode {
-            if webAllowed, probePolicy.shouldProbe(.remoteTick, now: now(), mode: mode,
-                                                   localPlaying: false, appActive: appActive) {
-                await probeRemote()
-            }
-            if case .remote = mode { return }
-        }
+        if case .remote = mode { mode = .local }
 
         let generation = playGeneration
         let state: PlaybackState?
@@ -285,69 +245,11 @@ extension PlaybackCoordinator {
         }
         guard generation == playGeneration else { return }
 
-        if let due = pendingStopProbe, now() >= due {
-            if state?.isPlaying == true {
-                pendingStopProbe = nil   // playing here again: nothing moved
-            } else if webAllowed {
-                pendingStopProbe = nil
-                await probeRemote()
-                if case .remote = mode { return }
-            }
-        }
-
-        // For spotting an unexpected stop: what the previous read showed.
-        let wasPlaying = isPlaying
-        let previousAtEnd = (sentURI != nil && atTrackEnd)
-            || (nowPlaying.map { $0.durationMs > 0 && progressMs >= $0.durationMs - 2_000 } ?? false)
-        let playsBefore = playGeneration
-
         let inGrace = now().timeIntervalSince(graceStart) < Self.graceSeconds
         if let state {
             await handlePlayerState(state, inGrace: inGrace, adoptRelinks: true)
         } else {
             await handleNoState()
-        }
-
-        // Paused or stopped mid-song without RIPdio asking (its own pause has already cleared
-        // `isPlaying`), and not a track end: usually playback moved to another device. Probe
-        // once, a few seconds on, when Spotify's Web API has caught up.
-        let midSong = state?.item.map { (state?.progressMs ?? 0) < $0.durationMs - 2_000 } ?? true
-        if playsBefore == playGeneration, wasPlaying, state?.isPlaying != true, !previousAtEnd, midSong,
-           probePolicy.shouldProbe(.unexpectedLocalStop, now: now(), mode: mode, localPlaying: false, appActive: appActive) {
-            playbackLog.notice("unexpected stop; probing in 3 s. state=\(String(describing: state?.isPlaying), privacy: .public) uri=\(state?.item?.uri ?? "-", privacy: .public) progress=\(state?.progressMs ?? -1)")
-            pendingStopProbe = now().addingTimeInterval(RemoteProbePolicy.unexpectedStopDelay)
-        }
-    }
-
-    /// Asks Spotify's Web API what plays anywhere. Another device playing switches to remote mode
-    /// (and, once remote, mirrors it); this Mac or nothing returns to local mode. A failed probe
-    /// changes nothing but a Retry-After.
-    func probeRemote() async {
-        probePolicy.lastProbe = now()
-        launchProbePending = false
-        let generation = playGeneration
-        let state: PlaybackState?
-        do {
-            state = try await engine.remoteState()
-        } catch {
-            if case SpotifyError.rateLimited(let retryAfter, _) = error {
-                pollBackoffUntil = now().addingTimeInterval(min(Double(max(retryAfter, 1)), Self.maxPollBackoff))
-            }
-            return
-        }
-        guard generation == playGeneration else { return }
-        playbackLog.notice("probe: device=\(state?.device?.name ?? "-", privacy: .public) id=\(state?.device?.id ?? "-", privacy: .public) playing=\(state?.isPlaying ?? false) uri=\(state?.item?.uri ?? "-", privacy: .public)")
-        if let state, let device = state.device, !(await engine.isLocalDevice(device)) {
-            let remote: Bool = if case .remote = mode { true } else { false }
-            if remote || state.isPlaying {
-                pendingStopProbe = nil
-                mirrorRemote(state, device: device)
-            }
-            return
-        }
-        if case .remote = mode {
-            mode = .local
-            isPlaying = false
         }
     }
 

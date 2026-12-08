@@ -18,7 +18,7 @@ RIPdio is an unofficial fan tribute. It is not affiliated with or endorsed by Rd
 - A Mac with macOS 14 or later.
 - Spotify Premium. Spotify only lets Premium accounts be controlled by another app.
 - The Spotify app for Mac, installed and signed in once. RIPdio plays through it and keeps it out of the way in the background.
-- Permission for RIPdio to control Spotify. The first time RIPdio plays, macOS asks whether RIPdio may control Spotify. Click Allow; that keeps RIPdio well inside Spotify's daily request limit. If you clicked Don't Allow, turn it on in System Settings, Privacy & Security, Automation, RIPdio, Spotify. RIPdio still works without it, using more requests.
+- Permission for RIPdio to control Spotify. The first time RIPdio plays, macOS asks whether RIPdio may control Spotify. Click Allow; that keeps RIPdio well inside Spotify's daily request limit. If you clicked Don't Allow, turn it on in System Settings, Privacy & Security, Automation, RIPdio, Spotify. RIPdio still works without it, using more requests. RIPdio doesn't keep track of your phone or speakers: if Spotify moved to one, choose Controls > Move Spotify to This Mac to bring it back.
 - A free Spotify developer app. Spotify limits each developer app to a few people, so everyone who uses RIPdio makes their own. Setup walks you through it in a few minutes.
 - Spotify is the only required setup. Everything below is optional.
 - Optional: a free ListenBrainz account, so RIPdio can use your own listening history.

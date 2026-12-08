@@ -95,15 +95,6 @@ public final class PlaybackCoordinator {
     /// A local read has shown the sent song since the play.
     @ObservationIgnored var sentSeen = false
 
-    // Remote probes (the AppleScript engine only; see RemoteProbePolicy).
-    @ObservationIgnored var probePolicy = RemoteProbePolicy()
-    /// RIPdio is the active app; remote polling runs only then. MainWindow keeps it current.
-    @ObservationIgnored var appActive = true
-    /// Set by the first `start()`; the next poll probes once. Never re-armed by `kickPoll`.
-    @ObservationIgnored var launchProbeArmed = false
-    @ObservationIgnored var launchProbePending = false
-    /// When the one probe after an unexpected local stop is due.
-    @ObservationIgnored var pendingStopProbe: Date?
     /// Whether the engine reads state locally, as of the last poll (nil before the first).
     @ObservationIgnored var engineIsLocal: Bool?
 
@@ -227,6 +218,29 @@ public final class PlaybackCoordinator {
         }
     }
 
+    /// Controls > "Move Spotify to This Mac": Spotify Connect moves whatever plays on a
+    /// phone or speaker to this Mac and keeps playing it there (a device lookup and the
+    /// transfer, about 2 requests, only on the click). RIPdio doesn't watch other devices on its
+    /// own (owner, 2026-12-08: an edge case not worth the daily requests), so this is the way
+    /// back when playback went elsewhere. The local poll then shows what plays; RIPdio's queue
+    /// waits until Play.
+    public func playOnThisMac() {
+        userActed()
+        runAction { c in
+            playbackLog.notice("move playback to this Mac")
+            do {
+                try await c.engine.transferHere()
+            } catch {
+                c.lastError = UserFacingError(error)
+                return
+            }
+            c.mode = .local
+            c.transferring = true
+            c.graceStart = c.now()
+            c.kickPoll()
+        }
+    }
+
     public func playHereInstead() {
         runAction { await $0.playHereInsteadNow() }
     }
@@ -253,8 +267,7 @@ public final class PlaybackCoordinator {
     public func playContext(uri: String, shuffle: Bool) {
         userActed()
         runAction { c in
-            guard await c.takeOverFromRemote(),
-                  await c.send({ try await c.engine.playContext(uri, shuffle: shuffle) }) else { return }
+            guard await c.send({ try await c.engine.playContext(uri, shuffle: shuffle) }) else { return }
             c.contextURI = uri
             c.mode = .local
             c.suspended = true
@@ -362,10 +375,6 @@ public final class PlaybackCoordinator {
         sentQueueURI = nil
         sentSeen = false
         lookupCache = nil
-        probePolicy = RemoteProbePolicy()
-        launchProbeArmed = false
-        launchProbePending = false
-        pendingStopProbe = nil
         queueStore.remove()
         playLog.remove()
     }
@@ -446,7 +455,6 @@ public final class PlaybackCoordinator {
 
     /// Plays the queue's current track, skipping unplayable ones (bounded).
     func playCurrent(startMs: Int = 0) async {
-        if queue.currentTrackURI != nil, !(await takeOverFromRemote()) { return }
         var skips = 0
         var start = startMs
         while let uri = queue.currentTrackURI {
@@ -455,8 +463,7 @@ public final class PlaybackCoordinator {
             let expecting = expectedTrack(uri)
             do {
                 try await engine.play(trackURIs: [uri], startMs: start, expecting: expecting)
-                // Over AppleScript a landed play is on this Mac (`takeOverFromRemote` moved
-                // playback here first if another device was in charge).
+                // Over AppleScript a landed play is on this Mac.
                 if await engine.stateIsLocal() { mode = .local }
                 sentExpected = expecting
                 sentQueueURI = uri
@@ -505,28 +512,6 @@ public final class PlaybackCoordinator {
         }
         isPlaying = false
         stopped = true
-    }
-
-    /// The last probe saw another device in charge and plays go through the Spotify app here:
-    /// moves playback to this Mac over Connect first (a device lookup and the transfer, about 2
-    /// requests, only in this case), since the app's `play track` would otherwise act on the
-    /// phone it is mirroring. False when the transfer failed: no play is sent, RIPdio stays the
-    /// other device's remote, and the error shows. Kept apart from the play loop, so a transfer's
-    /// "not found" never reads as an unplayable song.
-    private func takeOverFromRemote() async -> Bool {
-        guard case .remote = mode, await engine.stateIsLocal() else { return true }
-        playbackLog.notice("takeover from \(String(describing: self.mode), privacy: .public)")
-        do {
-            try await engine.transferHere()
-        } catch {
-            lastError = UserFacingError(error)
-            return false
-        }
-        // As "Play here instead": Spotify may still report the phone for a moment.
-        mode = .local
-        transferring = true
-        graceStart = now()
-        return true
     }
 
     /// After any failed play: clear the track-end trigger so later polls don't advance again.

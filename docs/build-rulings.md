@@ -82,3 +82,5 @@ Owner decision: RIPdio targets Mac and iPhone only. The core stays in Swift (RIP
 ## 2026-12-08: request budget
 
 Owner ruling: an AppleScript engine that controls the Spotify Mac app replaces Connect for local playback, so playing music on this Mac no longer spends Web API requests. Connect stays for remote-device mode and as the fallback when macOS Automation permission is denied. The library is kept on disk and synced incrementally. Spec: `docs/superpowers/specs/2026-12-08-request-budget-design.md`.
+
+Owner ruling, same day: watching other devices is an edge case not worth its requests or its moving parts. With the AppleScript engine RIPdio no longer probes `GET /me/player` (no launch, activation, unexpected-stop or remote-tick probes) and Play no longer transfers first. One manual way back stays: Controls > Move Spotify to This Mac (a Connect transfer, on the click only). The Connect fallback engine is unchanged.
