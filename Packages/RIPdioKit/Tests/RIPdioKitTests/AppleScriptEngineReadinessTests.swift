@@ -177,7 +177,9 @@ import Testing
         let connect = ConnectEngine(api: api, launcher: FakeLauncher(), localDeviceName: "Test MacBook", sleep: { _ in })
         let e = SelectingEngine(local: scriptEngine(runner), connect: connect)
         try await e.play(trackURIs: ["spotify:track:a"], startMs: 0, expecting: ExpectedTrack(name: "Song", artist: "Artist"))
-        #expect(await api.totalCalls == 0)
+        // This Mac isn't visible over Connect: one lookup, then the AppleScript play accepts the relink.
+        #expect(await api.devicesCalls == 1)
+        #expect(await api.playCalls.isEmpty)
     }
 
     // MARK: Compiled-script cache

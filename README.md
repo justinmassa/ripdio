@@ -31,7 +31,7 @@ RIPdio is an unofficial fan tribute. It is not affiliated with or endorsed by Rd
 
 ### Good to know
 
-- Spotify limits how many requests a hobby app can make per day. The number isn't published and it is per developer account. Playing music on this Mac doesn't count when RIPdio controls Spotify directly. Settings shows today's count, and the time it comes back if the limit is reached.
+- Spotify limits how many requests a hobby app can make per day. The number isn't published and it is per developer account. Starting a song costs one request (Spotify's own app would otherwise jump to the front each time); pausing, skipping within Spotify and showing what plays cost none. If the limit is reached, songs still start, but Spotify's window may flash up. Settings shows today's count, and the time it comes back if the limit is reached.
 - Playlists you made or collaborate on work fully. Playlists made by other people, or by Spotify, play whole, but RIPdio can't show their song list. That is Spotify's rule since February 2026. Make your own copy in Spotify to see its songs.
 - Hearts save to Spotify: songs to Liked Songs, albums to your Library. RIPdio keeps a copy of your library on your Mac so it doesn't have to ask Spotify again; signing out deletes it. Nothing is stored only in RIPdio except your play queue and recently played.
 

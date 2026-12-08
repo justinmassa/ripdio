@@ -165,6 +165,18 @@ public actor AppleScriptEngine: PlaybackEngine {
     }
 
     public func nextTrack() async throws { try await command(SpotifyScript.next) }
+
+    /// A song started some other way (a Web API play): remember it for settling the duration unit.
+    func expect(_ uri: String, _ expecting: ExpectedTrack?) {
+        if let expecting, expecting.durationMs != nil { expected = (uri, expecting) } else { expected = nil }
+    }
+
+    /// After a playlist started some other way: Spotify's shuffle, and with it one skip so the
+    /// first song is a random one.
+    func applyShuffle(_ shuffle: Bool) async throws {
+        _ = try await script(SpotifyScript.shuffle(shuffle))
+        if shuffle { _ = try await script(SpotifyScript.next) }
+    }
     public func previousTrack() async throws { try await command(SpotifyScript.previous) }
 
     // MARK: - Private

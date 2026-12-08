@@ -96,6 +96,39 @@ public actor ConnectEngine: PlaybackEngine {
         if shuffle { try await api.next() }
     }
     public func state() async throws -> PlaybackState? { try await api.playbackState() }
+
+    /// Starts songs (or a playlist) on the Spotify app already running on this Mac, for the
+    /// AppleScript engine: Spotify's `play track` brings its window to the front, a Web API play
+    /// doesn't. One request a play, plus one device lookup when the ID is unknown or stale.
+    /// Never launches Spotify and never waits for a device: no match for this Mac in one lookup
+    /// is `deviceNotFound`, and the caller plays over AppleScript instead.
+    public func playHere(uris: [String]?, contextURI: String?, startMs: Int?) async throws {
+        let send: (String) async throws -> Void = { id in
+            try await self.api.play(deviceID: id, contextURI: contextURI, offsetURI: nil, uris: uris, positionMs: startMs)
+        }
+        let id = try await lookUpHere()
+        do {
+            try await send(id)
+        } catch let e as SpotifyError where e == .noActiveDevice || e == .notFound {
+            deviceID = nil
+            try await send(try await lookUpHere())
+        }
+    }
+
+    private func lookUpHere() async throws -> String {
+        if let deviceID { return deviceID }
+        let current = try await api.devices()
+        let computers = current.filter {
+            $0.id != nil && $0.type.caseInsensitiveCompare("Computer") == .orderedSame
+                && !$0.name.localizedCaseInsensitiveContains("Web Player")
+        }
+        // By name; else the only desktop computer Spotify knows, which is this Mac's running app.
+        guard let d = byName(current) ?? (computers.count == 1 ? computers.first : nil), let id = d.id else {
+            throw PlaybackEngineError.deviceNotFound(waitedSeconds: 0)
+        }
+        deviceID = id
+        return id
+    }
     public func remoteState() async throws -> PlaybackState? { try await api.playbackState() }
     public func nextTrack() async throws { try await api.next() }
     public func previousTrack() async throws { try await api.previous() }

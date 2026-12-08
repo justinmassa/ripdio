@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public enum EngineKind: Sendable, Equatable { case appleScript, connect }
 
@@ -12,6 +13,12 @@ public actor SelectingEngine: PlaybackEngine {
     private let local: AppleScriptEngine
     private let connect: ConnectEngine
     private var current: EngineKind = .appleScript
+    /// Songs start with a Web API play (one request each) because Spotify's AppleScript
+    /// `play track` brings its window to the front (Spotify's bug since 1.2.31). Off for the
+    /// session once this Mac's Spotify can't be found over Connect; any other failure falls back
+    /// to AppleScript for that one play.
+    private var startsOverConnect = true
+    private static let log = Logger(subsystem: "app.ripdio", category: "applescript")
 
     public init(local: AppleScriptEngine, connect: ConnectEngine) {
         self.local = local
@@ -24,9 +31,13 @@ public actor SelectingEngine: PlaybackEngine {
 
     public func prepare() async throws -> Device { try await routed { try await $0.prepare() } }
     public func play(trackURIs: [String], startMs: Int) async throws {
-        try await routed { try await $0.play(trackURIs: trackURIs, startMs: startMs) }
+        try await play(trackURIs: trackURIs, startMs: startMs, expecting: nil)
     }
     public func play(trackURIs: [String], startMs: Int, expecting: ExpectedTrack?) async throws {
+        if let uri = trackURIs.first, await startHere(uris: trackURIs, context: nil, startMs: startMs) {
+            await local.expect(uri, expecting)
+            return
+        }
         try await routed { try await $0.play(trackURIs: trackURIs, startMs: startMs, expecting: expecting) }
     }
     public func pause() async throws { try await routed { try await $0.pause() } }
@@ -35,6 +46,12 @@ public actor SelectingEngine: PlaybackEngine {
     public func setVolume(_ percent: Int) async throws { try await routed { try await $0.setVolume(percent) } }
     public func state() async throws -> PlaybackState? { try await routed { try await $0.state() } }
     public func playContext(_ uri: String, shuffle: Bool) async throws {
+        if await startHere(uris: nil, context: uri, startMs: nil) {
+            try await routed { engine in
+                if let local = engine as? AppleScriptEngine { try await local.applyShuffle(shuffle) }
+            }
+            return
+        }
         try await routed { try await $0.playContext(uri, shuffle: shuffle) }
     }
     public func nextTrack() async throws { try await routed { try await $0.nextTrack() } }
@@ -62,6 +79,24 @@ public actor SelectingEngine: PlaybackEngine {
     public func remoteState() async throws -> PlaybackState? { try await connect.remoteState() }
 
     // MARK: - Private
+
+    /// Starts a play over the Web API on the Spotify app here (launched hidden first, with
+    /// Automation permission checked, as an AppleScript play would). True when Spotify took it;
+    /// false sends the caller to its AppleScript play.
+    private func startHere(uris: [String]?, context: String?, startMs: Int?) async -> Bool {
+        guard current == .appleScript, startsOverConnect else { return false }
+        do {
+            _ = try await local.prepare()
+            try await connect.playHere(uris: uris, contextURI: context, startMs: startMs)
+            return true
+        } catch PlaybackEngineError.deviceNotFound {
+            Self.log.notice("This Mac's Spotify isn't visible over Connect; songs start over AppleScript")
+            startsOverConnect = false
+        } catch {
+            Self.log.notice("Web API play failed (\(String(describing: error), privacy: .public)); playing over AppleScript")
+        }
+        return false
+    }
 
     /// Runs `body` on AppleScript; on "not permitted", switches to Connect for good and runs it
     /// there. Timeouts and other script errors are thrown as they are: they aren't a denial.

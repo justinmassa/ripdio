@@ -19,9 +19,57 @@ extension FakePlayerAPI {
         return (SelectingEngine(local: scriptEngine(runner), connect: connect), runner, api)
     }
 
-    @Test func localPlaybackUsesNoWebAPI() async throws {
+    /// Spotify's `play track` brings its window forward, so songs start with a Web API play on
+    /// this Mac's Spotify: one device lookup, then one request per song, never `play track`.
+    @Test func songsStartOverTheWebAPIWithoutRaisingSpotify() async throws {
         let (e, runner, api) = make()
         try await e.play(trackURIs: ["spotify:track:a"], startMs: 0)
+        try await e.play(trackURIs: ["spotify:track:b"], startMs: 5_000, expecting: nil)
+        #expect(await api.devicesCalls == 1)
+        #expect(await api.playCalls.map(\.uris) == [["spotify:track:a"], ["spotify:track:b"]])
+        #expect(await api.playCalls.map(\.deviceID) == ["mac1", "mac1"])
+        #expect(await api.playCalls.last?.positionMs == 5_000)
+        #expect(!runner.sources.contains { $0.contains("play track") })
+        #expect(await e.kind() == .appleScript)
+    }
+
+    /// A refused Web API play (the daily limit, say) still plays, over AppleScript.
+    @Test func failedWebPlayFallsBackToAppleScript() async throws {
+        let (e, runner, api) = make()
+        await api.setPlayErrors([.rateLimited(retryAfter: 3_600, quotaExceeded: true)])
+        try await e.play(trackURIs: ["spotify:track:a"], startMs: 0)
+        #expect(runner.sources.contains(SpotifyScript.playTrack("spotify:track:a")))
+        try await e.play(trackURIs: ["spotify:track:b"], startMs: 0)
+        #expect(await api.playCalls.count == 2)   // the next song tries the Web API again
+    }
+
+    /// This Mac's Spotify isn't visible over Connect: AppleScript plays for the rest of the
+    /// session, after a single lookup.
+    @Test func noConnectDeviceStopsWebStarts() async throws {
+        let runner = FakeScriptRunner()
+        let api = FakePlayerAPI(deviceLists: [[]])
+        let connect = ConnectEngine(api: api, launcher: FakeLauncher(), localDeviceName: "Test MacBook", sleep: { _ in })
+        let e = SelectingEngine(local: scriptEngine(runner), connect: connect)
+        try await e.play(trackURIs: ["spotify:track:a"], startMs: 0)
+        try await e.play(trackURIs: ["spotify:track:b"], startMs: 0)
+        #expect(await api.devicesCalls == 1)
+        #expect(await api.playCalls.isEmpty)
+        #expect(runner.sources.contains(SpotifyScript.playTrack("spotify:track:b")))
+    }
+
+    /// A whole playlist starts over the Web API too; shuffle is set in the app.
+    @Test func playlistStartsOverTheWebAPI() async throws {
+        let (e, runner, api) = make()
+        try await e.playContext("spotify:playlist:p", shuffle: true)
+        #expect(await api.playCalls.first?.contextURI == "spotify:playlist:p")
+        #expect(runner.sources.contains(SpotifyScript.shuffle(true)))
+        #expect(runner.sources.contains(SpotifyScript.next))
+        #expect(!runner.sources.contains(SpotifyScript.playTrack("spotify:playlist:p")))
+    }
+
+    @Test func transportUsesNoWebAPI() async throws {
+        let (e, runner, api) = make()
+        runner.setStateOutput { _ in "paused|10|spotify:track:a|Song|Artist|Album|200000|" }
         try await e.pause()
         try await e.resume()
         try await e.seek(ms: 1_000)
@@ -36,15 +84,18 @@ extension FakePlayerAPI {
         let runner = FakeScriptRunner()
         runner.setError { _ in .notPermitted }
         let (e, _, api) = make(runner)
+        // The play itself goes over the Web API; the first script refused switches to Connect.
         try await e.play(trackURIs: ["spotify:track:a"], startMs: 0)
         #expect(await api.playCalls.count == 1)
         #expect(await api.playCalls.first?.uris == ["spotify:track:a"])
+        try await e.pause()
         #expect(await e.kind() == .connect)
         let sent = runner.sources.count
-        try await e.pause()
         _ = try await e.state()
+        try await e.play(trackURIs: ["spotify:track:b"], startMs: 0)
         #expect(runner.sources.count == sent)
         #expect(await api.calls == ["pause @mac1", "state"])
+        #expect(await api.playCalls.count == 2)
     }
 
     @Test func permissionDeniedUpFrontUsesConnect() async throws {
