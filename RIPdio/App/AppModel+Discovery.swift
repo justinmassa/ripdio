@@ -75,7 +75,8 @@ extension AppModel {
     /// Recommendations feed on the user's AI key (shared `requestGuard`) or ListenBrainz.
     static func liveDiscovery(api: SpotifyAPI, library: LibraryStore, limiter: RequestLimiter,
                               resolver: SpotifyResolver, listenBrainz hub: ListenBrainzHub,
-                              corpus: SpotifyNameCorpus, requestGuard: RAIdioRequestGuard) -> DiscoveryModel {
+                              corpus: SpotifyNameCorpus, requestGuard: RAIdioRequestGuard,
+                              artistAlbums: ArtistAlbumsCache) -> DiscoveryModel {
         let keychain = KeychainStore(service: keychainService)
         let ranks = SitewideArtistRanks(listenBrainz: hub.publicClient)
         let newThisWeek = SpotifyNewReleases(search: api, limiter: limiter, ranks: { ranks })
@@ -96,7 +97,11 @@ extension AppModel {
             playLog: PlayLog(),
             outThisWeek: { try await newThisWeek.albums() },
             popularNew: { try await apple.albums(country: country) },
-            limiter: limiter)
+            limiter: limiter,
+            artistAlbums: artistAlbums,
+            artistAlbumsBlocked: { [quota = api.quota] in
+                quota.blockedUntil(path: DiscoveryService.artistAlbumsEndpoint) != nil
+            })
         let inputs: @Sendable () -> RecommendationInputs = { recommendationInputs(keychain: keychain) }
         let agent = RecommendationAgent(
             makeProvider: { checker in

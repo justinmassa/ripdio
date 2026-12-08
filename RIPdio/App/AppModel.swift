@@ -146,6 +146,9 @@ final class AppModel {
         // One limiter for every Spotify call discovery and stations make.
         let limiter = RequestLimiter(permits: 4)
         let resolver = SpotifyResolver(search: api, limiter: limiter)
+        // Each artist's albums page, kept a week and shared by New Releases and stations: Spotify
+        // gives that endpoint a small daily allowance.
+        let artistAlbums = ArtistAlbumsCache(directory: SpotifyResolver.defaultCacheDirectory)
         let listenBrainz = ListenBrainzHub(token: { keychain.get(.listenBrainzToken) })
         let requestGuard = RAIdioRequestGuard(observer: requestLog)
         let model = AppModel(api: api, engine: engine, coordinator: coordinator,
@@ -153,11 +156,12 @@ final class AppModel {
                         configured: auth != nil, preview: false, requestGuard: requestGuard,
                         discovery: { library in
                             liveDiscovery(api: api, library: library, limiter: limiter, resolver: resolver,
-                                          listenBrainz: listenBrainz, corpus: corpus, requestGuard: requestGuard)
+                                          listenBrainz: listenBrainz, corpus: corpus, requestGuard: requestGuard,
+                                          artistAlbums: artistAlbums)
                         },
                         stations: { library in
                             liveStations(api: api, library: library, limiter: limiter, resolver: resolver,
-                                         listenBrainz: listenBrainz)
+                                         listenBrainz: listenBrainz, artistAlbums: artistAlbums)
                         },
                         raidio: { library in
                             liveRAIdio(api: api, corpus: corpus, resolver: resolver, listenBrainz: listenBrainz,

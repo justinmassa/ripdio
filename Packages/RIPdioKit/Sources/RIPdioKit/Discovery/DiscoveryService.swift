@@ -6,7 +6,11 @@ import Foundation
 public actor DiscoveryService {
     /// How far back "New from your artists" looks.
     public static let newFromArtistsWindow: TimeInterval = 28 * 86_400
-    static let maxArtistsPolled = 40
+    /// At most this many `artists/{id}/albums` requests per New Releases refresh; the rest of the
+    /// artists come from `ArtistAlbumsCache` and are refreshed in turn on later days.
+    static let maxArtistFetches = 10
+    /// The endpoint Spotify's daily allowance is counted against for artist albums.
+    public static let artistAlbumsEndpoint = "/artists/{id}/albums"
     static let trendingFetch = 48
     static let trendingFirstPage = 24
     static let genreFetch = 100
@@ -26,6 +30,8 @@ public actor DiscoveryService {
     private let outThisWeek: @Sendable () async throws -> [Album]
     private let popularNew: @Sendable () async throws -> [ExternalAlbum]
     private let limiter: RequestLimiter
+    private let artistAlbums: ArtistAlbumsCache
+    private let artistAlbumsBlocked: @Sendable () -> Bool
     private let now: @Sendable () -> Date
 
     /// - Parameters:
@@ -36,6 +42,9 @@ public actor DiscoveryService {
     ///   - popularNew: Apple's most-played albums released recently.
     ///   - limiter: the Spotify request limiter, shared with the resolver.
     ///   - quotaBlockedUntil: when Spotify's daily quota is spent; lazy lists send nothing until then.
+    ///   - artistAlbums: each artist's albums page, shared with the Stations catalog (memory only by default).
+    ///   - artistAlbumsBlocked: true while Spotify's allowance for `artists/{id}/albums` is spent;
+    ///     "New from your artists" then comes from the cache alone.
     public init(spotify: any DiscoverySpotifyAPI,
                 listenBrainz: any ListenBrainzDiscovering,
                 genres: any GenreAlbumSearching,
@@ -46,7 +55,9 @@ public actor DiscoveryService {
                 popularNew: @escaping @Sendable () async throws -> [ExternalAlbum] = { [] },
                 limiter: RequestLimiter = RequestLimiter(),
                 now: @escaping @Sendable () -> Date = { Date() },
-                quotaBlockedUntil: @escaping @Sendable () -> Date? = { SpotifyQuota.persistent.exhaustedUntil }) {
+                quotaBlockedUntil: @escaping @Sendable () -> Date? = { SpotifyQuota.persistent.exhaustedUntil },
+                artistAlbums: ArtistAlbumsCache = ArtistAlbumsCache(),
+                artistAlbumsBlocked: @escaping @Sendable () -> Bool = { false }) {
         self.spotify = spotify
         self.listenBrainz = listenBrainz
         self.genres = genres
@@ -57,6 +68,8 @@ public actor DiscoveryService {
         self.outThisWeek = outThisWeek
         self.popularNew = popularNew
         self.limiter = limiter
+        self.artistAlbums = artistAlbums
+        self.artistAlbumsBlocked = artistAlbumsBlocked
         self.now = now
     }
 
@@ -109,7 +122,10 @@ public actor DiscoveryService {
     }
 
     /// Albums released on or after `since` by followed artists and the artists of saved albums,
-    /// newest first. Polls at most 40 artists (followed first), four at a time, first page only.
+    /// newest first (full albums only). Every artist known to `ArtistAlbumsCache` is free; at most
+    /// 10 missing or week-old artists are fetched per call, longest-waiting first, so the whole
+    /// list is refreshed in turn over the days. While Spotify's allowance for that endpoint is
+    /// spent nothing is fetched and the cache alone answers.
     public func newFromYourArtists(since: Date) async throws -> [Album] {
         let lib = await library()
         var ids: [String] = []
@@ -118,25 +134,49 @@ public actor DiscoveryService {
         where seen.insert(id).inserted {
             ids.append(id)
         }
+        let blocked = artistAlbumsBlocked
+        let due = blocked() ? [] : await artistAlbums.due(ids, limit: Self.maxArtistFetches)
         let spotify = spotify, limiter = limiter
-        let polled = Array(ids.prefix(Self.maxArtistsPolled))
-        // One artist failing is skipped; every artist failing is an outage, not "nothing new".
-        let pages: [[Album]?] = try await FanOut.map(polled, limit: 4) { id in
-            try? await limiter.run { try await spotify.artistAlbums(id: id, groups: [.album], offset: 0).items }
+        let results: [FetchResult] = try await FanOut.map(due, limit: 4) { id in
+            // Refused mid-refresh: the rest wait for tomorrow and count as nothing.
+            if blocked() { return .skipped }
+            do {
+                return .found(try await limiter.run {
+                    try await spotify.artistAlbums(id: id, groups: ArtistAlbumsCache.groups, offset: 0).items
+                })
+            } catch {
+                return isCancellation(error) ? .skipped : .failed
+            }
         }
-        // Cancelled pages also come back nil; that is not an outage, and the list is incomplete.
+        // Cancelled pages come back as skipped; the list is incomplete and nothing is recorded.
         if Task.isCancelled { throw CancellationError() }
-        if !polled.isEmpty, pages.allSatisfy({ $0 == nil }) { throw DiscoveryError.network }
+        var fetched: [String: [Album]] = [:], failed: [String] = []
+        for (id, r) in zip(due, results) {
+            switch r {
+            case .found(let albums): fetched[id] = albums
+            case .failed: failed.append(id)
+            case .skipped: break
+            }
+        }
+        await artistAlbums.record(fetched: fetched, failed: failed)
+        var pages: [[Album]] = []
+        for id in ids { if let a = await artistAlbums.albums(id) { pages.append(a) } }
+        // Every fetch failing with nothing on file is an outage, not "nothing new". Some failing
+        // is not: those artists are tried again on a later refresh.
+        if !failed.isEmpty, fetched.isEmpty, pages.isEmpty { throw DiscoveryError.network }
         var albumIDs = Set<String>()
-        return pages.compactMap { $0 }.joined()
+        return pages.joined()
             .compactMap { a -> (Album, Date)? in
-                guard let d = DayDate.parse(a.releaseDate), d >= since, d <= now() else { return nil }
+                guard SpotifyNewReleases.isAlbum(a), let d = DayDate.parse(a.releaseDate), d >= since, d <= now()
+                else { return nil }
                 return (a, d)
             }
             .sorted { $0.1 > $1.1 }
             .map(\.0)
             .filter { albumIDs.insert($0.id).inserted }
     }
+
+    private enum FetchResult: Sendable { case found([Album]), failed, skipped }
 
     // MARK: Trending
 

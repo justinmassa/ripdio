@@ -43,6 +43,13 @@ public final class SpotifyQuota: @unchecked Sendable {
         }.joined(separator: "/")
     }
 
+    /// When one endpoint's allowance comes back, or nil while it isn't spent. `path` may name the
+    /// endpoint with `{id}` ("/artists/{id}/albums") or carry a real Spotify ID.
+    public func blockedUntil(path: String) -> Date? {
+        let key = Self.endpoint(path)
+        return lock.withLock { blocked[key].flatMap { $0 > now() ? $0 : nil } }
+    }
+
     /// Requests sent today (local calendar day).
     public var requestsToday: Int {
         lock.withLock { day == Self.dayString(now()) ? count : 0 }

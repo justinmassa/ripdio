@@ -6,9 +6,10 @@ extension AppModel {
     /// needed for similar artists; top songs use the token when one is saved). Whatever ListenBrainz
     /// can't answer falls back to the artist's own Spotify songs and the library.
     static func liveStations(api: SpotifyAPI, library: LibraryStore, limiter: RequestLimiter,
-                             resolver: SpotifyResolver, listenBrainz hub: ListenBrainzHub) -> StationBuilder {
+                             resolver: SpotifyResolver, listenBrainz hub: ListenBrainzHub,
+                             artistAlbums: ArtistAlbumsCache) -> StationBuilder {
         let catalog = SpotifyStationCatalog(spotify: api, artistID: { await resolver.artist($0)?.id },
-                                            limiter: limiter)
+                                            limiter: limiter, artistAlbums: artistAlbums)
         return StationBuilder(
             similarity: { hub.stations },
             resolver: resolver,

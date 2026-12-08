@@ -10,9 +10,11 @@ actor FakeDiscoverySpotify: DiscoverySpotifyAPI {
     var albumsByArtist: [String: [Album]] = [:]
     private(set) var artistAlbumCalls: [String] = []
     var failingAlbums = false
+    var failingIDs: Set<String> = []
     let inFlight = InFlight()
 
     func setFailingAlbums(_ f: Bool) { failingAlbums = f }
+    func set(failingIDs: Set<String>) { self.failingIDs = failingIDs }
 
     func set(top: [Track]) { self.top = top }
     func set(topArtists: [Artist]) { topArtistList = topArtists }
@@ -27,7 +29,7 @@ actor FakeDiscoverySpotify: DiscoverySpotifyAPI {
         await inFlight.enter()
         try? await Task.sleep(for: .milliseconds(5))
         await inFlight.leave()
-        if failingAlbums { throw URLError(.notConnectedToInternet) }
+        if failingAlbums || failingIDs.contains(id) { throw URLError(.notConnectedToInternet) }
         return Make.page(albumsByArtist[id] ?? [])
     }
 }
