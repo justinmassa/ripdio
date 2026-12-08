@@ -16,7 +16,7 @@ import Testing
     }
 
     @Test func metrics() {
-        #expect(RdioTheme.Metric.playerBarHeight == 91)
+        #expect(RdioTheme.Metric.playerBarHeight == 92)
         #expect(RdioTheme.Metric.sidebarWidth == 200)
         #expect(RdioTheme.Metric.gridTile == 191)
     }

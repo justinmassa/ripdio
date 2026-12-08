@@ -85,8 +85,8 @@ public enum RdioTheme {
 
     public enum Metric {
         public static let sidebarWidth: Double = 200
-        public static let toolbarHeight: Double = 41
-        public static let playerBarHeight: Double = 91
+        public static let toolbarHeight: Double = 42
+        public static let playerBarHeight: Double = 92
         public static let trackRowHeight: Double = 68
         public static let gridTile: Double = 191
         public static let gridGutter: Double = 30
