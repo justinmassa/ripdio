@@ -1,4 +1,7 @@
 import Foundation
+import os
+
+let recommendationsLog = Logger(subsystem: "app.ripdio", category: "recommendations")
 
 /// One album the model suggested, exactly as the model wrote it.
 public struct RecommendationPick: Codable, Sendable, Hashable {
@@ -69,21 +72,43 @@ public actor RecommendationAgent: AlbumRecommending {
         }
         var asking = count
         var messages = start(asking)
+        // Counts only: what the profile holds is the listener's data and never goes to the log.
+        recommendationsLog.notice("\(RecommendationLog.profileLine(profile, exclude: excludeLines.count, asking: asking), privacy: .public)")
+        // Picks from a reply that ran out of room, kept in case the shorter retry fails.
+        var fallback: [RecommendationPick]?
+        func unique(_ picks: [RecommendationPick]) -> [RecommendationPick] {
+            var seen = Set<String>()
+            return Array(picks.filter { seen.insert($0.key).inserted }.prefix(count))
+        }
 
-        for _ in 0..<Self.maxTurns {
+        for index in 0..<Self.maxTurns {
             try Task.checkCancellation()
-            let turn: LLMTurn
+            let turn: LLMTurn, info: LLMTurnInfo?
             do {
-                turn = try await provider.complete(system: RecommendationPrompts.system, messages: messages, tools: tools)
+                (turn, info) = try await provider.completeWithInfo(system: RecommendationPrompts.system,
+                                                                   messages: messages, tools: tools)
             } catch RAIdioError.badResponse {
+                recommendationsLog.notice("\(RecommendationLog.failedLine(turn: index, asking: asking, error: .badResponse), privacy: .public)")
                 // Usually a reply cut off at the provider's output limit: start over and ask for fewer.
                 asking = min(asking, Self.retryCount)
                 messages = start(asking)
                 continue
+            } catch let error as RAIdioError {
+                recommendationsLog.notice("\(RecommendationLog.failedLine(turn: index, asking: asking, error: error), privacy: .public)")
+                throw error
             }
-            if let picks = Self.parse(turn), !picks.isEmpty {
-                var seen = Set<String>()
-                return Array(picks.filter { seen.insert($0.key).inserted }.prefix(count))
+            let parsed = Self.parse(turn)
+            recommendationsLog.notice("\(RecommendationLog.turnLine(turn: index, asking: asking, info: info, reply: turn, picks: parsed?.count ?? 0), privacy: .public)")
+            if let picks = parsed, !picks.isEmpty {
+                // Stopped at the output limit: the list may be a fraction of what was asked for.
+                // Ask once for fewer, keeping these in case that fails too.
+                if info?.wasCutOff == true, asking > Self.retryCount {
+                    fallback = unique(picks)
+                    asking = Self.retryCount
+                    messages = start(asking)
+                    continue
+                }
+                return unique(picks)
             }
             if Self.looksCutOff(turn) {
                 asking = min(asking, Self.retryCount)
@@ -104,6 +129,7 @@ public actor RecommendationAgent: AlbumRecommending {
             }
             messages.append(.user(RecommendationPrompts.nudge))
         }
+        if let fallback { return fallback }
         throw RAIdioError.tooManySteps
     }
 
@@ -167,6 +193,46 @@ public actor RecommendationAgent: AlbumRecommending {
         case .text(let text): return text.contains("\"albums\"") || text.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "```json", with: "").trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("[{")
         case .picks: return false
+        }
+    }
+}
+
+/// The diagnostic lines Recommendations writes (`log show --predicate 'subsystem == "app.ripdio"
+/// AND category == "recommendations"'`). Section sizes and the model's own reply only: never the
+/// taste profile's contents, the user's typed words, or anything from Spotify.
+enum RecommendationLog {
+    static let rawPrefix = 300
+
+    static func profileLine(_ p: TasteProfile, exclude: Int, asking: Int) -> String {
+        "taste profile: recent=\(p.recent.count) artistsMonth=\(p.topArtistsMonth.count) "
+            + "artistsAllTime=\(p.topArtistsAllTime.count) albumsYear=\(p.topAlbumsYear.count) "
+            + "albumsAllTime=\(p.topAlbumsAllTime.count) typedChars=\(p.typed.trimmingCharacters(in: .whitespacesAndNewlines).count) "
+            + "excluded=\(exclude) asking=\(asking)"
+    }
+
+    static func turnLine(turn index: Int, asking: Int, info: LLMTurnInfo?, reply: LLMTurn, picks: Int) -> String {
+        let (kind, raw) = Self.reply(reply)
+        let flat = raw.replacingOccurrences(of: "\n", with: "\\n")
+        return "turn \(index + 1): provider=\(info?.provider ?? "unknown") model=\(info?.model ?? "unknown") "
+            + "stop=\(info?.stopReason ?? "none") asked=\(asking) picks=\(picks) from=\(kind) "
+            + "chars=\(raw.count) reply=\(flat.prefix(rawPrefix))"
+    }
+
+    static func failedLine(turn index: Int, asking: Int, error: RAIdioError) -> String {
+        "turn \(index + 1): asked=\(asking) failed=\(error)"
+    }
+
+    /// Where the reply came from and its text: the `submit_albums` arguments when there is such a
+    /// call, every call otherwise, or the plain text.
+    static func reply(_ turn: LLMTurn) -> (kind: String, raw: String) {
+        switch turn {
+        case .text(let text): return ("text", text)
+        case .toolCalls(let calls):
+            if let submit = calls.first(where: { $0.name == RecommendationAgent.submitAlbums }) {
+                return ("tool", submit.arguments.jsonString())
+            }
+            return ("tool", calls.map { "\($0.name) \($0.arguments.jsonString())" }.joined(separator: " | "))
+        case .picks(_, _, let call): return ("tool", "\(call.name) \(call.arguments.jsonString())")
         }
     }
 }

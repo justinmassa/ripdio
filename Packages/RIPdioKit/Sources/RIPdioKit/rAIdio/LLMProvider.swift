@@ -120,8 +120,33 @@ public enum LLMTurn: Sendable, Equatable {
     }
 }
 
+/// How a turn ended, for the diagnostic log: which provider and model answered and why the
+/// reply stopped (Anthropic `stop_reason`, OpenAI `finish_reason`, Gemini `finishReason`).
+public struct LLMTurnInfo: Sendable, Equatable {
+    public var provider: String
+    public var model: String
+    public var stopReason: String?
+    public init(provider: String, model: String, stopReason: String?) {
+        self.provider = provider; self.model = model; self.stopReason = stopReason
+    }
+
+    /// The reply ran out of output room (it may hold only part of what was asked for).
+    public var wasCutOff: Bool {
+        guard let r = stopReason?.lowercased() else { return false }
+        return r == "max_tokens" || r == "length" || r == "max_output_tokens"
+    }
+}
+
 public protocol LLMProvider: Sendable {
     func complete(system: String, messages: [ChatMessage], tools: [ToolSpec]) async throws -> LLMTurn
+    /// `complete` plus how the turn ended, when the provider can say (nil otherwise).
+    func completeWithInfo(system: String, messages: [ChatMessage], tools: [ToolSpec]) async throws -> (LLMTurn, LLMTurnInfo?)
+}
+
+extension LLMProvider {
+    public func completeWithInfo(system: String, messages: [ChatMessage], tools: [ToolSpec]) async throws -> (LLMTurn, LLMTurnInfo?) {
+        (try await complete(system: system, messages: messages, tools: tools), nil)
+    }
 }
 
 /// Every outbound request body passes through one of these before it is sent.
@@ -146,12 +171,21 @@ public enum RAIdioError: Error, Equatable, Sendable {
 protocol HTTPLLMProvider: LLMProvider {
     var checker: any RequestChecking { get }
     var session: URLSession { get }
+    var model: String { get }
+    /// "anthropic", "openai", "gemini": for the diagnostic log.
+    static var providerName: String { get }
     func makeRequest(system: String, messages: [ChatMessage], tools: [ToolSpec]) throws -> URLRequest
     static func decode(_ data: Data) throws -> LLMTurn
+    /// Why the reply stopped, read from a successful response body.
+    static func stopReason(_ root: JSONValue) -> String?
 }
 
 extension HTTPLLMProvider {
     public func complete(system: String, messages: [ChatMessage], tools: [ToolSpec]) async throws -> LLMTurn {
+        try await completeWithInfo(system: system, messages: messages, tools: tools).0
+    }
+
+    public func completeWithInfo(system: String, messages: [ChatMessage], tools: [ToolSpec]) async throws -> (LLMTurn, LLMTurnInfo?) {
         var request = try makeRequest(system: system, messages: messages, tools: tools)
         let body = request.httpBody ?? Data()
         // The one choke point: the guard sees the exact bytes that leave the machine.
@@ -167,7 +201,10 @@ extension HTTPLLMProvider {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         // Error bodies are never passed on: some echo part of the key.
         switch status {
-        case 200..<300: return try Self.decode(data)
+        case 200..<300:
+            let turn = try Self.decode(data)
+            let stop = (try? JSONDecoder().decode(JSONValue.self, from: data)).flatMap(Self.stopReason)
+            return (turn, LLMTurnInfo(provider: Self.providerName, model: model, stopReason: stop))
         case 401, 403: throw RAIdioError.keyRejected
         case 429: throw RAIdioError.rateLimited
         default: throw RAIdioError.providerFailed(status: status)

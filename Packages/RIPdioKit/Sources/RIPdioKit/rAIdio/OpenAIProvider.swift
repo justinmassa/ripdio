@@ -55,6 +55,10 @@ public struct OpenAIProvider: HTTPLLMProvider {
         }
     }
 
+    static let providerName = "openai"
+
+    static func stopReason(_ root: JSONValue) -> String? { root["choices"]?.array?.first?["finish_reason"]?.string }
+
     static func decode(_ data: Data) throws -> LLMTurn {
         let root = try decodeJSON(data)
         guard let message = root["choices"]?.array?.first?["message"] else { throw RAIdioError.badResponse }

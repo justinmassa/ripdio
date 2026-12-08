@@ -74,6 +74,10 @@ public struct GeminiProvider: HTTPLLMProvider {
     static let localIDPrefix = "ripdio-local-"
     static func isLocalID(_ id: String) -> Bool { id.hasPrefix(localIDPrefix) }
 
+    static let providerName = "gemini"
+
+    static func stopReason(_ root: JSONValue) -> String? { root["candidates"]?.array?.first?["finishReason"]?.string }
+
     static func decode(_ data: Data) throws -> LLMTurn {
         let root = try decodeJSON(data)
         guard let parts = root["candidates"]?.array?.first?["content"]?["parts"]?.array else {

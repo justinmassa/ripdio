@@ -57,6 +57,10 @@ public struct AnthropicProvider: HTTPLLMProvider {
         return out.map { ["role": .string($0.role), "content": .array($0.blocks)] }
     }
 
+    static let providerName = "anthropic"
+
+    static func stopReason(_ root: JSONValue) -> String? { root["stop_reason"]?.string }
+
     static func decode(_ data: Data) throws -> LLMTurn {
         let root = try decodeJSON(data)
         guard let content = root["content"]?.array else { throw RAIdioError.badResponse }
