@@ -123,6 +123,9 @@ final class AppModel {
     /// at launch and is hidden again; after it, the person brought it up (Window menu): leave mini.
     @ObservationIgnored private var launchHideUntil: Date?
     @ObservationIgnored private var mainObservers: [NSObjectProtocol] = []
+    /// The app becoming active or resigning, watched for the app's whole life (not by a window's
+    /// view), so probes and the library refresh still run when only the mini player strip shows.
+    @ObservationIgnored private var appObservers: [NSObjectProtocol] = []
     /// Set when the app starts quitting: windows closing after that don't change the mode.
     @ObservationIgnored var isTerminating = false
 
@@ -243,6 +246,7 @@ final class AppModel {
     func start() {
         guard !started else { return }
         started = true
+        observeAppActivation()
         let bridge = NowPlayingBridge(coordinator: coordinator)
         bridge.start()
         self.bridge = bridge
@@ -259,6 +263,24 @@ final class AppModel {
         guard isSpotifyConfigured, secrets.has(.spotifyRefreshToken) else { return }
         coordinator.start()
         Task { await loadProfile() }
+    }
+
+    /// Remote polling (another device playing) runs only while RIPdio is the active app; coming
+    /// forward also refreshes the library if it is stale.
+    private func observeAppActivation() {
+        let center = NotificationCenter.default
+        appObservers = [
+            center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.coordinator.setAppActive(true)
+                    Task { await self.refreshLibraryIfStale() }
+                }
+            },
+            center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.coordinator.setAppActive(false) }
+            },
+        ]
     }
 
     func willTerminate() {
