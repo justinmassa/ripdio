@@ -125,7 +125,7 @@ private struct SpotifyUsageNote: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { _ in
             if let until = quota.exhaustedUntil {
-                SetupNote(text: "Spotify\u{2019}s daily limit for your developer account is used up. It comes back \(until.formatted(date: .abbreviated, time: .shortened)). Music already playing keeps playing.")
+                SetupNote(text: "Requests to Spotify today: \(quota.requestsToday.formatted()). Spotify\u{2019}s daily limit is used up for some features until \(until.formatted(date: .abbreviated, time: .shortened)); everything else, including playing music, keeps working.")
             } else {
                 SetupNote(text: "Requests to Spotify today: \(quota.requestsToday.formatted()). Spotify limits each developer account per day; listening itself doesn\u{2019}t count.")
             }

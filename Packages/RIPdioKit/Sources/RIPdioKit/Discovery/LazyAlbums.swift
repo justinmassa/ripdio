@@ -47,7 +47,7 @@ public struct LazyResolver: Sendable {
     private let now: @Sendable () -> Date
 
     public init(resolver: any AlbumResolving,
-                quotaBlockedUntil: @escaping @Sendable () -> Date? = { SpotifyQuota.persistent.exhaustedUntil },
+                quotaBlockedUntil: @escaping @Sendable () -> Date? = { SpotifyQuota.persistent.blockedUntil(path: "/search") },
                 now: @escaping @Sendable () -> Date = { Date() }) {
         self.resolver = resolver; self.quotaBlockedUntil = quotaBlockedUntil; self.now = now
     }

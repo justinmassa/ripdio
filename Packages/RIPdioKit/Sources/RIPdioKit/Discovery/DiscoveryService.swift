@@ -55,7 +55,7 @@ public actor DiscoveryService {
                 popularNew: @escaping @Sendable () async throws -> [ExternalAlbum] = { [] },
                 limiter: RequestLimiter = RequestLimiter(),
                 now: @escaping @Sendable () -> Date = { Date() },
-                quotaBlockedUntil: @escaping @Sendable () -> Date? = { SpotifyQuota.persistent.exhaustedUntil },
+                quotaBlockedUntil: @escaping @Sendable () -> Date? = { SpotifyQuota.persistent.blockedUntil(path: "/search") },
                 artistAlbums: ArtistAlbumsCache? = nil,
                 artistAlbumsBlocked: @escaping @Sendable () -> Bool = { false }) {
         self.spotify = spotify
