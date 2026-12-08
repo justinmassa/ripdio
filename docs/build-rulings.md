@@ -86,3 +86,7 @@ Owner ruling: an AppleScript engine that controls the Spotify Mac app replaces C
 Owner ruling, same day: watching other devices is an edge case not worth its requests or its moving parts. With the AppleScript engine RIPdio no longer probes `GET /me/player` (no launch, activation, unexpected-stop or remote-tick probes) and Play no longer transfers first. One manual way back stays: Controls > Move Spotify to This Mac (a Connect transfer, on the click only). The Connect fallback engine is unchanged.
 
 Owner requirement, same day: a song change must never bring Spotify's window up. Spotify's AppleScript `play track` activates the app (Spotify bug since 1.2.31; hiding it afterwards still flashed). Songs and playlists now start with a Web API play on this Mac's Spotify (one request each, player group, plus a device lookup when the ID is stale); AppleScript still reads state and sends pause, resume, seek, next and shuffle. If the Web API play fails, that play goes over AppleScript (with the flash); if this Mac's Spotify can't be found over Connect, AppleScript starts songs for the session.
+
+## 2026-12-08: playback review fixes (batch A)
+
+- C1 (album stopped after a song): "at the end of the song" is the last read position plus the wall-clock time since that read (only while it was playing), with a 3 s margin, so a late read still advances. RIPdio holds a `.userInitiated` process activity while it drives its queue on this Mac (`PlaybackActivity`), so macOS doesn't nap the once-a-second read; it ends on pause, takeover, queue end, stop and sign-out.

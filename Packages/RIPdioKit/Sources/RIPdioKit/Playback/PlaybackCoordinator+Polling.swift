@@ -76,6 +76,7 @@ extension PlaybackCoordinator {
     public func stop() {
         pollTask?.cancel()
         pollTask = nil
+        syncActivity()
     }
 
     /// One poll plus the reaction to it. Runs in the same serial chain as user actions.
@@ -186,8 +187,15 @@ extension PlaybackCoordinator {
         reflect(state)
     }
 
-    /// Our track was within two seconds of its end on the last poll.
-    var atTrackEnd: Bool { lastDuration > 0 && lastProgress >= lastDuration - 2_000 }
+    /// Our track has reached its end by now (within `trackEndMarginMs`): the last read position,
+    /// plus the time since that read while it was playing. A late read (App Nap, a slow script, a
+    /// busy Mac) still sees the end; a song paused near its end doesn't count on.
+    var atTrackEnd: Bool {
+        guard lastDuration > 0 else { return false }
+        let elapsed = lastReadPlaying ? max(0, now().timeIntervalSince(lastReadAt)) * 1_000 : 0
+        return Double(lastProgress) + elapsed >= Double(lastDuration - Self.trackEndMarginMs)
+    }
+    static let trackEndMarginMs = 3_000
 
     /// The Mac is the device the engine prepared (by ID: Spotify's name for it can differ from
     /// the computer's name, and two Macs can share a name). Before the first prepare, or when
@@ -212,6 +220,8 @@ extension PlaybackCoordinator {
             if item.uri == sentURI, !stopped {
                 lastProgress = progressMs
                 lastDuration = item.durationMs
+                lastReadAt = now()
+                lastReadPlaying = state.isPlaying
             }
         }
     }

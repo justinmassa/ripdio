@@ -42,6 +42,9 @@ public final class PlaybackCoordinator {
     @ObservationIgnored let sleep: @Sendable (Duration) async -> Void
     @ObservationIgnored let now: @Sendable () -> Date
     @ObservationIgnored var rng: any RandomNumberGenerator
+    @ObservationIgnored let activity: any PlaybackActivity
+    /// Whether `activity` is held now (`syncActivity`).
+    @ObservationIgnored var activityHeld = false
 
     /// URI RIPdio last asked Spotify to play. Nil until RIPdio plays something.
     @ObservationIgnored var sentURI: String?
@@ -52,6 +55,9 @@ public final class PlaybackCoordinator {
     public internal(set) var contextURI: String?
     @ObservationIgnored var lastProgress = 0
     @ObservationIgnored var lastDuration = 0
+    /// When `lastProgress` was read, and whether the song was playing then (`atTrackEnd`).
+    @ObservationIgnored var lastReadAt = Date.distantPast
+    @ObservationIgnored var lastReadPlaying = false
     @ObservationIgnored var remoteProgress = 0
     @ObservationIgnored var pollErrorActive = false
     /// Bumped on every engine.play; a state fetched before the latest play is dropped.
@@ -105,7 +111,8 @@ public final class PlaybackCoordinator {
                 localDeviceName: String,
                 sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
                 now: @escaping @Sendable () -> Date = { Date() },
-                rng: any RandomNumberGenerator = SystemRandomNumberGenerator()) {
+                rng: any RandomNumberGenerator = SystemRandomNumberGenerator(),
+                activity: any PlaybackActivity = ProcessPlaybackActivity()) {
         self.engine = engine
         self.queueStore = queueStore
         self.playLog = playLog
@@ -114,6 +121,7 @@ public final class PlaybackCoordinator {
         self.sleep = sleep
         self.now = now
         self.rng = rng
+        self.activity = activity
         // An unreadable queue or play log is moved aside, never overwritten, and the strip says so.
         let loaded = queueStore.loadRecovering()
         self.queue = loaded.queue
@@ -315,6 +323,7 @@ public final class PlaybackCoordinator {
             await SpotifyAPI.$failFastOnRateLimit.withValue(true) {
                 await body(self)
             }
+            self.syncActivity()
         }
         actionTask = task
         return task
@@ -377,6 +386,7 @@ public final class PlaybackCoordinator {
         lookupCache = nil
         queueStore.remove()
         playLog.remove()
+        syncActivity()
     }
 
     /// Saves now, skipping the debounce. Call when the app quits.
@@ -528,6 +538,23 @@ public final class PlaybackCoordinator {
         guard let item = queue.current, item.id != loggedItemID else { return }
         loggedItemID = item.id
         playLog.append(item, at: now())
+    }
+
+    // MARK: - Keeping macOS from napping the poll
+
+    /// RIPdio is playing its own queue on this Mac: the next song depends on noticing this one end.
+    var drivesPlayback: Bool {
+        isPlaying && sentURI != nil && !suspended && !stopped && contextURI == nil && mode == .local
+            && pollTask != nil
+    }
+
+    /// Holds the activity while RIPdio drives playback, ends it otherwise. Runs after every
+    /// action and poll, and on stop and sign-out.
+    func syncActivity() {
+        let want = drivesPlayback
+        guard want != activityHeld else { return }
+        activityHeld = want
+        if want { activity.begin() } else { activity.end() }
     }
 
     // MARK: - Saving
