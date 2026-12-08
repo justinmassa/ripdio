@@ -63,7 +63,7 @@ struct MiniPlayerView: View {
         .environment(\.artDataLoader, model.artLoader)
         // macOS may restore only the strip at launch: the model still needs a way to open the
         // big window, or "Back to full app" would have nothing to show.
-        .onAppear { model.openWindowAction = openWindow }
+        .onAppear { model.stripViewAppeared(openWindow) }
         // Idempotent: the strip doesn't rely on the hidden big window's view tree being updated.
         .task { model.start() }
         .task(id: coordinator.nowPlaying?.album?.id) {

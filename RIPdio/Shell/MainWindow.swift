@@ -52,8 +52,7 @@ struct MainWindow: View {
         .background(WindowConfigurator { model.attachMainWindow($0) })
         .onAppear {
             // The model opens the mini player strip through SwiftUI's openWindow.
-            model.openWindowAction = openWindow
-            model.restoreMiniPlayerIfNeeded()
+            model.mainViewAppeared(openWindow)
         }
         .environment(\.artDataLoader, model.artLoader)
         .task { model.start() }

@@ -3,13 +3,18 @@ import RIPdioKit
 
 @main
 struct RIPdioApp: App {
-    @State private var model = AppModel.make()
+    @State private var model: AppModel
     @NSApplicationDelegateAdaptor private var appDelegate: RIPdioAppDelegate
+
+    init() {
+        let model = AppModel.make()
+        _model = State(initialValue: model)
+        RIPdioAppDelegate.sharedModel = model
+    }
 
     var body: some Scene {
         Window("RIPdio", id: "main") {
             MainWindow(model: model)
-                .onAppear { appDelegate.model = model }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1140, height: 780)

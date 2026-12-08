@@ -28,7 +28,17 @@ struct MiniPlayerCommand: View {
 /// Opens the strip from the app delegate (Dock icon) and keeps the mode across quits.
 @MainActor
 final class RIPdioAppDelegate: NSObject, NSApplicationDelegate {
-    weak var model: AppModel?
+    /// Set where the model is made (`RIPdioApp.init`), not by a window's view: a launch that shows
+    /// only the strip must still have it.
+    static var sharedModel: AppModel?
+    var model: AppModel? { Self.sharedModel }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Never nothing on screen: a moment after launch, the big window or the strip must show.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            self?.model?.checkSomethingShows()
+        }
+    }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         model?.handleReopen() ?? true
@@ -36,7 +46,7 @@ final class RIPdioAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Windows closing from here on are the quit, not the person leaving mini mode.
-        model?.isTerminating = true
+        model?.prepareForQuit()
         return .terminateNow
     }
 

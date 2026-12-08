@@ -1,9 +1,12 @@
 import AppKit
 import CoreGraphics
 import ImageIO
+import OSLog
 import Observation
 import RIPdioKit
 import SwiftUI
+
+private let miniLog = Logger(subsystem: "app.ripdio", category: "mini-player")
 
 @MainActor @Observable
 final class AppModel {
@@ -97,11 +100,18 @@ final class AppModel {
     @ObservationIgnored var stationTask: Task<Void, Never>?
     @ObservationIgnored private let miniStore = MiniPlayerModeStore(defaults: .standard)
     /// The big window, kept alive (ordered out, never closed) while the strip shows, so its frame
-    /// and page survive.
-    @ObservationIgnored private(set) weak var mainWindow: NSWindow?
+    /// and page survive. Held strongly so "Back to full app" always has it; cleared when it closes.
+    @ObservationIgnored private(set) var mainWindow: NSWindow?
     @ObservationIgnored private(set) weak var miniWindow: NSWindow?
-    /// SwiftUI's `openWindow`, handed over by the main window's view (the model can't reach it).
-    @ObservationIgnored var openWindowAction: OpenWindowAction?
+    /// A strip that appeared outside mini mode (macOS brought it back): closed once the big window
+    /// is there, never before.
+    @ObservationIgnored private weak var strayStrip: NSWindow?
+    /// SwiftUI's `openWindow` from each window's view (the model can't reach it otherwise). Kept
+    /// apart so a window can always be opened from a view that is still alive.
+    @ObservationIgnored private var mainOpenWindow: OpenWindowAction?
+    @ObservationIgnored private var stripOpenWindow: OpenWindowAction?
+    /// The big window is being opened to leave mini mode (or to replace a stray strip).
+    @ObservationIgnored private var mainOpenRequestedAt: Date?
     /// The next strip to appear comes up without becoming key (the launch restore).
     @ObservationIgnored private(set) var miniOpensQuietly = false
     @ObservationIgnored private var launchRestoreDone = false
@@ -109,9 +119,6 @@ final class AppModel {
     /// at launch and is hidden again; after it, the person brought it up (Window menu): leave mini.
     @ObservationIgnored private var launchHideUntil: Date?
     @ObservationIgnored private var mainObservers: [NSObjectProtocol] = []
-    /// Leaving mini mode had to open a new big window (none was attached, e.g. macOS restored
-    /// only the strip): the strip closes once that window arrives, never before.
-    @ObservationIgnored private var stripClosesWhenMainAttaches = false
     /// Set when the app starts quitting: windows closing after that don't change the mode.
     @ObservationIgnored var isTerminating = false
 
@@ -240,10 +247,31 @@ final class AppModel {
 
     // MARK: - Mini player
 
+    /// A `openWindow` from a view whose window is still there: the big window's, else the strip's.
+    var openWindowAction: OpenWindowAction? {
+        if mainWindow != nil, let mainOpenWindow { return mainOpenWindow }
+        if miniWindow != nil || strayStrip != nil, let stripOpenWindow { return stripOpenWindow }
+        return mainOpenWindow ?? stripOpenWindow
+    }
+
+    /// The big window's view appeared and hands over its `openWindow`.
+    func mainViewAppeared(_ openWindow: OpenWindowAction) {
+        mainOpenWindow = openWindow
+        restoreMiniPlayerIfNeeded()
+    }
+
+    /// The strip's view appeared and hands over its `openWindow`. A strip that showed up outside
+    /// mini mode with no big window opens the big window from here (the only living view).
+    func stripViewAppeared(_ openWindow: OpenWindowAction) {
+        stripOpenWindow = openWindow
+        if strayStrip != nil, mainWindow == nil { requestMainWindow(reason: "stray strip") }
+    }
+
     /// ⌥⌘M, Window ▸ Mini Player, the player bar's icon: hides the big window and shows the strip.
     /// Does nothing while the setup wizard is open (it lives in the big window).
     func enterMiniPlayer() {
         guard !showOnboarding else { return }
+        miniLog.info("enter (mini: \(self.isMiniPlayer), main: \(self.mainWindow != nil))")
         guard !isMiniPlayer else { showMiniWindow(activating: true); return }
         isMiniPlayer = true
         // Transparent for as long as the mode is mini, so it can't flash if anything orders it in.
@@ -253,29 +281,67 @@ final class AppModel {
     }
 
     /// "Back to full app", the strip's close button, ⌥⌘M again: the big window comes back where
-    /// it was, on the page it was on, then the strip closes.
+    /// it was, on the page it was on, then the strip closes. The mode only changes once the big
+    /// window is there (`MiniPlayerModeRules`), so the toggles can never fall out of step.
     func exitMiniPlayer() {
         guard isMiniPlayer else { return }
-        // The big window shows first, so closing the strip never leaves RIPdio with no window
-        // (which would quit it). With no big window and no way to open one, stay in mini mode.
-        if let mainWindow {
+        let step = MiniPlayerModeRules.exit(hasMainWindow: mainWindow != nil, canOpenWindow: openWindowAction != nil)
+        miniLog.info("exit: \(String(describing: step))")
+        switch step {
+        case .showMain:
+            guard let mainWindow else { return }
+            mainOpenRequestedAt = nil
             isMiniPlayer = false
             mainWindow.alphaValue = 1
             mainWindow.makeKeyAndOrderFront(nil)
             NSApp.activate()
             closeStrip()
-        } else if let openWindowAction {
-            isMiniPlayer = false
-            stripClosesWhenMainAttaches = true
-            openWindowAction(id: "main")
-            NSApp.activate()
+        case .openMain:
+            requestMainWindow(reason: "exit")
+        case .stayMini:
+            break
         }
+    }
+
+    /// Opens the big window; mini mode ends (and the strip closes) when it attaches. If it hasn't
+    /// arrived in a moment, the request is dropped and logged, and the mode is unchanged, so the
+    /// next press tries again.
+    private func requestMainWindow(reason: String) {
+        guard let open = openWindowAction else {
+            miniLog.error("no living view can open the big window (\(reason, privacy: .public))")
+            openMainFromWindowMenu()
+            return
+        }
+        let at = Date()
+        mainOpenRequestedAt = at
+        open(id: "main")
+        NSApp.activate()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, self.mainOpenRequestedAt == at else { return }
+            self.mainOpenRequestedAt = nil
+            miniLog.error("big window did not arrive after openWindow (\(reason, privacy: .public))")
+        }
+    }
+
+    /// Last resort with no living view: the Window menu's item for the big window, which SwiftUI
+    /// adds for the "main" scene (the strip's is removed).
+    private func openMainFromWindowMenu() {
+        guard let item = NSApp.windowsMenu?.items.first(where: { $0.title == "RIPdio" && $0.action != nil }),
+              let action = item.action else {
+            miniLog.error("no Window menu item for the big window")
+            return
+        }
+        mainOpenRequestedAt = Date()
+        NSApp.sendAction(action, to: item.target, from: item)
     }
 
     private func closeStrip() {
         let strip = miniWindow
         miniWindow = nil
         strip?.close()
+        let stray = strayStrip
+        strayStrip = nil
+        stray?.close()
     }
 
     func toggleMiniPlayer() {
@@ -295,9 +361,11 @@ final class AppModel {
     }
 
     /// The big window's configurator reports its window. On the first launch in mini mode it is
-    /// hidden again and the strip opens in its place.
+    /// hidden again and the strip opens in its place; if it was opened to leave mini mode, mini
+    /// mode ends here and the strip closes.
     func attachMainWindow(_ window: NSWindow) {
         mainWindow = window
+        miniLog.info("main window attached (mini: \(self.isMiniPlayer), opening: \(self.mainOpenRequestedAt != nil))")
         mainObservers.forEach(NotificationCenter.default.removeObserver)
         // Becoming key, or becoming visible on screen (ordered in without becoming key).
         let names: [Notification.Name] = [NSWindow.didBecomeKeyNotification,
@@ -307,12 +375,24 @@ final class AppModel {
                 MainActor.assumeIsolated { self?.mainWindowShowed() }
             }
         }
-        if isMiniPlayer { window.alphaValue = 0 }
-        if stripClosesWhenMainAttaches {
-            stripClosesWhenMainAttaches = false
+        mainObservers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
+                                                                    object: window, queue: .main) { [weak self, weak window] _ in
+            MainActor.assumeIsolated {
+                guard let self, let window, self.mainWindow === window else { return }
+                self.mainWindow = nil
+            }
+        })
+        if mainOpenRequestedAt != nil || strayStrip != nil {
+            // Opened to leave mini mode (or to replace a stray strip): the mode changes now that
+            // the window is here, before the launch restore below could hide it again.
+            mainOpenRequestedAt = nil
+            launchRestoreDone = true
+            isMiniPlayer = false
             window.alphaValue = 1
             closeStrip()
+            return
         }
+        if isMiniPlayer { window.alphaValue = 0 }
         restoreMiniPlayerIfNeeded()
     }
 
@@ -328,9 +408,9 @@ final class AppModel {
         }
     }
 
-    /// Runs once, when both the big window and `openWindow` are known.
+    /// Runs once, when both the big window and its `openWindow` are known.
     func restoreMiniPlayerIfNeeded() {
-        guard !launchRestoreDone, let window = mainWindow, openWindowAction != nil else { return }
+        guard !launchRestoreDone, let window = mainWindow, mainOpenWindow != nil else { return }
         launchRestoreDone = true
         guard isMiniPlayer else { return }
         // The setup wizard lives in the big window: never hide it behind the strip.
@@ -347,15 +427,28 @@ final class AppModel {
         showMiniWindow(activating: false)
     }
 
-    /// The strip's configurator reports its window. A strip the system brought back while RIPdio
-    /// isn't in mini mode (window restoration) is closed.
+    /// The strip's configurator reports its window. Returns false for a strip that isn't the mini
+    /// player (macOS brought it back outside mini mode): it is closed, but only once the big window
+    /// is there, so RIPdio never has no window.
     func attachMiniWindow(_ window: NSWindow) -> Bool {
-        guard isMiniPlayer else {
+        // macOS never brings the strip back by itself: the launch decides (big window first, then
+        // the strip if the mode is mini), so it can't come back alone without the big window.
+        window.isRestorable = false
+        let step = MiniPlayerModeRules.stripAppeared(isMini: isMiniPlayer, hasMainWindow: mainWindow != nil)
+        miniLog.info("strip attached: \(String(describing: step))")
+        switch step {
+        case .keep:
+            miniWindow = window
+            return true
+        case .close:
             DispatchQueue.main.async { window.close() }
             return false
+        case .openMainThenClose:
+            // Its view hands over `openWindow` on appear (`stripViewAppeared`), which opens the big
+            // window; the strip closes when that window attaches.
+            strayStrip = window
+            return false
         }
-        miniWindow = window
-        return true
     }
 
     /// Takes the quiet-open request for the strip that is appearing now.
@@ -378,6 +471,37 @@ final class AppModel {
         guard isMiniPlayer else { return true }
         showMiniWindow(activating: true)
         return false
+    }
+
+    /// Quitting: in mini mode the hidden big window is put back in the window list (still
+    /// transparent) so macOS remembers it as open and brings it back at the next launch.
+    func prepareForQuit() {
+        isTerminating = true
+        guard isMiniPlayer, let mainWindow, !mainWindow.isVisible else { return }
+        mainWindow.alphaValue = 0
+        mainWindow.orderBack(nil)
+    }
+
+    /// A moment after launch: something must be on screen (`MiniPlayerModeRules.launchRepair`).
+    func checkSomethingShows() {
+        let mainShowing = mainWindow.map { ($0.isVisible && $0.alphaValue > 0) || $0.isMiniaturized } ?? false
+        let stripShowing = miniWindow.map { $0.isVisible || $0.isMiniaturized } ?? false
+        let repair = MiniPlayerModeRules.launchRepair(isMini: isMiniPlayer, mainShowing: mainShowing,
+                                                      stripShowing: stripShowing, hasMainWindow: mainWindow != nil,
+                                                      canOpenWindow: openWindowAction != nil)
+        guard repair != .none else { return }
+        miniLog.error("nothing on screen after launch: \(String(describing: repair))")
+        switch repair {
+        case .none: break
+        case .showStrip: showMiniWindow(activating: false)
+        case .showMain:
+            guard let mainWindow else { return }
+            isMiniPlayer = false
+            mainWindow.alphaValue = 1
+            mainWindow.makeKeyAndOrderFront(nil)
+        case .openMain: requestMainWindow(reason: "launch")
+        case .menuFallback: openMainFromWindowMenu()
+        }
     }
 
     // MARK: - Navigation
