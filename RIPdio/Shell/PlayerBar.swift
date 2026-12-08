@@ -267,6 +267,9 @@ private struct QueueThumbnail: View {
 struct SaveTrackButton: View {
     let model: AppModel
     let track: Track
+    /// False for the mini player: it skips the check when the heart's state is already known, so
+    /// opening the strip doesn't ask Spotify again about the song the player bar just checked.
+    var recheck = true
 
     private var saved: Bool { model.library.isSaved(track.uri) }
     private var myPlaylists: [SidebarPlaylist] { model.playlists.filter(\.editable) }
@@ -292,6 +295,9 @@ struct SaveTrackButton: View {
             }
         }
         // Spotify doesn't say whether a song is saved until asked: one check per song played.
-        .task(id: track.uri) { await model.library.checkSaved([track.uri]) }
+        .task(id: track.uri) {
+            guard recheck || !model.library.isSavedKnown(track.uri) else { return }
+            await model.library.checkSaved([track.uri])
+        }
     }
 }

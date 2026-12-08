@@ -168,6 +168,33 @@ actor FakeLibraryAPI: LibraryAPI {
         #expect(await api.isSavedCalls == 2)
     }
 
+    /// Signing out while a check is out: the next library asks about the song again.
+    @Test func resetForgetsChecksInFlight() async {
+        let (s, api) = await store()
+        await api.holdNextCheck()
+        let first = Task { await s.checkSaved(["spotify:track:1"]) }
+        while await api.isSavedCalls == 0 { await Task.yield() }
+        s.reset()
+        await s.checkSaved(["spotify:track:1"])
+        #expect(await api.isSavedCalls == 2)
+        await api.releaseCheck()
+        await first.value
+    }
+
+    /// The mini player skips its check when the heart's state is already known.
+    @Test func savedStateIsKnownOnceCheckedLoadedOrToggled() async {
+        let (s, _) = await store()
+        #expect(!s.isSavedKnown("spotify:track:x"))
+        await s.checkSaved(["spotify:track:x"])
+        #expect(s.isSavedKnown("spotify:track:x"))
+        #expect(s.isSavedKnown("spotify:album:1"))
+        await s.toggleSaved(uri: "spotify:track:y")
+        #expect(s.isSavedKnown("spotify:track:y"))
+        s.reset()
+        #expect(!s.isSavedKnown("spotify:track:x"))
+        #expect(!s.isSavedKnown("spotify:track:y"))
+    }
+
     @Test func aHeartAnsweredAfterAResetChangesNothing() async {
         let (s, api) = await store()
         await api.holdNextSave()

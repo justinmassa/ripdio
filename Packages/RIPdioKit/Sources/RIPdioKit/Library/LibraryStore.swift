@@ -53,6 +53,8 @@ public final class LibraryStore {
     @ObservationIgnored private var generation = 0
     /// Songs whose saved check is out now.
     @ObservationIgnored private var checking: Set<String> = []
+    /// URIs whose saved state is known (`saved` holds the ones that are saved).
+    @ObservationIgnored private var known: Set<String> = []
 
     public init(api: any LibraryAPI) {
         self.api = api
@@ -65,6 +67,7 @@ public final class LibraryStore {
     public func reset() {
         albums = []; tracks = []; artists = []; playlists = []
         saved = []; addedAt = [:]; searchKey = [:]; artistKey = [:]; nameKey = [:]
+        checking.removeAll(); known.removeAll()
         lastRefresh = nil
         isLoading = false
         lastError = nil
@@ -105,7 +108,7 @@ public final class LibraryStore {
             for s in page.items {
                 addedAt[s.album.id] = s.addedAt
                 index(s.album)
-                saved.insert(s.album.uri)
+                saved.insert(s.album.uri); known.insert(s.album.uri)
             }
             fresh += page.items.map(\.album)
             if progressive || page.next == nil || page.items.isEmpty { albums = fresh }
@@ -119,7 +122,7 @@ public final class LibraryStore {
         var fresh: [Track] = []
         var offset = 0
         while let page = await fetchPage(gen, { [api, offset] in try await api.savedTracks(offset: offset) }) {
-            page.items.forEach { saved.insert($0.track.uri) }
+            page.items.forEach { saved.insert($0.track.uri); known.insert($0.track.uri) }
             fresh += page.items.map(\.track)
             if progressive || page.next == nil || page.items.isEmpty { tracks = fresh }
             offset += page.items.count
@@ -177,16 +180,22 @@ public final class LibraryStore {
         let uris = uris.filter { !checking.contains($0) }
         guard !uris.isEmpty else { return }
         checking.formUnion(uris)
-        defer { checking.subtract(uris) }
+        // A check from before a reset doesn't clear the new library's in-flight marks.
+        defer { if gen == generation { checking.subtract(uris) } }
         guard let flags = try? await api.isSaved(uris), gen == generation else { return }
         for (uri, on) in zip(uris, flags) {
             if on { saved.insert(uri) } else { saved.remove(uri) }
+            known.insert(uri)
         }
     }
 
     // MARK: Hearts
 
     public func isSaved(_ uri: String) -> Bool { saved.contains(uri) }
+
+    /// True once the heart's state is known: loaded with the library, checked, or toggled. The
+    /// mini player's heart skips its Spotify check for these.
+    public func isSavedKnown(_ uri: String) -> Bool { known.contains(uri) }
 
     /// Hearts an album and, once Spotify agrees, adds it to (or drops it from) Favorites;
     /// a newly saved album goes to the top of "Recently added".
@@ -233,6 +242,7 @@ public final class LibraryStore {
 
     private func setSavedLocally(_ uri: String, _ on: Bool) {
         if on { saved.insert(uri) } else { saved.remove(uri) }
+        known.insert(uri)
     }
 
     // MARK: Filter and sort

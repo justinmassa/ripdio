@@ -105,7 +105,10 @@ final class AppModel {
     /// Until then, the big window showing itself during a mini-mode launch is SwiftUI's own show
     /// at launch and is hidden again; after it, the person brought it up (Window menu): leave mini.
     @ObservationIgnored private var launchHideUntil: Date?
-    @ObservationIgnored private var mainKeyObserver: NSObjectProtocol?
+    @ObservationIgnored private var mainObservers: [NSObjectProtocol] = []
+    /// Leaving mini mode had to open a new big window (none was attached, e.g. macOS restored
+    /// only the strip): the strip closes once that window arrives, never before.
+    @ObservationIgnored private var stripClosesWhenMainAttaches = false
     /// Set when the app starts quitting: windows closing after that don't change the mode.
     @ObservationIgnored var isTerminating = false
 
@@ -239,6 +242,8 @@ final class AppModel {
         guard !showOnboarding else { return }
         guard !isMiniPlayer else { showMiniWindow(activating: true); return }
         isMiniPlayer = true
+        // Transparent for as long as the mode is mini, so it can't flash if anything orders it in.
+        mainWindow?.alphaValue = 0
         mainWindow?.orderOut(nil)
         showMiniWindow(activating: true)
     }
@@ -247,14 +252,23 @@ final class AppModel {
     /// it was, on the page it was on, then the strip closes.
     func exitMiniPlayer() {
         guard isMiniPlayer else { return }
-        isMiniPlayer = false
-        // The big window shows first, so closing the strip never leaves RIPdio with no window.
+        // The big window shows first, so closing the strip never leaves RIPdio with no window
+        // (which would quit it). With no big window and no way to open one, stay in mini mode.
         if let mainWindow {
+            isMiniPlayer = false
+            mainWindow.alphaValue = 1
             mainWindow.makeKeyAndOrderFront(nil)
-        } else {
-            openWindowAction?(id: "main")
+            NSApp.activate()
+            closeStrip()
+        } else if let openWindowAction {
+            isMiniPlayer = false
+            stripClosesWhenMainAttaches = true
+            openWindowAction(id: "main")
+            NSApp.activate()
         }
-        NSApp.activate()
+    }
+
+    private func closeStrip() {
         let strip = miniWindow
         miniWindow = nil
         strip?.close()
@@ -280,17 +294,29 @@ final class AppModel {
     /// hidden again and the strip opens in its place.
     func attachMainWindow(_ window: NSWindow) {
         mainWindow = window
-        if let mainKeyObserver { NotificationCenter.default.removeObserver(mainKeyObserver) }
-        mainKeyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification,
-                                                                 object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.mainWindowBecameKey() }
+        mainObservers.forEach(NotificationCenter.default.removeObserver)
+        // Becoming key, or becoming visible on screen (ordered in without becoming key).
+        let names: [Notification.Name] = [NSWindow.didBecomeKeyNotification,
+                                          NSWindow.didChangeOcclusionStateNotification]
+        mainObservers = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.mainWindowShowed() }
+            }
+        }
+        if isMiniPlayer { window.alphaValue = 0 }
+        if stripClosesWhenMainAttaches {
+            stripClosesWhenMainAttaches = false
+            window.alphaValue = 1
+            closeStrip()
         }
         restoreMiniPlayerIfNeeded()
     }
 
-    /// The big window became key while the strip is the mode.
-    private func mainWindowBecameKey() {
+    /// The big window became key or visible while the strip is the mode.
+    private func mainWindowShowed() {
         guard isMiniPlayer, let mainWindow else { return }
+        guard mainWindow.isKeyWindow || (mainWindow.isVisible && mainWindow.occlusionState.contains(.visible))
+        else { return }
         if let until = launchHideUntil, Date() < until {
             mainWindow.orderOut(nil)
         } else {
@@ -304,16 +330,15 @@ final class AppModel {
         launchRestoreDone = true
         guard isMiniPlayer else { return }
         // The setup wizard lives in the big window: never hide it behind the strip.
-        guard !showOnboarding else { isMiniPlayer = false; return }
+        guard !showOnboarding else { isMiniPlayer = false; window.alphaValue = 1; return }
         // SwiftUI shows (and keys) the big window itself after this; hide it now and again on the
-        // next turn, transparent in between so it doesn't flash.
+        // next turn. It stays transparent until mini mode ends (`exitMiniPlayer`).
         window.alphaValue = 0
         launchHideUntil = Date().addingTimeInterval(2)
         window.orderOut(nil)
         DispatchQueue.main.async { [weak self, weak window] in
             guard let window else { return }
             if self?.isMiniPlayer == true { window.orderOut(nil) }
-            window.alphaValue = 1
         }
         showMiniWindow(activating: false)
     }

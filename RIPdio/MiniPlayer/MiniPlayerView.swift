@@ -9,6 +9,7 @@ import RIPdioKit
 /// the same; it never asks Spotify for anything itself.
 struct MiniPlayerView: View {
     let model: AppModel
+    @Environment(\.openWindow) private var openWindow
     @State private var scrubFraction: Double?
 
     private var coordinator: PlaybackCoordinator { model.coordinator }
@@ -41,6 +42,9 @@ struct MiniPlayerView: View {
         .ignoresSafeArea(.container, edges: .top)
         .background(MiniPlayerWindowConfigurator(model: model))
         .environment(\.artDataLoader, model.artLoader)
+        // macOS may restore only the strip at launch: the model still needs a way to open the
+        // big window, or "Back to full app" would have nothing to show.
+        .onAppear { model.openWindowAction = openWindow }
         // Idempotent: the strip doesn't rely on the hidden big window's view tree being updated.
         .task { model.start() }
         .task(id: coordinator.nowPlaying?.album?.id) {
@@ -162,7 +166,7 @@ struct MiniPlayerView: View {
     private var trailing: some View {
         HStack(spacing: 6) {
             if let track = coordinator.nowPlaying {
-                SaveTrackButton(model: model, track: track)
+                SaveTrackButton(model: model, track: track, recheck: false)
             }
             Button { model.exitMiniPlayer() } label: {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
