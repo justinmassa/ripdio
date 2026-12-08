@@ -1,14 +1,11 @@
 import SwiftUI
+import RIPdioKit
 
 /// The strip's fixed size (spec: about 460 by 64, from the player bar's metrics).
 enum MiniPlayerMetric {
     static let width: CGFloat = 460
-    static let height: CGFloat = 64
-    /// The tallest the flip side gets: the strip row, the hairline, five songs and a little space.
-    static var flippedMaxHeight: CGFloat {
-        height + MiniUpNextMetric.hairline + CGFloat(MiniUpNextMetric.limit) * MiniUpNextMetric.rowHeight
-            + MiniUpNextMetric.bottomPadding
-    }
+    /// The window frame's height unflipped (`MiniPlayerLayout`, the one source of truth).
+    static let height = CGFloat(MiniPlayerLayout.stripHeight)
     /// The window's frame autosave name: where the strip was is remembered across quits.
     static let frameAutosaveName = "RIPdioMiniPlayer"
 }

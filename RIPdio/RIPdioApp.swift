@@ -26,7 +26,9 @@ struct RIPdioApp: App {
         Window("RIPdio", id: "mini") {
             MiniPlayerView(model: model)
         }
-        .windowResizability(.contentSize)
+        // The strip's height is set by its configurator on the window frame
+        // (`MiniPlayerLayout`); SwiftUI only keeps a minimum, so it never adds a title-bar band.
+        .windowResizability(.contentMinSize)
         .windowStyle(.hiddenTitleBar)
         .defaultPosition(.topTrailing)
         .commandsRemoved()

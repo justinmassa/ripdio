@@ -338,9 +338,11 @@ final class AppModel {
     private func closeStrip() {
         let strip = miniWindow
         miniWindow = nil
+        strip?.orderOut(nil)
         strip?.close()
         let stray = strayStrip
         strayStrip = nil
+        stray?.orderOut(nil)
         stray?.close()
     }
 

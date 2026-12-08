@@ -3,11 +3,11 @@ import RIPdioKit
 
 /// The flip side's sizes. The top row is the strip's own height, so the cover stays put.
 enum MiniUpNextMetric {
-    static let rowHeight: CGFloat = 34
-    static let hairline: CGFloat = 1
-    static let bottomPadding: CGFloat = 8
+    static let rowHeight = CGFloat(MiniPlayerLayout.rowHeight)
+    static let hairline = CGFloat(MiniPlayerLayout.hairline)
+    static let bottomPadding = CGFloat(MiniPlayerLayout.bottomPadding)
     /// The spec's "next 5 songs".
-    static let limit = 5
+    static let limit = MiniPlayerLayout.maxLines
 }
 
 /// What the flip side lists, worked out from the coordinator's state alone (no Spotify calls).
@@ -80,7 +80,8 @@ enum MiniUpNext {
         }
     }
 
-    /// The flip side's full height: the strip row, the hairline, the lines and a little space.
+    /// The flip side's window height (`MiniPlayerLayout.windowHeight`): the strip row, the
+    /// hairline, the lines and a little space.
     static func height(for content: Content) -> CGFloat {
         let lines: Int
         switch content {
@@ -88,8 +89,7 @@ enum MiniUpNext {
         case .station(let rows): lines = 1 + rows.count
         case .rows(let rows): lines = max(rows.count, 1)
         }
-        return MiniPlayerMetric.height + MiniUpNextMetric.hairline
-            + CGFloat(lines) * MiniUpNextMetric.rowHeight + MiniUpNextMetric.bottomPadding
+        return CGFloat(MiniPlayerLayout.windowHeight(flipped: true, lines: lines))
     }
 }
 

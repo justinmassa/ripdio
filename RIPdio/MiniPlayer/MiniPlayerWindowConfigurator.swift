@@ -7,63 +7,48 @@ import SwiftUI
 /// 28pt), so the strip draws its own small close and minimize buttons (`MiniWindowButtons`).
 struct MiniPlayerWindowConfigurator: NSViewRepresentable {
     let model: AppModel
-    /// The window's content height: always exactly the SwiftUI content's (the strip, or the flip
-    /// side). Set on attach without animation and kept in step whenever it changes.
-    var contentHeight: CGFloat = MiniPlayerMetric.height
-    /// Animate height changes (false with Reduce Motion).
-    var animated = true
-    /// Called once the window has reached a new `contentHeight`.
-    var onResized: @MainActor (CGFloat) -> Void = { _ in }
 
     func makeNSView(context: Context) -> NSView {
         let view = ConfiguringView()
         view.model = model
-        view.contentHeight = contentHeight
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
         // Applied live when the Settings switch changes.
         nsView.window?.level = model.miniPlayerFloats ? .floating : .normal
-        // SwiftUI can mark the window resizable again: its height is only ever set from here.
+        // SwiftUI can mark the window resizable again: its height is only ever set by `setHeight`.
         nsView.window?.styleMask.remove(.resizable)
-        guard let view = nsView as? ConfiguringView else { return }
-        view.contentHeight = contentHeight
-        view.onResized = onResized
-        view.applyHeight(animated: animated)
     }
 
-    /// Grows or shrinks the strip's content to `height`, keeping its top edge where it is (the
-    /// window grows downward). Task 3's flip uses this.
+    /// The frame for `height` with the top edge where it is now. It is the window FRAME's height:
+    /// the title bar is hidden and the content fills the frame (`fullSizeContentView`), so no
+    /// title bar is added (converting through the content rect added a 32pt band).
     @MainActor
-    static func setContentHeight(_ height: CGFloat, of window: NSWindow, animated: Bool) {
-        let content = window.contentRect(forFrameRect: window.frame)
-        guard abs(content.height - height) > 0.5 else { return }
-        var frame = window.frameRect(forContentRect: NSRect(x: content.minX, y: content.maxY - height,
-                                                            width: content.width, height: height))
-        frame.origin.y = window.frame.maxY - frame.height
-        window.setFrame(frame, display: true, animate: animated)
+    static func frame(height: CGFloat, of window: NSWindow) -> NSRect {
+        let current = window.frame
+        return NSRect(x: current.minX, y: current.maxY - height, width: MiniPlayerMetric.width, height: height)
     }
 
-    /// The flip's resize: animates the content to `height` with the top edge fixed (the window
-    /// grows or shrinks at the bottom). Instant when `animated` is false (Reduce Motion).
+    /// The only place the strip's height changes: the window frame to `height`
+    /// (`MiniPlayerLayout.windowHeight`), top edge fixed, so it grows and shrinks at the bottom.
+    /// Animated over 0.25 s, or at once (Reduce Motion, hidden window). `completion` always runs on
+    /// a later main-queue turn, never inside a SwiftUI update.
     @MainActor
-    static func animateHeight(to height: CGFloat, of window: NSWindow, animated: Bool,
-                              completion: (@MainActor () -> Void)? = nil) {
+    static func setHeight(_ height: CGFloat, of window: NSWindow, animated: Bool,
+                          completion: (@MainActor () -> Void)? = nil) {
         window.styleMask.remove(.resizable)
-        let content = window.contentRect(forFrameRect: window.frame)
-        guard animated, abs(content.height - height) > 0.5 else {
-            setContentHeight(height, of: window, animated: false)
-            completion?()
+        let target = frame(height: height, of: window)
+        let finish = { DispatchQueue.main.async { completion?() } }
+        guard animated, window.isVisible, abs(window.frame.height - height) > 0.5 else {
+            if window.frame != target { window.setFrame(target, display: true) }
+            finish()
             return
         }
-        var frame = window.frameRect(forContentRect: NSRect(x: content.minX, y: content.maxY - height,
-                                                            width: content.width, height: height))
-        frame.origin.y = window.frame.maxY - frame.height
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.25
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            window.animator().setFrame(frame, display: true)
+            window.animator().setFrame(target, display: true)
         }, completionHandler: {
             MainActor.assumeIsolated { completion?() }
         })
@@ -72,23 +57,7 @@ struct MiniPlayerWindowConfigurator: NSViewRepresentable {
     final class ConfiguringView: NSView {
         override var mouseDownCanMoveWindow: Bool { false }
         weak var model: AppModel?
-        var contentHeight = MiniPlayerMetric.height
-        var onResized: @MainActor (CGFloat) -> Void = { _ in }
-        /// The height last given to the window; nil until it has been attached.
-        private var appliedHeight: CGFloat?
         private var observers: [NSObjectProtocol] = []
-
-        /// Brings the window's content to `contentHeight` (top edge fixed), once per change.
-        func applyHeight(animated: Bool) {
-            guard let window, let applied = appliedHeight, applied != contentHeight else { return }
-            let height = contentHeight
-            appliedHeight = height
-            MiniPlayerWindowConfigurator.animateHeight(to: height, of: window,
-                                                       animated: animated && window.isVisible) { [weak self] in
-                // Never inside SwiftUI's update (an instant resize finishes synchronously).
-                DispatchQueue.main.async { self?.onResized(height) }
-            }
-        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -113,10 +82,9 @@ struct MiniPlayerWindowConfigurator: NSViewRepresentable {
             for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
                 window.standardWindowButton(kind)?.isHidden = true
             }
+            // Exactly the strip's height (a new strip is never flipped), whatever size SwiftUI or
+            // the saved frame gave it; only the saved top-left corner is used.
             restorePosition(of: window)
-            // Exactly the content's height, whatever size SwiftUI or the saved frame gave it.
-            MiniPlayerWindowConfigurator.setContentHeight(contentHeight, of: window, animated: false)
-            appliedHeight = contentHeight
 
             observers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                                                                     object: window, queue: .main) { [weak self, weak window] _ in
@@ -135,15 +103,16 @@ struct MiniPlayerWindowConfigurator: NSViewRepresentable {
             }
         }
 
-        /// Puts the strip back where it was (its top-left corner only, never the saved height: the
-        /// height is the content's), then keeps saving its frame under the same name.
+        /// Puts the strip back where it was (its top-left corner only, never the saved height),
+        /// at exactly the strip's height, then keeps saving its frame under the same name.
         private func restorePosition(of window: NSWindow) {
-            let frame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: MiniPlayerMetric.width,
-                                                                height: contentHeight))
+            let height = MiniPlayerMetric.height
             if window.setFrameUsingName(MiniPlayerMetric.frameAutosaveName) {
                 let saved = window.frame
-                window.setFrame(NSRect(x: saved.minX, y: saved.maxY - frame.height, width: frame.width, height: frame.height),
+                window.setFrame(NSRect(x: saved.minX, y: saved.maxY - height, width: MiniPlayerMetric.width, height: height),
                                 display: false)
+            } else {
+                window.setFrame(MiniPlayerWindowConfigurator.frame(height: height, of: window), display: false)
             }
             window.setFrameAutosaveName(MiniPlayerMetric.frameAutosaveName)
         }

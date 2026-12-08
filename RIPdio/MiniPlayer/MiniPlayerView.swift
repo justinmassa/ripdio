@@ -9,8 +9,8 @@ import RIPdioKit
 /// the same; it never asks Spotify for anything itself (the flip side reads the song names now
 /// playing's Up next list already loads, through the shared `QueueDetails`).
 ///
-/// Clicking the cover turns the strip over like a card to the next 5 songs, then the window grows
-/// downward to fit them; clicking it again shrinks the window and turns it back. With Reduce Motion
+/// Clicking the cover grows the window downward to fit the next 5 songs, then turns the strip over
+/// like a card to them; clicking it again turns it back, then shrinks the window. With Reduce Motion
 /// the sides cross-fade and the window resizes at once.
 struct MiniPlayerView: View {
     let model: AppModel
@@ -23,10 +23,6 @@ struct MiniPlayerView: View {
     @State private var angle: Double = 0
     /// True from a cover click until the turn and the resize have both finished.
     @State private var turning = false
-    /// The content height the window was last sized to (the window's ideal height).
-    @State private var shownHeight = MiniPlayerMetric.height
-    /// What runs once the window reaches `shownHeight` (the next step of a flip).
-    @State private var afterResize: (@MainActor () -> Void)?
 
     private var coordinator: PlaybackCoordinator { model.coordinator }
 
@@ -41,9 +37,10 @@ struct MiniPlayerView: View {
                 .modifier(FlipFace(angle: angle, isBack: true, reduceMotion: reduceMotion))
         }
         .frame(width: MiniPlayerMetric.width)
-        // Exactly the height the window is given: never a range, or the window can open at any
-        // height in it with nothing drawn below the content.
-        .frame(height: shownHeight, alignment: .top)
+        // The window's height is set only by the configurator (`MiniPlayerLayout`); the content
+        // fills whatever the frame is, top-aligned, so nothing beyond it can show. Low minimum so
+        // SwiftUI never forces the window taller; ideal = the strip for the first open.
+        .frame(minHeight: 0, idealHeight: MiniPlayerMetric.height, maxHeight: .infinity, alignment: .top)
         .clipped()
         .background {
             ZStack {
@@ -53,13 +50,7 @@ struct MiniPlayerView: View {
         }
         .environment(\.colorScheme, .dark)
         .ignoresSafeArea(.container, edges: .top)
-        .background(MiniPlayerWindowConfigurator(model: model, contentHeight: shownHeight,
-                                                 animated: !reduceMotion) { height in
-            guard height == shownHeight else { return }
-            let done = afterResize
-            afterResize = nil
-            done?()
-        })
+        .background(MiniPlayerWindowConfigurator(model: model))
         .environment(\.artDataLoader, model.artLoader)
         // macOS may restore only the strip at launch: the model still needs a way to open the
         // big window, or "Back to full app" would have nothing to show.
@@ -126,14 +117,16 @@ struct MiniPlayerView: View {
         guard !turning else { return }
         turning = true
         if flipped {
+            // Turn back first, then shrink to the strip.
             flipped = false
-            resize(to: MiniPlayerMetric.height) {
-                turn(to: 0) { turning = false }
+            turn(to: 0) {
+                resize(to: MiniPlayerMetric.height) { turning = false }
             }
         } else {
+            // Grow to fit the list first, then turn.
             flipped = true
-            turn(to: 180) {
-                resize(to: MiniUpNext.height(for: MiniUpNext.content(for: model))) { turning = false }
+            resize(to: MiniUpNext.height(for: MiniUpNext.content(for: model))) {
+                turn(to: 180) { turning = false }
             }
         }
     }
@@ -148,16 +141,10 @@ struct MiniPlayerView: View {
         }
     }
 
-    /// Sizes the window's content to `height`, top edge fixed; at once with Reduce Motion.
+    /// Sizes the window frame to `height`, top edge fixed; at once with Reduce Motion.
     private func resize(to height: CGFloat, then done: @escaping @MainActor () -> Void) {
-        // The configurator resizes the window when `shownHeight` changes and reports back.
-        guard height != shownHeight, model.miniWindow != nil else {
-            shownHeight = height
-            done()
-            return
-        }
-        afterResize = done
-        shownHeight = height
+        guard let window = model.miniWindow else { done(); return }
+        MiniPlayerWindowConfigurator.setHeight(height, of: window, animated: !reduceMotion, completion: done)
     }
 
     // MARK: Transport (the player bar's glyphs and calls, tighter)
