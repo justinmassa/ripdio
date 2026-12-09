@@ -41,7 +41,7 @@ extension AppModel {
 
     /// Returns once the first library load has finished (starting it if nothing has yet).
     func awaitLibrary() async {
-        guard isSpotifyConfigured || isPreview else { return }
+        guard (isSpotifyConfigured && isSignedIn) || isPreview else { return }
         await libraryTask().value
     }
 
