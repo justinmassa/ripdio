@@ -371,9 +371,20 @@ public final class LibraryStore {
                                                     key: key, identity: identity, fetch: fetch)
             guard gen == generation else { return nil }
             // The rows are a stopped read's first pages: anything added at the top since pushed
-            // the rest down by that much.
+            // the rest down by that much. Only when Spotify's count grew by exactly that: anything
+            // else (a song removed meanwhile) leaves the offsets out of line, and a stale row would
+            // hide the gap, so the read starts over from the top.
             var resume = complete ? nil : wholeReadResume[list]
-            if resume != nil { resume!.offset += max(r.items.count - rows.count, 0) }
+            if let mark = resume {
+                let added = r.items.count - rows.count
+                if let then = mark.total, let total = r.total, added >= 0, total == then + added {
+                    resume!.offset += added
+                } else {
+                    libraryLog.notice("\(list, privacy: .public) changed since its read stopped; reading it whole again")
+                    resume = nil
+                    wholeReadResume[list] = nil
+                }
+            }
             if r.needsFullReload || !complete {
                 guard fullReloadAllowed(list) else {
                     // Removals only (Spotify counts no more than the merged list): still complete.

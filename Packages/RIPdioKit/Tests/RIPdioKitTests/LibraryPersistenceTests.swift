@@ -609,6 +609,25 @@ private final class TestClock: @unchecked Sendable {
         #expect(lib.tracksComplete)
     }
 
+    /// A song un-liked elsewhere while the read was stopped: the rows held no longer line up
+    /// with Spotify's offsets (and a stale row would hide the gap), so the read starts over from
+    /// the top and ends with exactly Spotify's list.
+    @Test func aRemovalMeanwhileReadsFromTheTop() async throws {
+        let old = (0..<200).map { savedTrack("t\($0)") }
+        let api = CountingLibraryAPI(tracks: old)
+        await api.set(failTracksOnCall: 3)
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()
+        #expect(lib.tracks.count == 100)
+
+        await api.set(failTracksOnCall: nil)
+        await api.set(tracks: old.filter { $0.track.id != "t5" })
+        await lib.refresh()
+        #expect(lib.tracks.map(\.id) == (0..<200).filter { $0 != 5 }.map { "t\($0)" })
+        #expect(lib.tracksComplete)
+    }
+
     /// A resume that fails again keeps everything it read and moves the mark on.
     @Test func aResumeThatFailsAgainKeepsItsPages() async throws {
         let api = CountingLibraryAPI(tracks: (0..<300).map { savedTrack("t\($0)") })
