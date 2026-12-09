@@ -86,4 +86,58 @@ private final class QuotaTestClock: @unchecked Sendable {
         let tomorrow = UserFacingError.quotaBlocked(.library, until: Self.noon.addingTimeInterval(26 * 3600), now: Self.noon).message
         #expect(tomorrow.contains(Self.noon.addingTimeInterval(26 * 3600).formatted(.dateTime.month(.abbreviated).day())))
     }
+    // MARK: Batch C (F06/F14): a recently-played block never stops song starts
+
+    @Test func recentlyPlayedIsNotThePlayerGroup() {
+        #expect(SpotifyQuota.group(of: "/me/player/recently-played") != "player")
+        #expect(SpotifyQuota.group(of: "/me/player/play") == "player")
+        #expect(SpotifyQuota.group(of: "/me/player/devices") == "player")
+    }
+
+    @Test func exhaustedRecentlyPlayedLeavesPlayOpen() {
+        let q = quota(QuotaTestClock(Self.noon))
+        q.recordExhausted(path: "/me/player/recently-played", retryAfter: 7200)
+        #expect(q.blockedUntil(path: "/me/player/recently-played") != nil)
+        #expect(q.blockedUntil(path: "/me/player/play") == nil)
+        #expect(q.blockedUntil(path: "/me/player/devices") == nil)
+        #expect(throws: Never.self) { try q.checkAvailable(path: "/me/player/play") }
+    }
+
+    @Test func oldRecentlyPlayedKeyDoesNotBlockThePlayerAfterLaunch() {
+        let name = "RIPdioQuotaGroupTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        // The record found on the test Mac (old per-endpoint keys, no leading slash).
+        defaults.set(["me/player/recently-played": Self.noon.addingTimeInterval(7200),
+                      "me/tracks": Self.noon.addingTimeInterval(7200)], forKey: SpotifyQuota.blockedKey)
+        let q = SpotifyQuota(defaults: defaults, now: { Self.noon })
+        #expect(q.blockedUntil(path: "/me/player/play") == nil)
+        #expect(q.blockedUntil(path: "/me/albums") != nil)
+    }
+
+    @Test func expiredBlocksAreIgnoredAndPrunedFromDisk() {
+        let name = "RIPdioQuotaGroupTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(["me/tracks": Self.noon.addingTimeInterval(-60),
+                      "/search": Self.noon.addingTimeInterval(600)], forKey: SpotifyQuota.blockedKey)
+        let q = SpotifyQuota(defaults: defaults, now: { Self.noon })
+        #expect(q.blockedUntil(path: "/me/tracks") == nil)
+        #expect(q.activeBlocks.keys.sorted() == ["search"])
+        let stored = defaults.dictionary(forKey: SpotifyQuota.blockedKey) as? [String: Date] ?? [:]
+        #expect(stored.keys.sorted() == ["search"])
+    }
+
+    @Test func blocksThatExpireWhileRunningArePrunedAtTheNextCheck() {
+        let name = "RIPdioQuotaGroupTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let clock = QuotaTestClock(Self.noon)
+        let q = SpotifyQuota(defaults: defaults, now: { clock.now })
+        q.recordExhausted(path: "/me/tracks", retryAfter: 60)
+        clock.advance(61)
+        #expect(throws: Never.self) { try q.checkAvailable(path: "/me/tracks") }
+        #expect(q.activeBlocks.isEmpty)
+        #expect((defaults.dictionary(forKey: SpotifyQuota.blockedKey) ?? [:]).isEmpty)
+    }
 }

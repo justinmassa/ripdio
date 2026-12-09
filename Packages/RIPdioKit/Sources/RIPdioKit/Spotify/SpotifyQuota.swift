@@ -31,12 +31,16 @@ public final class SpotifyQuota: @unchecked Sendable {
         self.defaults = defaults
         self.now = now
         // Blocks saved before groups existed are keyed by endpoint; fold them into their group.
+        // Expired ones are dropped, and the record on disk is rewritten when that changed it.
+        let raw = defaults?.dictionary(forKey: Self.blockedKey) as? [String: Date] ?? [:]
+        let t = now()
         var stored: [String: Date] = [:]
-        for (k, v) in defaults?.dictionary(forKey: Self.blockedKey) as? [String: Date] ?? [:] {
+        for (k, v) in raw where v > t {
             let g = Self.group(of: k)
             stored[g] = max(stored[g] ?? .distantPast, v)
         }
         blocked = stored
+        if stored != raw { defaults?.set(stored, forKey: Self.blockedKey) }
         counts = defaults?.dictionary(forKey: Self.countsKey) as? [String: Int] ?? [:]
         day = defaults?.string(forKey: Self.dayKey) ?? ""
         count = defaults?.integer(forKey: Self.countKey) ?? 0
@@ -56,9 +60,12 @@ public final class SpotifyQuota: @unchecked Sendable {
     }
 
     /// The block a request shares: "library" for every /me/* endpoint but the player, "player" for
-    /// /me/player*, "search" for /search, else the folded endpoint itself.
+    /// /me/player* (the controls: state, devices, play, transfer), "search" for /search, else the
+    /// folded endpoint itself. Recently played is a Discovery read, not a control: it is its own
+    /// block, so running out of it never stops song starts (2026-12-09, F06/F14).
     static func group(of endpoint: String) -> String {
         let e = Self.endpoint(endpoint)
+        if e == "/me/player/recently-played" { return e }
         if e == "/me/player" || e.hasPrefix("/me/player/") { return "player" }
         if e.hasPrefix("/me/") { return "library" }
         if e == "/search" { return "search" }
@@ -90,7 +97,14 @@ public final class SpotifyQuota: @unchecked Sendable {
     /// Throws the quota error, without a network call, while this path's group allowance is spent.
     func checkAvailable(path: String) throws {
         let key = Self.group(of: path)
-        let until: Date? = lock.withLock { blocked[key].flatMap { $0 > now() ? $0 : nil } }
+        let until: Date? = lock.withLock {
+            guard let d = blocked[key] else { return nil }
+            if d > now() { return d }
+            // Its time passed: forget it here and on disk.
+            blocked[key] = nil
+            defaults?.set(blocked, forKey: Self.blockedKey)
+            return nil
+        }
         if let until {
             throw SpotifyError.rateLimited(retryAfter: max(1, Int(until.timeIntervalSince(now()).rounded(.up))),
                                            quotaExceeded: true)
