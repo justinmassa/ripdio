@@ -143,7 +143,7 @@ private struct SpotifyUsageNote: View {
             let blocks = SpotifyUsageNames.blocks(quota.activeBlocks)
             VStack(alignment: .leading, spacing: 6) {
                 if blocks.isEmpty {
-                    SetupNote(text: "Requests to Spotify today: \(quota.requestsToday.formatted()). Spotify limits each developer account per day. With RIPdio controlling Spotify directly, playing music on this Mac doesn\u{2019}t count.")
+                    SetupNote(text: "Requests to Spotify today: \(quota.requestsToday.formatted()). Spotify limits each developer account per day. Starting a song costs one request; pausing, skipping within Spotify and showing what plays cost none.")
                 } else {
                     // A block can come from requests made before today's count began, so the
                     // count is never offered as its cause (F07).

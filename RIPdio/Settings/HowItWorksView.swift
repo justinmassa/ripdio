@@ -60,7 +60,7 @@ struct HowItWorksView: View {
 
     private var spotifyLimits: some View {
         section("Spotify's limits") {
-            para("Spotify limits how many requests a hobby app like RIPdio can make per day. The number isn't published and it is per developer account. Listening itself doesn't count. Settings shows today's count, and the time it comes back if the limit is reached.")
+            para("Spotify limits how many requests a hobby app like RIPdio can make per day. The number isn't published and it is per developer account. Starting a song costs one request (Spotify's own app would otherwise jump to the front each time); pausing, skipping within Spotify and showing what plays cost none. If the limit is reached, songs still start, but Spotify's window may flash up. Settings shows today's count, and the time it comes back if the limit is reached.")
             para("Playlists you made or collaborate on work fully. Playlists made by other people, or by Spotify, play whole, but RIPdio can't show their song list. That is Spotify's rule since February 2026. Make your own copy in Spotify to see its songs.")
             para("Hearts save to Spotify: songs go to Liked Songs and albums to your Library. The only things stored just in RIPdio are your play queue and recently played.")
         }
