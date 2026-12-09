@@ -26,15 +26,20 @@ public struct LibraryDiskSnapshot: Codable, Sendable, Equatable {
     /// the next failure is stamped, so a read that keeps failing isn't retried at every sync.
     /// Optional so older files still load.
     public var wholeReadFailed: [String: Bool]?
+    /// "albums" / "tracks" → where a whole read that stopped partway got to, when the rows saved
+    /// are its first pages: the next whole read carries on from there. Optional so older files
+    /// still load.
+    public var wholeReadResume: [String: WholeReadResume]?
 
     public init(userID: String, albums: [SavedAlbum] = [], tracks: [SavedTrack] = [], artists: [Artist] = [],
                 playlists: [Playlist] = [], albumsComplete: Bool = false, tracksComplete: Bool = false,
                 artistsFetchedAt: Date? = nil, fullReloadAt: [String: Date] = [:], skippedRows: [String: Int]? = nil,
-                wholeReadFailed: [String: Bool]? = nil) {
+                wholeReadFailed: [String: Bool]? = nil, wholeReadResume: [String: WholeReadResume]? = nil) {
         self.userID = userID; self.albums = albums; self.tracks = tracks; self.artists = artists
         self.playlists = playlists; self.albumsComplete = albumsComplete; self.tracksComplete = tracksComplete
         self.artistsFetchedAt = artistsFetchedAt; self.fullReloadAt = fullReloadAt; self.skippedRows = skippedRows
         self.wholeReadFailed = wholeReadFailed
+        self.wholeReadResume = wholeReadResume
     }
 }
 

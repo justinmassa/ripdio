@@ -490,8 +490,8 @@ private final class TestClock: @unchecked Sendable {
         #expect(disk.load(userID: "me")?.fullReloadAt["tracks"] == nil)
         #expect(disk.load(userID: "me")?.wholeReadFailed?["tracks"] == true)
         await api.resetCalls()
-        await lib.refresh()  // the one retry: the check, page 1, page 2 fails again; now stamped
-        #expect(await api.count("tracks") == 3)
+        await lib.refresh()  // the one retry: the check, then page 2 (resumed) fails again; now stamped
+        #expect(await api.count("tracks") == 2)
         #expect(disk.load(userID: "me")?.fullReloadAt["tracks"] != nil)
         await api.resetCalls()
         await lib.refresh()
@@ -546,5 +546,80 @@ private final class TestClock: @unchecked Sendable {
         let decoded = try JSONDecoder().decode(LibraryDiskSnapshot.self, from: old)
         #expect(decoded.wholeReadFailed == nil && decoded.skippedRows == nil)
         #expect(decoded.tracks.count == 120)
+    }
+
+    // MARK: Review fix 6: a whole read that stopped partway resumes where it stopped
+
+    /// 200 liked songs; the first load's third page fails. The next sync keeps the 100 it has,
+    /// checks the top, and reads only pages 3 and 4: 3 requests, not 5.
+    @Test func interruptedFirstLoadResumesWhereItStopped() async throws {
+        let api = CountingLibraryAPI(tracks: (0..<200).map { savedTrack("t\($0)") })
+        await api.set(failTracksOnCall: 3)
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()
+        #expect(lib.tracks.count == 100 && !lib.tracksComplete)
+        #expect(disk.load(userID: "me")?.wholeReadResume?["tracks"]?.offset == 100)
+
+        await api.set(failTracksOnCall: nil)
+        await api.resetCalls()
+        await lib.refresh()
+        #expect(await api.count("tracks") == 3)
+        #expect(lib.tracks.map(\.id) == (0..<200).map { "t\($0)" })
+        #expect(lib.tracksComplete)
+        #expect(disk.load(userID: "me")?.wholeReadResume == nil)
+    }
+
+    /// The place it stopped is on disk: a relaunch resumes too.
+    @Test func resumeSurvivesARelaunch() async throws {
+        let api = CountingLibraryAPI(tracks: (0..<200).map { savedTrack("t\($0)") })
+        await api.set(failTracksOnCall: 3)
+        let first = store(api)
+        first.restore(userID: "me")
+        await first.refresh()
+        disk.flush()
+
+        await api.set(failTracksOnCall: nil)
+        await api.resetCalls()
+        let lib = store(api)
+        lib.restore(userID: "me")
+        #expect(lib.tracks.count == 100)
+        await lib.refresh()
+        #expect(await api.count("tracks") == 3)
+        #expect(lib.tracks.count == 200 && lib.tracksComplete)
+    }
+
+    /// Songs liked meanwhile push the rest down: the resume starts that much further on, and
+    /// nothing is listed twice.
+    @Test func resumeAfterNewSongsAtTheTop() async throws {
+        let old = (0..<200).map { savedTrack("t\($0)") }
+        let api = CountingLibraryAPI(tracks: old)
+        await api.set(failTracksOnCall: 3)
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()
+        #expect(lib.tracks.count == 100)
+
+        await api.set(failTracksOnCall: nil)
+        await api.set(tracks: [savedTrack("new1", "2026-02-01T00:00:00Z"), savedTrack("new2", "2026-02-01T00:00:00Z")] + old)
+        await api.resetCalls()
+        await lib.refresh()
+        #expect(await api.count("tracks") == 3)
+        #expect(lib.tracks.map(\.id) == ["new1", "new2"] + (0..<200).map { "t\($0)" })
+        #expect(lib.tracksComplete)
+    }
+
+    /// A resume that fails again keeps everything it read and moves the mark on.
+    @Test func aResumeThatFailsAgainKeepsItsPages() async throws {
+        let api = CountingLibraryAPI(tracks: (0..<300).map { savedTrack("t\($0)") })
+        await api.set(failTracksOnCall: 3)   // first load: pages 1, 2, then page 3 fails
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()
+        await api.resetCalls()
+        await api.set(failTracksOnCall: 4)   // the check, pages 3 and 4, then page 5 fails
+        await lib.refresh()
+        #expect(lib.tracks.count == 200 && !lib.tracksComplete)
+        #expect(disk.load(userID: "me")?.wholeReadResume?["tracks"]?.offset == 200)
     }
 }

@@ -69,6 +69,9 @@ public final class LibraryStore {
     /// the next failure is stamped, so a page that never loads costs a whole read once a day,
     /// not at every sync.
     @ObservationIgnored private var wholeReadFailed: Set<String> = []
+    /// Where each list's whole read stopped partway, when the rows held are that read's first
+    /// pages: the next whole read carries on from there instead of from the top.
+    @ObservationIgnored private var wholeReadResume: [String: WholeReadResume] = [:]
     /// Something in the refresh running now failed (its error is in `loadError`).
     @ObservationIgnored private var refreshFailed = false
     @ObservationIgnored private var editCount = 0
@@ -163,6 +166,7 @@ public final class LibraryStore {
         fullReloadAt = s.fullReloadAt
         skippedRows = s.skippedRows ?? [:]
         wholeReadFailed = Set((s.wholeReadFailed ?? [:]).filter(\.value).keys)
+        wholeReadResume = s.wholeReadResume ?? [:]
     }
 
     /// Writes the library for the user it belongs to; nothing before `restore` names them.
@@ -175,7 +179,8 @@ public final class LibraryStore {
                 artistsFetchedAt: artistsFetchedAt, fullReloadAt: fullReloadAt,
                 skippedRows: skippedRows.isEmpty ? nil : skippedRows,
                 wholeReadFailed: wholeReadFailed.isEmpty ? nil
-                    : Dictionary(uniqueKeysWithValues: wholeReadFailed.map { ($0, true) })))
+                    : Dictionary(uniqueKeysWithValues: wholeReadFailed.map { ($0, true) }),
+                wholeReadResume: wholeReadResume.isEmpty ? nil : wholeReadResume))
         } catch {
             libraryDiskLog.error("Couldn't save the library: \(error.localizedDescription, privacy: .public)")
         }
@@ -198,7 +203,8 @@ public final class LibraryStore {
         albums = []; tracks = []; artists = []; playlists = []
         albumRows = []; trackRows = []
         albumsComplete = false; tracksComplete = false
-        artistsFetchedAt = nil; fullReloadAt = [:]; skippedRows = [:]; wholeReadFailed = []; refreshFailed = false
+        artistsFetchedAt = nil; fullReloadAt = [:]; skippedRows = [:]; wholeReadFailed = []; wholeReadResume = [:]
+        refreshFailed = false
         saved = []; addedAt = [:]; searchKey = [:]; artistKey = [:]; nameKey = [:]
         checking.removeAll(); known.removeAll(); listed.removeAll(); checkedSinceSync.removeAll()
         albumEdits = [:]; trackEdits = [:]; touched = [:]
@@ -337,6 +343,10 @@ public final class LibraryStore {
     /// when signed out meanwhile; `rows` nil keeps the current rows (a failure: whatever had
     /// arrived stays, marked incomplete unless only an incremental read failed; no whole-read
     /// stamp is set, so the next sync reads the list again).
+    ///
+    /// A whole read that stops partway keeps the pages it read and where it stopped
+    /// (`wholeReadResume`); the next whole read of that list carries on from there, after the
+    /// usual check of the top (whatever was added meanwhile moves the mark down that much).
     private func sync<T: Codable & Sendable>(
         _ list: String, _ gen: Int, rows: [T], complete: Bool,
         key: (T) -> String, identity: @escaping (T) -> String,
@@ -344,26 +354,48 @@ public final class LibraryStore {
         fetch: @escaping @Sendable (Int) async throws -> Page<T>
     ) async -> (rows: [T]?, complete: Bool)? {
         var stage = rows.isEmpty ? "full" : "incremental"
+        // Where the whole read running now has got to, kept if it fails.
+        var reached: WholeReadResume?
+        let mark: (WholeReadResume) -> Void = { reached = $0 }
         do {
             if rows.isEmpty {
+                wholeReadResume[list] = nil
                 let r = try await IncrementalSync.merge(
                     known: [], key: key, identity: identity,
-                    progress: { [weak self] in if gen == self?.generation { show($0) } }, fetch: fetch)
+                    progress: { [weak self] in if gen == self?.generation { show($0) } },
+                    reached: mark, fetch: fetch)
                 guard gen == generation else { return nil }
                 return finishWhole(list, r)
             }
             let r = try await IncrementalSync.merge(known: rows, knownSkipped: skippedRows[list] ?? 0,
                                                     key: key, identity: identity, fetch: fetch)
             guard gen == generation else { return nil }
+            // The rows are a stopped read's first pages: anything added at the top since pushed
+            // the rest down by that much.
+            var resume = complete ? nil : wholeReadResume[list]
+            if resume != nil { resume!.offset += max(r.items.count - rows.count, 0) }
             if r.needsFullReload || !complete {
                 guard fullReloadAllowed(list) else {
                     // Removals only (Spotify counts no more than the merged list): still complete.
                     let stillComplete = complete && covers(r)
                     if !stillComplete { logIncomplete(list, r, why: "whole reload waits for tomorrow") }
+                    if let resume { wholeReadResume[list] = resume }
                     return (r.items, stillComplete)
                 }
                 stage = "full"
-                let whole = try await IncrementalSync.merge(known: [], key: key, identity: identity, fetch: fetch)
+                let whole: IncrementalSync.Result<T>
+                if let resume {
+                    // Show the new top at once; the resumed pages are added as they arrive.
+                    show(r.items)
+                    libraryLog.notice("\(list, privacy: .public) whole read resumes at \(resume.offset)")
+                    whole = try await IncrementalSync.merge(
+                        known: [], key: key, identity: identity, resume: (r.items, resume),
+                        progress: { [weak self] in if gen == self?.generation { show($0) } },
+                        reached: mark, fetch: fetch)
+                } else {
+                    wholeReadResume[list] = nil
+                    whole = try await IncrementalSync.merge(known: [], key: key, identity: identity, fetch: fetch)
+                }
                 guard gen == generation else { return nil }
                 return finishWhole(list, whole)
             }
@@ -371,7 +403,11 @@ public final class LibraryStore {
         } catch {
             guard gen == generation else { return nil }
             report(error)
-            if stage == "full" { wholeReadStopped(list, error) }
+            if stage == "full" {
+                wholeReadStopped(list, error)
+                // The rows shown are this read's pages so far: the next whole read resumes after them.
+                if let reached { wholeReadResume[list] = reached }
+            }
             return (nil, stage == "incremental" ? complete : false)
         }
     }
@@ -381,6 +417,7 @@ public final class LibraryStore {
     private func finishWhole<T>(_ list: String, _ r: IncrementalSync.Result<T>) -> (rows: [T]?, complete: Bool) {
         fullReloadAt[list] = now()
         wholeReadFailed.remove(list)
+        wholeReadResume[list] = nil
         skippedRows[list] = r.skipped
         let complete = covers(r)
         if !complete { logIncomplete(list, r, why: "whole read falls short of Spotify's count") }
