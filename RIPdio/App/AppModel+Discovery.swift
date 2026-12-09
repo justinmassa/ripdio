@@ -87,8 +87,7 @@ extension AppModel {
                 LibrarySnapshot(savedAlbums: library.albums, followedArtists: library.artists,
                                 playlists: library.playlists,
                                 // Known to be empty, or something is there: not "still loading" (F76).
-                                isLoaded: !library.artists.isEmpty || !library.albums.isEmpty
-                                    || (library.albumsComplete && library.loadError == nil))
+                                isLoaded: library.isKnown)
             }
         }
         let service = DiscoveryService(
@@ -131,7 +130,8 @@ extension AppModel {
                               spotifyReady: { !(keychain.get(.spotifyClientID) ?? "").isEmpty },
                               artistPagesBlocked: { [quota = api.quota] in
                                   quota.blockedUntil(path: DiscoveryService.artistAlbumsEndpoint) != nil
-                              })
+                              },
+                              libraryLoaded: { library.isKnown })
     }
 
     /// What Recommendations decides on, read fresh from Settings and the Keychain.
@@ -145,4 +145,10 @@ extension AppModel {
                                     aiConfigured: configured, aiIdentity: identity,
                                     disclosureAccepted: s.raidioDisclosureAccepted)
     }
+}
+
+extension LibraryStore {
+    /// Something is in the library, or a load finished knowing it is empty: not "still loading".
+    /// "New from your artists" waits for this (F76).
+    var isKnown: Bool { !artists.isEmpty || !albums.isEmpty || (albumsComplete && loadError == nil) }
 }

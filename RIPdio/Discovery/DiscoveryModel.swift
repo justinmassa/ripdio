@@ -83,6 +83,8 @@ final class DiscoveryModel {
     @ObservationIgnored private let spotifyReady: () -> Bool
     /// True while Spotify's allowance for artist pages is spent ("New from your artists" waits).
     @ObservationIgnored private let artistPagesBlocked: () -> Bool
+    /// True once the library has loaded (or is known to be empty).
+    @ObservationIgnored private let libraryLoaded: () -> Bool
     @ObservationIgnored private let policy = RefreshPolicy()
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var failures: [String: (error: UserFacingError, retry: () -> Void)] = [:]
@@ -107,7 +109,8 @@ final class DiscoveryModel {
          },
          acceptAIConsent: @escaping () -> Void = { var s = Settings(); s.raidioDisclosureAccepted = true },
          spotifyReady: @escaping () -> Bool = { true }, now: @escaping () -> Date = { Date() },
-         artistPagesBlocked: @escaping () -> Bool = { false }) {
+         artistPagesBlocked: @escaping () -> Bool = { false },
+         libraryLoaded: @escaping () -> Bool = { true }) {
         self.source = source
         self.feed = recommendations
         self.recommendationInputs = recommendationInputs
@@ -115,6 +118,7 @@ final class DiscoveryModel {
         self.cache = cache
         self.spotifyReady = spotifyReady
         self.artistPagesBlocked = artistPagesBlocked
+        self.libraryLoaded = libraryLoaded
         self.now = now
     }
 
@@ -199,9 +203,10 @@ final class DiscoveryModel {
         let key = DiscoveryCache.Key.newReleases
         let hit = cache.load(NewReleaseSections.self, key: key)
         let previousWait = hit?.value.fromYourArtistsWait ?? newReleases.fromYourArtistsWait
-        let waitOver = previousWait?.isOver(artistPagesBlocked: artistPagesBlocked(),
+        let waitOver = previousWait?.isOver(artistPagesBlocked: artistPagesBlocked(), libraryLoaded: libraryLoaded(),
                                             cacheAge: hit?.age ?? .infinity) ?? false
-        await load(key, ttl: TTL.newReleases, label: "New Releases", force: force || waitOver, prepare: prepare,
+        // A wait that is over makes the cache stale (TTL 0); the failure back-off still applies.
+        await load(key, ttl: waitOver ? 0 : TTL.newReleases, label: "New Releases", force: force, prepare: prepare,
                    apply: { fresh in
                        // Cleaned here too: a copy cached before the duplicate rule paints clean (F26).
                        let merged = fresh.cleaned().keepingFailed(from: self.newReleases)
@@ -217,10 +222,16 @@ final class DiscoveryModel {
                    fetch: { [source] in try await source.newReleaseSections() })
     }
 
-    /// Spotify's limit for artist pages just lifted (`AppModel.quotaLifted`): a "New from your
-    /// artists" that waited on it is fetched once more now.
+    /// A Spotify limit just lifted (`AppModel.quotaLifted`, after its library sync): a "New from
+    /// your artists" that waited on the artist pages' limit, or on the library, is fetched once more
+    /// now if that wait is over.
     func newReleasesLimitLifted(prepare: @escaping @MainActor @Sendable () async -> Void) async {
-        guard case .limit = newReleases.fromYourArtistsWait, !artistPagesBlocked() else { return }
+        guard let wait = newReleases.fromYourArtistsWait else { return }
+        switch wait {
+        case .limit: guard !artistPagesBlocked() else { return }
+        case .library: guard libraryLoaded() else { return }
+        case .failed: return
+        }
         await loadNewReleases(force: true, prepare: prepare)
     }
 

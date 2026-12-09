@@ -82,18 +82,21 @@ import Testing
 
     @Test func aLimitWaitIsOverOnlyOnceTheBlockIsGone() {
         let w = NewReleaseWait.limit(until: Self.start)
-        #expect(!w.isOver(artistPagesBlocked: true, cacheAge: 86_000))
-        #expect(w.isOver(artistPagesBlocked: false, cacheAge: 1))
+        #expect(!w.isOver(artistPagesBlocked: true, libraryLoaded: true, cacheAge: 86_000))
+        #expect(w.isOver(artistPagesBlocked: false, libraryLoaded: true, cacheAge: 1))
     }
 
-    @Test func aLibraryWaitIsAlwaysWorthOneMoreLook() {
-        #expect(NewReleaseWait.library.isOver(artistPagesBlocked: true, cacheAge: 0))
+    /// The test Mac's morning: the library itself was blocked, so the section waited on it. Every
+    /// visit while it stays unloaded must not refetch; once it loads, one look.
+    @Test func aLibraryWaitIsOverOnlyOnceTheLibraryLoaded() {
+        #expect(!NewReleaseWait.library.isOver(artistPagesBlocked: false, libraryLoaded: false, cacheAge: 86_000))
+        #expect(NewReleaseWait.library.isOver(artistPagesBlocked: true, libraryLoaded: true, cacheAge: 0))
     }
 
     @Test func aFailureIsRetriedOnceAfterAnHour() {
-        #expect(!NewReleaseWait.failed(attempts: 1).isOver(artistPagesBlocked: false, cacheAge: 600))
-        #expect(NewReleaseWait.failed(attempts: 1).isOver(artistPagesBlocked: false, cacheAge: 3_600))
-        #expect(!NewReleaseWait.failed(attempts: 2).isOver(artistPagesBlocked: false, cacheAge: 86_000))
+        #expect(!NewReleaseWait.failed(attempts: 1).isOver(artistPagesBlocked: false, libraryLoaded: true, cacheAge: 600))
+        #expect(NewReleaseWait.failed(attempts: 1).isOver(artistPagesBlocked: false, libraryLoaded: true, cacheAge: 3_600))
+        #expect(!NewReleaseWait.failed(attempts: 2).isOver(artistPagesBlocked: false, libraryLoaded: true, cacheAge: 86_000))
         #expect(NewReleaseWait.failed(attempts: 1).following(.failed(attempts: 1)) == .failed(attempts: 2))
         #expect(NewReleaseWait.failed(attempts: 1).following(nil) == .failed(attempts: 1))
         #expect(NewReleaseWait.library.following(.failed(attempts: 1)) == .library)

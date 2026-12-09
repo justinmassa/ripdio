@@ -354,7 +354,8 @@ final class AppModel {
     var openWindowAction: OpenWindowAction? {
         if mainWindow != nil, let mainOpenWindow { return mainOpenWindow }
         if miniWindow != nil || strayStrip != nil, let stripOpenWindow { return stripOpenWindow }
-        return mainOpenWindow ?? stripOpenWindow ?? commandsOpenWindow
+        // No window alive: the menu bar's action, which never belonged to a closed window.
+        return commandsOpenWindow ?? mainOpenWindow ?? stripOpenWindow
     }
 
     /// The menu bar hands over its `openWindow` (`ShellCommands`).
@@ -527,6 +528,8 @@ final class AppModel {
             MainActor.assumeIsolated {
                 guard let self, let window, self.mainWindow === window else { return }
                 self.mainWindow = nil
+                // Its view's openWindow goes with it (a full-screen window closed with Cmd-W).
+                self.mainOpenWindow = nil
             }
         })
         if mainOpenRequestedAt != nil || strayStrip != nil {
@@ -657,7 +660,10 @@ final class AppModel {
             mainWindow.alphaValue = 1
             mainWindow.makeKeyAndOrderFront(nil)
             NSApp.activate()
-        case .openMain: requestMainWindow(reason: "launch")
+        case .openMain:
+            // Look again once RIPdio is active, in case the window still didn't come (F45).
+            launchRepairPending = true
+            requestMainWindow(reason: "launch")
         case .menuFallback:
             // A background launch makes no window until RIPdio is active (F45): activate, and look
             // again once it is.
