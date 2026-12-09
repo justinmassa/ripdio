@@ -4,14 +4,16 @@ import RIPdioKit
 
 /// A cover, shown exactly as Spotify serves it: square, unframed, no rounding, tint or blur.
 /// Loads through the app's art cache; a hairline-grey square stands in until it arrives.
+/// Only a cover loaded for `url` ever shows (`ArtSlot`, F88): a view reused at the same position
+/// for another item, or a load for the old URL finishing late, can't show another item's art.
 struct ArtImage: View {
     let url: URL?
     @Environment(\.artDataLoader) private var loader
-    @State private var image: NSImage?
+    @State private var slot = ArtSlot<NSImage>()
 
     var body: some View {
         Color.rdio(.hairline).overlay {
-            if let image = image ?? url.flatMap(ArtMemoryCache.shared.image) {
+            if let image = slot.image(for: url) ?? url.flatMap(ArtMemoryCache.shared.image) {
                 Image(nsImage: image)
                     .resizable()
                     .interpolation(.high)
@@ -20,8 +22,11 @@ struct ArtImage: View {
         }
         .clipped()
         .task(id: url) {
-            guard let url, let loader else { image = nil; return }
-            image = await ArtMemoryCache.shared.load(url, loader: loader)
+            guard let url, let loader else { return }
+            let image = await ArtMemoryCache.shared.load(url, loader: loader)
+            // A task SwiftUI cancelled (the URL changed) never stores.
+            guard !Task.isCancelled, let image else { return }
+            slot.store(image, for: url)
         }
     }
 }
