@@ -6,8 +6,11 @@ import RIPdioKit
 /// Loads through the app's art cache; a hairline-grey square stands in until it arrives.
 /// Only a cover loaded for `url` ever shows (`ArtSlot`, F88): a view reused at the same position
 /// for another item, or a load for the old URL finishing late, can't show another item's art.
+/// A failed load is tried again (`ArtRetry`, F91), first with `fallbacks` (the same cover's
+/// other sizes), so one failed fetch doesn't leave the grey square until the URL changes.
 struct ArtImage: View {
     let url: URL?
+    var fallbacks: [URL] = []
     @Environment(\.artDataLoader) private var loader
     @State private var slot = ArtSlot<NSImage>()
 
@@ -23,10 +26,11 @@ struct ArtImage: View {
         .clipped()
         .task(id: url) {
             guard let url, let loader else { return }
-            let image = await ArtMemoryCache.shared.load(url, loader: loader)
+            let urls = [url] + fallbacks.filter { $0 != url }
+            let loaded = await ArtRetry.load(urls) { await ArtMemoryCache.shared.load($0, loader: loader) }
             // A task SwiftUI cancelled (the URL changed) never stores.
-            guard !Task.isCancelled, let image else { return }
-            slot.store(image, for: url)
+            guard !Task.isCancelled, let loaded else { return }
+            slot.store(loaded.image, for: url)
         }
     }
 }

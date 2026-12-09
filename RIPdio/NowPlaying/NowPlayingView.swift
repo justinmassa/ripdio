@@ -66,6 +66,12 @@ private struct ArtColumn: View {
         coordinator.nowPlaying?.album.flatMap { QueueItemArt.url($0.images) } ?? coordinator.queue.current?.artURL
     }
 
+    /// The playing song's cover in every size Spotify listed, largest first: tried in turn when
+    /// the large one fails to load (F91; the player bar's thumbnail is the smallest).
+    private var coverSizes: [URL] {
+        (coordinator.nowPlaying?.album?.images ?? []).compactMap { URL(string: $0.url) }
+    }
+
     private var title: String { coordinator.nowPlaying?.name ?? coordinator.queue.current?.title ?? "" }
 
     /// Linked names while Spotify's track is known; the queue's plain subtitle until then.
@@ -81,7 +87,7 @@ private struct ArtColumn: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ArtImage(url: coverURL)
+            ArtImage(url: coverURL, fallbacks: coverSizes)
                 .frame(width: artSide, height: artSide)
                 .accessibilityLabel("Cover art")
             Text(title)
