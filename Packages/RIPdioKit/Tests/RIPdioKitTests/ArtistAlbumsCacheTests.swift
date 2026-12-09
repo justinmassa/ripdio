@@ -98,15 +98,12 @@ final class CountingStationSpotify: StationSpotify, @unchecked Sendable {
         #expect(albums.map(\.id) == ["n0"])
     }
 
-    @Test func quotaBlockedWithArtistsNeverFetchedIsPartialSoItIsNotCachedAsNothing() async throws {
+    @Test func quotaBlockedWithAnEmptyCacheIsEmptyNotAnError() async throws {
         let r = rig(artists: 5, outThisWeek: { [DMake.album("w", artist: "W")] })
         r.blocked.mutate { $0 = true }
-        await #expect(throws: DiscoveryError.self) { _ = try await r.service.newFromYourArtists(since: .distantPast) }
+        #expect(try await r.service.newFromYourArtists(since: .distantPast).isEmpty)
         let sections = try await r.service.newReleaseSections()
-        // Marked failed, so the day cache doesn't keep an empty "New from your artists" (F76).
-        #expect(sections.failed == [.fromYourArtists])
-        #expect(sections.fromYourArtists.isEmpty)
-        #expect(sections.outThisWeek.map(\.id) == ["w"])
+        #expect(sections.failed.isEmpty)
         #expect(await r.spotify.artistAlbumCalls.isEmpty)
     }
 

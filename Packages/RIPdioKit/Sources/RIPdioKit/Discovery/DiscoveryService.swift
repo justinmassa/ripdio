@@ -164,11 +164,7 @@ public actor DiscoveryService {
         // Every fetch failing with nothing on file is an outage, not "nothing new". Some failing
         // is not: those artists are tried again on a later refresh.
         if !failed.isEmpty, fetched.isEmpty, pages.isEmpty { throw DiscoveryError.network }
-        let result = Self.recent(pages, since: since, now: now())
-        // Blocked with artists never read: the answer is unknown, not "nothing new". Partial, so
-        // the section isn't kept as empty for the day (F76).
-        if blocked(), pages.count < ids.count { throw DiscoveryError.partial(result) }
-        return result
+        return Self.recent(pages, since: since, now: now())
     }
 
     private static func recent(_ pages: [[Album]], since: Date, now: Date) -> [Album] {
