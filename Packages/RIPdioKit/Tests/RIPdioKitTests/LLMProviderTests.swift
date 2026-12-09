@@ -225,16 +225,28 @@ import Testing
         #expect(LLMProviders.secretKey(for: .compatible) == .aiKeyCompatible)
     }
 
-    @Test func modelIsRequiredExceptForAnthropic() throws {
-        for kind in [AIProviderKind.openai, .gemini, .compatible] {
-            #expect(throws: RAIdioError.noModel) {
-                _ = try LLMProviders.make(kind: kind, model: " ", compatibleBaseURL: URL(string: "http://localhost:1/v1"),
-                                          key: { _ in D.fakeKey }, checker: PassChecker())
-            }
+    /// Only a compatible server needs a typed model; the three named providers have defaults
+    /// (review: app-ui 4, an OpenAI key with the model left blank failed Check).
+    @Test func modelIsRequiredOnlyForACompatibleServer() throws {
+        #expect(throws: RAIdioError.noModel) {
+            _ = try LLMProviders.make(kind: .compatible, model: " ", compatibleBaseURL: URL(string: "http://localhost:1/v1"),
+                                      key: { _ in D.fakeKey }, checker: PassChecker())
+        }
+        for kind in [AIProviderKind.anthropic, .openai, .gemini] {
+            _ = try LLMProviders.make(kind: kind, model: " ", compatibleBaseURL: nil,
+                                      key: { _ in D.fakeKey }, checker: PassChecker())
         }
         #expect(LLMProviders.defaultModel(for: .anthropic) == "claude-sonnet-5-5")
-        #expect(LLMProviders.defaultModel(for: .openai) == nil)
-        #expect(LLMProviders.defaultModel(for: .gemini) == nil)
+        #expect(LLMProviders.defaultModel(for: .openai) == "gpt-5-mini")
+        #expect(LLMProviders.defaultModel(for: .gemini) == "gemini-flash-latest")
+        #expect(LLMProviders.defaultModel(for: .compatible) == nil)
+    }
+
+    /// The model field's placeholder names the default, or (a compatible server) gives an example.
+    @Test func modelHints() {
+        #expect(LLMProviders.modelHint(for: .openai) == "Model (default gpt-5-mini)")
+        #expect(LLMProviders.modelHint(for: .gemini) == "Model (default gemini-flash-latest)")
+        #expect(LLMProviders.modelHint(for: .compatible).contains("like"))
     }
 
     @Test func compatibleNeedsABaseURL() {

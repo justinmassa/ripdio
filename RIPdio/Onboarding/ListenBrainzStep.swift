@@ -39,6 +39,7 @@ struct ListenBrainzStep: View {
                     WebLink(title: "Where to find your token", url: SetupLinks.listenBrainzToken)
                 }
             }
+            SetupNote(text: "A new ListenBrainz account starts with no listens. That's fine: Check passes, and your history builds up as you play.")
             SetupNote(text: "Recommendations need either an AI key plus a few words about your taste, or a ListenBrainz account with some listening history. Both is best.")
         }
     }

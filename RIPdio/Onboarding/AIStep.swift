@@ -40,6 +40,8 @@ struct AIControls: View {
             .fixedSize()
             .onChange(of: kind) { _, k in
                 if !model.isPreview { var s = Settings(); s.aiProvider = k }
+                // Each provider keeps its own model.
+                aiModel = model.isPreview ? "" : Settings().aiModel(for: k)
                 key = ""
                 saved = model.secrets.has(LLMProviders.secretKey(for: k))
                 result = nil
@@ -55,7 +57,7 @@ struct AIControls: View {
                 if let url = SetupLinks.aiKeys(kind) { WebLink(title: "Get a key", url: url) }
             }
             HStack(spacing: 8) {
-                SetupTextField(placeholder: LLMProviders.defaultModel(for: kind).map { "Model (default \($0))" } ?? "Model name",
+                SetupTextField(placeholder: LLMProviders.modelHint(for: kind),
                                text: $aiModel, width: 260, onSubmit: saveModel)
                     .accessibilityLabel("Model")
                 RdioButton(title: "Save") { saveKey(); saveModel(); saveURL() }
@@ -79,7 +81,7 @@ struct AIControls: View {
         .onAppear {
             let s = Settings()
             kind = model.isPreview ? .anthropic : s.aiProvider
-            aiModel = model.isPreview ? "" : s.aiModel
+            aiModel = model.isPreview ? "" : s.aiModel(for: kind)
             baseURL = model.isPreview ? "" : (s.compatibleBaseURL?.absoluteString ?? "")
             saved = model.secrets.has(LLMProviders.secretKey(for: kind))
         }
@@ -101,7 +103,7 @@ struct AIControls: View {
     private func saveModel() {
         guard !model.isPreview else { return }
         var s = Settings()
-        s.aiModel = aiModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        s.setAIModel(aiModel.trimmingCharacters(in: .whitespacesAndNewlines), for: kind)
     }
 
     /// Saves the compatible server address if it is valid; false (and nothing saved) if not.

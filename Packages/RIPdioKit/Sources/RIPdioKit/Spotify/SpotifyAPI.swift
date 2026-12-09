@@ -312,7 +312,15 @@ public actor SpotifyAPI {
                 waited = true
                 try await sleep(retryAfter)
             case 403:
-                if info.reason == "PREMIUM_REQUIRED" || info.message.localizedCaseInsensitiveContains("premium required") {
+                // Any mention of Premium is a Premium problem. Spotify's wording for an app owner
+                // without Premium ("... premium subscription required for the owner of the app")
+                // never says "premium required", and points at the owner's account.
+                let message = info.message
+                if message.localizedCaseInsensitiveContains("premium"),
+                   message.localizedCaseInsensitiveContains("owner") {
+                    throw SpotifyError.appOwnerPremiumRequired
+                }
+                if info.reason == "PREMIUM_REQUIRED" || message.localizedCaseInsensitiveContains("premium") {
                     throw SpotifyError.premiumRequired
                 }
                 throw SpotifyError.forbidden(reason: info.reason ?? (info.message.isEmpty ? nil : info.message))

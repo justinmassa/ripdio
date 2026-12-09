@@ -181,10 +181,18 @@ private struct DoneContent: View {
                 .font(.system(size: 15))
                 .foregroundStyle(Color.rdio(.textPrimary))
             row("Spotify", spotify, skipped: "Not checked")
-            row("ListenBrainz", listenBrainz, skipped: "Skipped. Add it any time in Settings.")
+            // Check saves the username before it runs, so Skip after a Check can still leave one
+            // stored: say so rather than "Skipped" while RIPdio uses it.
+            row("ListenBrainz", listenBrainz, skipped: listenBrainzSaved
+                ? "Saved, not checked. Change it any time in Settings."
+                : "Skipped. Add it any time in Settings.")
             row("rAIdio", ai, skipped: "Skipped. Add a key any time in Settings.")
             SetupNote(text: "Change any of this later in Settings, from the menu under your name. \u{201C}How RIPdio works\u{201D} there explains what each service does.")
         }
+    }
+
+    private var listenBrainzSaved: Bool {
+        !model.isPreview && !(Settings().listenBrainzUsername ?? "").isEmpty
     }
 
     private func row(_ name: String, _ result: CheckResult?, skipped: String) -> some View {

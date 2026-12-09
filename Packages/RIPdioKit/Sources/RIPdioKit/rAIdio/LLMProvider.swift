@@ -269,9 +269,20 @@ public enum LLMProviders {
         }
     }
 
-    /// Anthropic has a default; for the others the user types the model name.
+    /// The model used when the field is left blank. A compatible server's models depend on the
+    /// server, so the user types that one.
     public static func defaultModel(for kind: AIProviderKind) -> String? {
-        kind == .anthropic ? AnthropicProvider.defaultModel : nil
+        switch kind {
+        case .anthropic: AnthropicProvider.defaultModel
+        case .openai: OpenAIProvider.defaultModel
+        case .gemini: GeminiProvider.defaultModel
+        case .compatible: nil
+        }
+    }
+
+    /// The model field's placeholder: the default it uses, or an example name.
+    public static func modelHint(for kind: AIProviderKind) -> String {
+        defaultModel(for: kind).map { "Model (default \($0))" } ?? "Model name your server offers, like llama3.2"
     }
 
     public static func make(kind: AIProviderKind, model: String, compatibleBaseURL: URL?,

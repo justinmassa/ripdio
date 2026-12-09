@@ -96,6 +96,50 @@ import Testing
         #expect(s2.compatibleBaseURL?.absoluteString == "http://localhost:1234/v1")
     }
 
+    /// Each provider keeps its own model: a model typed for OpenAI never goes to Anthropic.
+    @Test func aiModelIsKeptPerProvider() {
+        let name = "ripdio.tests.\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        defer { d.removePersistentDomain(forName: name) }
+        var s = Settings(defaults: d)
+        s.setAIModel("gpt-x", for: .openai)
+        s.setAIModel("gemini-y", for: .gemini)
+        #expect(s.aiModel(for: .openai) == "gpt-x")
+        #expect(s.aiModel(for: .gemini) == "gemini-y")
+        #expect(s.aiModel(for: .anthropic) == "")
+        s.aiProvider = .openai
+        #expect(Settings(defaults: d).aiModel == "gpt-x")
+        s.aiProvider = .anthropic
+        #expect(Settings(defaults: d).aiModel == "")
+    }
+
+    /// The one model value stored before goes to the provider it was used with, once.
+    @Test func legacyAIModelMovesToItsProvider() {
+        let name = "ripdio.tests.\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        defer { d.removePersistentDomain(forName: name) }
+        d.set("openai", forKey: "aiProvider")
+        d.set("gpt-legacy", forKey: "aiModel")
+        let s = Settings(defaults: d)
+        #expect(s.aiModel(for: .openai) == "gpt-legacy")
+        #expect(s.aiModel(for: .anthropic) == "")
+        #expect(d.string(forKey: "aiModel") == nil)
+        // A later provider change doesn't carry it along.
+        var s2 = Settings(defaults: d)
+        s2.aiProvider = .anthropic
+        #expect(Settings(defaults: d).aiModel == "")
+        #expect(Settings(defaults: d).aiModel(for: .openai) == "gpt-legacy")
+    }
+
+    /// With no provider ever chosen, the legacy model belonged to the default, Anthropic.
+    @Test func legacyAIModelWithoutAProviderIsAnthropics() {
+        let name = "ripdio.tests.\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        defer { d.removePersistentDomain(forName: name) }
+        d.set("claude-x", forKey: "aiModel")
+        #expect(Settings(defaults: d).aiModel(for: .anthropic) == "claude-x")
+    }
+
     @Test func appearanceDefaultsToLightAndPersists() {
         let name = "ripdio.tests.\(UUID().uuidString)"
         let d = UserDefaults(suiteName: name)!

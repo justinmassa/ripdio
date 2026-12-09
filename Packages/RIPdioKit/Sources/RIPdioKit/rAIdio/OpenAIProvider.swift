@@ -4,6 +4,8 @@ import Foundation
 /// (OpenRouter, Ollama, LM Studio) at `<base URL>/chat/completions`.
 public struct OpenAIProvider: HTTPLLMProvider {
     public static let openAIBaseURL = URL(string: "https://api.openai.com/v1")!
+    /// Used when the model field is blank: fast and inexpensive, and good at tool calls.
+    public static let defaultModel = "gpt-5-mini"
 
     private let apiKey: String
     let model: String

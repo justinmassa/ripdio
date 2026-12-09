@@ -14,13 +14,13 @@ public actor SetupChecks {
     public enum Fix {
         public static let pasteClientID = "Paste the Client ID from your Spotify developer app"
         public static let signIn = "Sign in with Spotify"
-        public static let userManagement = "Add your Spotify account under User Management in your Spotify developer app"
+        public static let userManagement = "Add your Spotify account under User Management in your Spotify developer app. The account that owns the app also needs Premium."
         public static let premium = "Spotify Premium is required"
+        public static let ownerPremium = "Spotify Premium is required on the account that owns your Spotify developer app. Upgrade that account, or create the developer app from a Premium account."
         public static let installSpotify = "Install Spotify for Mac, open it once and sign in"
         public static let connection = "Check your internet connection and try again"
         public static let listenBrainzUser = "Check the spelling of your ListenBrainz username, or leave it blank"
         public static let listenBrainzToken = "That token doesn't match your ListenBrainz username. Copy it again from your ListenBrainz settings, or leave it blank."
-        public static let listenBrainzNoListens = "Connect Spotify inside ListenBrainz so it records what you play, or import your Spotify listening history there. You can use RIPdio without it."
         public static let aiKey = "Paste the API key from your AI provider"
         public static let aiKeyRejected = "Your AI provider didn't accept that key. Copy it again from your provider's site."
         public static let aiModel = "Type a model name your provider offers"
@@ -92,6 +92,8 @@ public actor SetupChecks {
             return .problem(message: "Spotify refused this account for your app", fix: Fix.userManagement)
         case SpotifyError.premiumRequired:
             return .problem(message: "This Spotify account isn't Premium", fix: Fix.premium)
+        case SpotifyError.appOwnerPremiumRequired:
+            return .problem(message: "Your developer app's owner isn't on Premium", fix: Fix.ownerPremium)
         case SpotifyError.rateLimited(let seconds, quotaExceeded: true):
             return .problem(message: quotaMessage(resetIn: seconds), fix: Fix.tryAgain)
         case SpotifyError.rateLimited:
@@ -104,7 +106,7 @@ public actor SetupChecks {
     // MARK: - ListenBrainz
 
     /// ListenBrainz is optional, so every message says what to do next in plain words.
-    /// A blank token skips the token check.
+    /// A blank token skips the token check. A known user with no listens yet passes.
     public func listenBrainz(username: String, token: String?) async -> CheckResult {
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !user.isEmpty else {
@@ -113,9 +115,9 @@ public actor SetupChecks {
         let token = token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let client = ListenBrainz(token: token, session: listenBrainzSession, throttle: listenBrainzThrottle)
         do {
-            if try await client.listenCount(user: user) == 0 {
-                return .problem(message: "ListenBrainz has no listens for you yet", fix: Fix.listenBrainzNoListens)
-            }
+            // Proves the username exists. Zero listens is fine: a new account (the wizard's own
+            // steps make one) records listens from now on, and its history builds over days.
+            _ = try await client.listenCount(user: user)
             if !token.isEmpty {
                 let owner = try await client.validateToken(token)
                 guard let owner, owner.caseInsensitiveCompare(user) == .orderedSame else {

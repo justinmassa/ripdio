@@ -62,7 +62,18 @@ private func fix(_ r: CheckResult) -> String? {
 
     @Test func forbiddenSaysUserManagement() async {
         let r = await checks(me: { throw SpotifyError.forbidden(reason: nil) }).spotify()
-        #expect(fix(r) == "Add your Spotify account under User Management in your Spotify developer app")
+        #expect(fix(r) == SetupChecks.Fix.userManagement)
+        // The owner's Premium is named too: Spotify's exact owner wording is unconfirmed.
+        #expect(SetupChecks.Fix.userManagement.contains("User Management"))
+        #expect(SetupChecks.Fix.userManagement.contains("owns"))
+    }
+
+    @Test func ownerWithoutPremiumNamesTheOwnersAccount() async {
+        let r = await checks(me: { throw SpotifyError.appOwnerPremiumRequired }).spotify()
+        #expect(fix(r) == SetupChecks.Fix.ownerPremium)
+        #expect(SetupChecks.Fix.ownerPremium.contains("owns your Spotify developer app"))
+        #expect(UserFacingError(SpotifyError.appOwnerPremiumRequired).message.contains("owns your Spotify developer app"))
+        #expect(UserFacingError(SpotifyError.appOwnerPremiumRequired).action == .spotifySetup)
     }
 
     @Test func premiumRequiredFromProfileOrProbe() async {
@@ -161,7 +172,7 @@ private final class Box<T>: @unchecked Sendable { var value: T? }
 
 @Suite struct SetupChecksListenBrainzTests {
     @Test func listenBrainzCheckCopyHasNoJargon() {
-        let fixes = [SetupChecks.Fix.listenBrainzUser, SetupChecks.Fix.listenBrainzNoListens]
+        let fixes = [SetupChecks.Fix.listenBrainzUser]
         for f in fixes + [SetupChecks.Fix.listenBrainzToken] {
             #expect(!f.contains("MBID") && !f.contains("CF"))
             #expect(!f.contains("\u{2014}"))
@@ -200,12 +211,17 @@ private final class Box<T>: @unchecked Sendable { var value: T? }
         #expect(r == .problem(message: "ListenBrainz doesn't know that username", fix: SetupChecks.Fix.listenBrainzUser))
     }
 
-    @Test func checkZeroListens() async {
+    /// A new ListenBrainz account has no listens yet (the step's own instructions guarantee it):
+    /// a known user with zero listens passes, so the wizard isn't a dead end (review: app-ui 1).
+    @Test func checkZeroListensIsOK() async {
         let stub = stubbed(count: 0)
-        let r = await checks(listenBrainzSession: stub.session).listenBrainz(username: "bob", token: nil)
-        #expect(r == .problem(message: "ListenBrainz has no listens for you yet", fix: SetupChecks.Fix.listenBrainzNoListens))
-        #expect(SetupChecks.Fix.listenBrainzNoListens.contains("Spotify"))
-        #expect(SetupChecks.Fix.listenBrainzNoListens.contains("import"))
+        #expect(await checks(listenBrainzSession: stub.session).listenBrainz(username: "bob", token: nil) == .ok)
+        let withToken = stubbed(count: 0, tokenUser: "bob")
+        #expect(await checks(listenBrainzSession: withToken.session).listenBrainz(username: "bob", token: "T") == .ok)
+        // The token is still checked.
+        let other = stubbed(count: 0, tokenUser: "alice")
+        let r = await checks(listenBrainzSession: other.session).listenBrainz(username: "bob", token: "T")
+        #expect(fix(r) == SetupChecks.Fix.listenBrainzToken)
     }
 
     @Test func checkTokenForOtherUser() async {

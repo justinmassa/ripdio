@@ -3,6 +3,9 @@ import Foundation
 /// Gemini `generateContent` with function declarations. The key goes in the `x-goog-api-key`
 /// header, never in the URL.
 public struct GeminiProvider: HTTPLLMProvider {
+    /// Used when the model field is blank: Google's alias for its newest Flash model, so the
+    /// default doesn't go stale when a version is retired.
+    public static let defaultModel = "gemini-flash-latest"
     static let base = "https://generativelanguage.googleapis.com/v1beta/models/"
 
     private let apiKey: String

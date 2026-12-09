@@ -186,6 +186,19 @@ final class SleepLog: @unchecked Sendable {
         await #expect(throws: SpotifyError.premiumRequired) { try await r.api.pause() }
     }
 
+    /// A developer app whose owner has no Premium is refused with wording that never says
+    /// "premium required" (review: spotify-library 2): it names the owner's account, not User
+    /// Management. Any other 403 that mentions Premium is the user's own account.
+    @Test func ownerWithoutPremiumIsItsOwnError() async throws {
+        let r = rig()
+        r.stub.handler = { req in
+            (Self.ok(req, 403), Self.errorBody(403, nil, "Active premium subscription required for the owner of the app."))
+        }
+        await #expect(throws: SpotifyError.appOwnerPremiumRequired) { _ = try await r.api.me() }
+        r.stub.handler = { req in (Self.ok(req, 403), Self.errorBody(403, nil, "This feature needs a Premium account")) }
+        await #expect(throws: SpotifyError.premiumRequired) { try await r.api.pause() }
+    }
+
     @Test func forbiddenKeepsReason() async throws {
         let r = rig()
         r.stub.handler = { req in (Self.ok(req, 403), Self.errorBody(403, "SOMETHING_ELSE")) }

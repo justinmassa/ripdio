@@ -386,7 +386,7 @@ struct Rig {
     @Test func errorMapping() {
         #expect(UserFacingError(SpotifyError.premiumRequired).message == "Spotify Premium is required to play music.")
         let f = UserFacingError(SpotifyError.forbidden(reason: nil))
-        #expect(f.message == "Add your Spotify account under User Management in your Spotify developer app.")
+        #expect(f.message == "Add your Spotify account under User Management in your Spotify developer app. The account that owns the app also needs Premium.")
         #expect(f.action == .spotifySetup)
         #expect(f.actionTitle != nil)
         let u = UserFacingError(SpotifyError.unauthorized)

@@ -187,7 +187,7 @@ extension AppModel {
                 // The connection test sends only fixed text ("Reply with OK."), so it gets a guard of
                 // its own: it still blocks any Spotify link, and no Spotify name in the shared guard
                 // (a song called "OK") can fail the test.
-                return try LLMProviders.make(kind: kind, model: s.aiModel, compatibleBaseURL: s.compatibleBaseURL,
+                return try LLMProviders.make(kind: kind, model: s.aiModel(for: kind), compatibleBaseURL: s.compatibleBaseURL,
                                              key: { _ in key }, checker: RAIdioRequestGuard())
             })
     }

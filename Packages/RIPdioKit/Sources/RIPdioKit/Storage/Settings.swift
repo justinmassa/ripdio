@@ -50,12 +50,37 @@ public struct Settings: @unchecked Sendable {
 
     public var aiProvider: AIProviderKind {
         get { defaults.string(forKey: Key.aiProvider).flatMap(AIProviderKind.init(rawValue:)) ?? .anthropic }
-        set { defaults.set(newValue.rawValue, forKey: Key.aiProvider) }
+        set {
+            // The old shared model belongs to the provider chosen before this change.
+            migrateSharedAIModel()
+            defaults.set(newValue.rawValue, forKey: Key.aiProvider)
+        }
     }
 
+    /// The model typed for the chosen provider (empty: the provider's default). Each provider keeps
+    /// its own, so switching providers never sends one provider's model name to another.
     public var aiModel: String {
-        get { defaults.string(forKey: Key.aiModel) ?? "" }
-        set { defaults.set(newValue, forKey: Key.aiModel) }
+        get { aiModel(for: aiProvider) }
+        set { setAIModel(newValue, for: aiProvider) }
+    }
+
+    public func aiModel(for kind: AIProviderKind) -> String {
+        migrateSharedAIModel()
+        return defaults.string(forKey: Key.aiModel + "." + kind.rawValue) ?? ""
+    }
+
+    public mutating func setAIModel(_ model: String, for kind: AIProviderKind) {
+        migrateSharedAIModel()
+        defaults.set(model, forKey: Key.aiModel + "." + kind.rawValue)
+    }
+
+    /// Before 2026-12-08 one model value served every provider: it moves to the provider chosen
+    /// then (the one it was used with), once.
+    private func migrateSharedAIModel() {
+        guard let legacy = defaults.string(forKey: Key.aiModel) else { return }
+        defaults.removeObject(forKey: Key.aiModel)
+        let key = Key.aiModel + "." + aiProvider.rawValue
+        if !legacy.isEmpty, defaults.string(forKey: key) == nil { defaults.set(legacy, forKey: key) }
     }
 
     public var compatibleBaseURL: URL? {

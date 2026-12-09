@@ -39,8 +39,11 @@ public struct UserFacingError: Sendable, Equatable {
         switch error {
         case SpotifyError.premiumRequired:
             return UserFacingError(message: "Spotify Premium is required to play music.")
+        case SpotifyError.appOwnerPremiumRequired:
+            return UserFacingError(message: "Spotify needs Premium on the account that owns your Spotify developer app.",
+                                   actionTitle: "Open Spotify setup", action: .spotifySetup)
         case SpotifyError.forbidden:
-            return UserFacingError(message: "Add your Spotify account under User Management in your Spotify developer app.",
+            return UserFacingError(message: "Add your Spotify account under User Management in your Spotify developer app. The account that owns the app also needs Premium.",
                                    actionTitle: "Open Spotify setup", action: .spotifySetup)
         case PlaybackEngineError.spotifyNotInstalled:
             return UserFacingError(message: "Install Spotify for Mac, open it once and sign in.",
