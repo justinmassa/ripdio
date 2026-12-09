@@ -1,5 +1,8 @@
 import Foundation
+import OSLog
 import RIPdioKit
+
+private let stationLog = Logger(subsystem: "app.ripdio", category: "stations")
 
 extension AppModel {
     /// Stations over the real services: similar artists and top songs from ListenBrainz (no account
@@ -49,24 +52,41 @@ extension AppModel {
 
     static let stationBatchSize = 10
 
-    /// Builds a station and plays it. The latest request wins; if nothing can be found the error
-    /// strip says so and nothing is queued.
+    /// Builds a station and plays it. The latest request wins. Whatever stops it is said on screen
+    /// (`StationMessages`) and logged: You FM checks the library first, since it is made from it.
     func startStation(_ kind: StationKind, gesture: PlayGesture = .plain) {
         stationTask?.cancel()
         let seed = StationSeed(kind: kind, adventurousness: adventurousness)
+        let name = kind.displayTitle
+        stationLog.notice("station start: \(name, privacy: .private) (adventurousness \(seed.adventurousness, format: .fixed(precision: 2)))")
+        if kind == .youFM, let blocker = StationMessages.youFMBlocker(
+            libraryIsEmpty: library.tracks.isEmpty && library.albums.isEmpty && library.artists.isEmpty,
+            isLoading: library.isLoading,
+            libraryBlockedUntil: SpotifyQuota.persistent.blockedUntil(path: "/me/tracks"),
+            loadError: library.loadError) {
+            stationLog.notice("station not started: \(blocker.message, privacy: .public)")
+            isBuildingStation = false
+            actionError = blocker
+            return
+        }
         isBuildingStation = true
+        actionError = nil
         stationTask = Task {
             defer { if !Task.isCancelled { isBuildingStation = false } }
             do {
                 let uris = try await stationBuilder.nextBatch(for: seed, size: Self.stationBatchSize, exclude: [])
                 guard !Task.isCancelled else { return }
                 guard !uris.isEmpty else { throw StationError.empty }
+                stationLog.notice("station built: \(uris.count) songs")
                 actionError = nil
                 coordinator.play(.station(seed, trackURIs: uris), gesture: gesture)
             } catch is CancellationError {
                 return
             } catch {
-                actionError = UserFacingError(message: "Couldn\u{2019}t build this station.")
+                guard !Task.isCancelled else { return }
+                let shown = StationMessages.failure(error, kind: kind)
+                stationLog.error("station failed: \(String(describing: error), privacy: .public); shown: \(shown.message, privacy: .public)")
+                actionError = shown
             }
         }
     }

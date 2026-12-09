@@ -50,6 +50,8 @@ struct StationsView: View {
 }
 
 /// A station in the grid: radio art in the standard tile size, title, and a play circle on hover.
+/// The whole tile is one button (art, title and subtitle), so a click anywhere on it and an
+/// accessibility press both start the station.
 private struct StationTile: View {
     let model: AppModel
     let seed: StationSeed
@@ -59,36 +61,38 @@ private struct StationTile: View {
     private let side = RdioTheme.Metric.gridTile
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ZStack {
-                Color.rdio(.hairline)
-                Image(systemName: seed.kind == .youFM ? "person.wave.2" : "dot.radiowaves.left.and.right")
-                    .font(.system(size: 44, weight: .light))
-                    .foregroundStyle(Color.rdio(.textSecondary))
-                if hover {
-                    PlayCircle()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                        .padding(10)
+        Button {
+            model.startStation(seed.kind, gesture: PlayGesture.current())
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                ZStack {
+                    Color.rdio(.hairline)
+                    Image(systemName: seed.kind == .youFM ? "person.wave.2" : "dot.radiowaves.left.and.right")
+                        .font(.system(size: 44, weight: .light))
+                        .foregroundStyle(Color.rdio(.textSecondary))
+                    if hover {
+                        PlayCircle()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                            .padding(10)
+                    }
                 }
+                .frame(width: side, height: side)
+                Text(seed.kind.displayTitle)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.rdio(.textPrimary))
+                    .lineLimit(1)
+                    .padding(.top, 8)
+                Text(subtitle)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.rdio(.textSecondary))
+                    .lineLimit(1)
+                    .padding(.top, 2)
             }
-            .frame(width: side, height: side)
+            .frame(width: side, alignment: .leading)
             .contentShape(Rectangle())
-            .onHover { hover = $0 }
-            .onTapGesture { model.startStation(seed.kind, gesture: PlayGesture.current()) }
-            Text(seed.kind.displayTitle)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.rdio(.textPrimary))
-                .lineLimit(1)
-                .padding(.top, 8)
-            Text(subtitle)
-                .font(.system(size: 12))
-                .foregroundStyle(Color.rdio(.textSecondary))
-                .lineLimit(1)
-                .padding(.top, 2)
         }
-        .frame(width: side, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
         .accessibilityLabel("Play \(seed.kind.displayTitle)")
     }
 }
