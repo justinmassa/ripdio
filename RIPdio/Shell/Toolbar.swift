@@ -29,7 +29,8 @@ struct ShellToolbar: View {
         .rdioToolbarChrome(style)
         .onChange(of: model.searchFocusRequest) { searchFocused = true }
         .onChange(of: model.searchDismissRequest) { searchFocused = false }
-        .onChange(of: searchFocused) { _, f in model.searchFieldFocused = f }
+        .onChange(of: searchFocused) { _, f in model.searchDropdown.focusChanged(f) }
+        .onChange(of: model.searchText) { model.searchDropdown.textEdited() }
     }
 
     private var backForward: some View {
@@ -69,12 +70,13 @@ struct ShellToolbar: View {
                     model.submitSearch()
                     searchFocused = false   // hand Space and the arrow keys back to playback
                 }
-                .onExitCommand { searchFocused = false }
+                .onExitCommand { model.dismissSearch() }
                 .accessibilityLabel("Search")
         }
         .padding(.horizontal, 9)
         .frame(width: 250, height: 24)
         .rdioToolbarControl(style, in: Capsule(), fill: ShellColor.field)
+        .background(GlobalFrameReader { model.searchFieldFrame = $0 })
     }
 
     private var nameMenu: some View {
@@ -138,6 +140,20 @@ struct WindowDragArea: NSViewRepresentable {
             } else {
                 window?.performDrag(with: event)
             }
+        }
+    }
+}
+
+/// Reports its view's frame in window coordinates (top-left origin) when it appears and changes.
+struct GlobalFrameReader: View {
+    let report: (CGRect) -> Void
+
+    var body: some View {
+        GeometryReader { g in
+            let frame = g.frame(in: .global)
+            Color.clear
+                .onAppear { report(frame) }
+                .onChange(of: frame) { _, f in report(f) }
         }
     }
 }

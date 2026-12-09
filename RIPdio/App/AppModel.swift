@@ -52,8 +52,14 @@ final class AppModel {
     var actionError: UserFacingError?
     /// The open "+" action menu, drawn by the window's overlay host.
     var actionMenu: ActionMenuRequest?
-    /// Mirrors the toolbar search field's focus so the dropdown knows when to show.
-    var searchFieldFocused = false
+    /// The toolbar search field's focus and whether it is being edited: the dropdown shows only
+    /// while both hold (F82).
+    var searchDropdown = SearchDropdownState()
+    /// Where the search field and its dropdown are, in the window's top-left coordinates, so a
+    /// click anywhere else closes the dropdown (`searchMouseDown`).
+    @ObservationIgnored var searchFieldFrame: CGRect = .zero
+    @ObservationIgnored var searchDropdownFrame: CGRect = .zero
+    @ObservationIgnored private var searchClickMonitor: Any?
     /// Bumped to ask the toolbar to drop search focus (a dropdown row was picked).
     private(set) var searchDismissRequest = 0
     /// Bumped after songs are added to a playlist so an open playlist page reloads.
@@ -61,7 +67,9 @@ final class AppModel {
     var playlists: [SidebarPlaylist] = []
     /// Where the player bar's blurred background comes from; nil when nothing is playing.
     var blurSource: BlurSource?
-    var showNowPlaying = false
+    var showNowPlaying = false {
+        didSet { if showNowPlaying { searchDropdown.close() } }
+    }
     var searchText = ""
     /// Bumped to ask the toolbar to focus the search field (Cmd-F).
     private(set) var searchFocusRequest = 0
@@ -589,6 +597,7 @@ final class AppModel {
 
     func navigate(_ r: Route) {
         showNowPlaying = false
+        searchDropdown.close()
         guard r != route else { return }
         backStack.append(route)
         forwardStack.removeAll()
@@ -624,7 +633,38 @@ final class AppModel {
         exitMiniPlayer()
         searchFocusRequest += 1
     }
-    func dismissSearch() { searchDismissRequest += 1 }
+    func dismissSearch() {
+        searchDropdown.close()
+        searchDismissRequest += 1
+    }
+
+    /// Whether the search dropdown is on screen.
+    var isSearchDropdownShown: Bool {
+        searchDropdown.isShown(text: searchText, nowPlaying: showNowPlaying)
+    }
+
+    /// Watches clicks in the big window: one outside the search field and its dropdown closes the
+    /// dropdown and hands focus back to playback (Space plays again). The click itself still goes
+    /// where it was aimed.
+    func installSearchClickMonitor() {
+        guard searchClickMonitor == nil else { return }
+        searchClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            let windowNumber = event.windowNumber
+            let location = event.locationInWindow
+            MainActor.assumeIsolated { self?.searchMouseDown(windowNumber: windowNumber, at: location) }
+            return event
+        }
+    }
+
+    private func searchMouseDown(windowNumber: Int, at location: NSPoint) {
+        guard searchDropdown.focused, let window = mainWindow, window.windowNumber == windowNumber,
+              let content = window.contentView else { return }
+        var p = content.convert(location, from: nil)
+        if !content.isFlipped { p.y = content.bounds.height - p.y }
+        if searchFieldFrame.contains(p) { return }
+        if isSearchDropdownShown, searchDropdownFrame.contains(p) { return }
+        dismissSearch()
+    }
 
     func submitSearch() {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)

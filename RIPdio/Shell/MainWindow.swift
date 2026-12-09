@@ -59,7 +59,20 @@ struct MainWindow: View {
         .environment(\.artDataLoader, model.artLoader)
         .task { model.start() }
         .task(id: model.searchText) { await suggestions.update(model.searchText, catalog: model.catalog) }
-        .onChange(of: model.route) { model.actionMenu = nil }
+        .onChange(of: model.route) {
+            model.actionMenu = nil
+            // Back and forward change the route without `navigate` (F82).
+            model.searchDropdown.close()
+        }
+        .onAppear { model.installSearchClickMonitor() }
+        // The window going to the background closes the dropdown; focus coming back never
+        // reopens it (`SearchDropdownState`).
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            model.searchDropdown.close()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
+            if let window = note.object as? NSWindow, window === model.mainWindow { model.searchDropdown.close() }
+        }
         .task(id: model.coordinator.nowPlaying?.album.map(AppModel.blurKey)) {
             await model.refreshBlur(for: model.coordinator.nowPlaying)
         }
@@ -70,10 +83,11 @@ struct MainWindow: View {
 }
 
 extension MainWindow {
-    /// Shown under the toolbar's search field while it has focus and text.
+    /// Shown under the toolbar's search field while it has focus and is being edited (F82).
     @ViewBuilder private var searchDropdown: some View {
-        if model.searchFieldFocused, !model.searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+        if model.isSearchDropdownShown {
             SearchDropdown(model: model, suggestions: suggestions)
+                .background(GlobalFrameReader { model.searchDropdownFrame = $0 })
                 .padding(.leading, ShellToolbar.searchFieldLeading)
                 .padding(.top, RdioTheme.Metric.toolbarHeight - 6)
         }
