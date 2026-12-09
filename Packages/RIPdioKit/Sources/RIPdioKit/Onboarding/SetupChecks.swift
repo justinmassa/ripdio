@@ -29,6 +29,8 @@ public actor SetupChecks {
         public static let aiNetwork = "Check your internet connection, or that your server is running"
         public static let aiModelOrURL = "Check the model name and the server address"
         public static let tryAgain = "Try again in a minute"
+        /// Spotify's daily limit, whose end time the message already gives (F59).
+        public static let quotaWait = "Playing music keeps working meanwhile. Check again after that time."
     }
 
     private let spotifyClientID: @Sendable () -> String?
@@ -95,7 +97,7 @@ public actor SetupChecks {
         case SpotifyError.appOwnerPremiumRequired:
             return .problem(message: "Your developer app's owner isn't on Premium", fix: Fix.ownerPremium)
         case SpotifyError.rateLimited(let seconds, quotaExceeded: true):
-            return .problem(message: quotaMessage(resetIn: seconds), fix: Fix.tryAgain)
+            return .problem(message: quotaMessage(resetIn: seconds), fix: Fix.quotaWait)
         case SpotifyError.rateLimited:
             return .problem(message: "Spotify is busy", fix: Fix.tryAgain)
         default:

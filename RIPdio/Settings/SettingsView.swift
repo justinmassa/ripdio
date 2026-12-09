@@ -138,22 +138,29 @@ private struct SpotifyUsageNote: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { _ in
-            let counts = quota.countsToday.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
-            let blocks = quota.activeBlocks.sorted { $0.key < $1.key }
+            // Plain names, never API paths (F07/F60/F75).
+            let counts = SpotifyUsageNames.counts(quota.countsToday)
+            let blocks = SpotifyUsageNames.blocks(quota.activeBlocks)
             VStack(alignment: .leading, spacing: 6) {
                 if blocks.isEmpty {
                     SetupNote(text: "Requests to Spotify today: \(quota.requestsToday.formatted()). Spotify limits each developer account per day. With RIPdio controlling Spotify directly, playing music on this Mac doesn\u{2019}t count.")
                 } else {
-                    SetupNote(text: "Requests to Spotify today: \(quota.requestsToday.formatted()). Spotify\u{2019}s daily limit is used up for some features; everything else, including playing music, keeps working.")
-                    ForEach(blocks, id: \.key) { group, until in
-                        Text("Blocked: \(Self.name(group)) until \(until.formatted(date: .abbreviated, time: .shortened))")
+                    // A block can come from requests made before today's count began, so the
+                    // count is never offered as its cause (F07).
+                    SetupNote(text: "Spotify\u{2019}s daily limit is used up for some features. Spotify counts its own day, so the requests that used it up may be from before today. Everything else, including playing music, keeps working.")
+                    ForEach(blocks, id: \.name) { row in
+                        Text("\(Self.sentenceCase(row.name)): until \(row.until.formatted(date: .abbreviated, time: .shortened))")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Color.rdio(.textPrimary))
                     }
+                    Text("Requests to Spotify today: \(quota.requestsToday.formatted())")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.rdio(.textSecondary))
+                        .padding(.top, 4)
                 }
-                ForEach(showAll ? counts : Array(counts.prefix(Self.topCount)), id: \.key) { endpoint, n in
-                    Text("\(endpoint): \(n.formatted())")
-                        .font(.system(size: 12, design: .monospaced))
+                ForEach(showAll ? counts : Array(counts.prefix(Self.topCount)), id: \.name) { row in
+                    Text("\(Self.sentenceCase(row.name)): \(row.count.formatted())")
+                        .font(.system(size: 12))
                         .foregroundStyle(Color.rdio(.textSecondary))
                 }
                 if counts.count > Self.topCount {
@@ -165,13 +172,9 @@ private struct SpotifyUsageNote: View {
         }
     }
 
-    private static func name(_ group: String) -> String {
-        switch group {
-        case "library": "your library (saved songs, albums, artists, hearts)"
-        case "player": "remote playback on other devices"
-        case "search": "search"
-        default: group
-        }
+    /// "artist pages" as "Artist pages"; "Liked Songs" stays as it is.
+    private static func sentenceCase(_ s: String) -> String {
+        s.prefix(1).uppercased() + s.dropFirst()
     }
 }
 
