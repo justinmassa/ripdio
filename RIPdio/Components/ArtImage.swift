@@ -24,8 +24,12 @@ struct ArtImage: View {
             }
         }
         .clipped()
-        .task(id: url) {
+        // Keyed on the fallbacks too: a song first known with one size (Spotify's app) and then
+        // with all of them (the library) has the same first URL, and must still get its fallbacks.
+        // The cover held for `url` stays on screen meanwhile.
+        .task(id: [url].compactMap { $0 } + fallbacks) {
             guard let url, let loader else { return }
+            if slot.image(for: url) != nil { return }
             let urls = [url] + fallbacks.filter { $0 != url }
             let loaded = await ArtRetry.load(urls) { await ArtMemoryCache.shared.load($0, loader: loader) }
             // A task SwiftUI cancelled (the URL changed) never stores.
