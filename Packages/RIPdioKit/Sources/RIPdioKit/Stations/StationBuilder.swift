@@ -48,9 +48,11 @@ public enum StationError: Error, Equatable {
     case empty
 }
 
-/// Builds station batches: "known" tracks (the seed artist and library artists) mixed with
-/// "similar" tracks (similar artists the library doesn't hold), in the proportion the
-/// adventurousness slider sets. Spotify removed its recommendation APIs, so this is all RIPdio's own.
+/// Builds station batches: "known" tracks mixed with "similar" tracks, in the proportion the
+/// adventurousness slider sets. For an artist station (and AutoPlay) known is the seed artist plus
+/// the similar artists the library holds, and similar is the seed's other similar artists: it never
+/// leaves the seed's neighbourhood. For You FM known is the library's artists and similar is artists
+/// like them that the library doesn't hold. Spotify removed its recommendation APIs, so this is all RIPdio's own.
 ///
 /// When the similarity source knows nothing (no match for the artist, service down, no ListenBrainz
 /// token for top songs) an artist's songs come from their own Spotify albums instead. If nothing
@@ -119,19 +121,25 @@ public actor StationBuilder {
         let libKeys = Set(lib.artists.map(Self.key))
         let savedByArtist = Dictionary(grouping: lib.tracks) { Self.key($0.artist) }
 
-        var knownNames = Self.unique(lib.artists).filter { Self.key($0) != seedKey }
-        knownNames.shuffle(using: &rng)
-        if let seedName { knownNames.insert(seedName, at: 0) }
-
+        var knownNames: [String]
         var similarNames: [String] = []
         if let seedName {
-            similarNames = try await similar(of: seedName, fm)
+            // An artist station stays in the seed's neighbourhood (Rdio's): the seed and its similar
+            // artists only. "Known" is the seed plus the similar artists the library holds; the
+            // listener's other favorites never join (that is You FM).
+            let neighbours = Self.unique(try await similar(of: seedName, fm)).filter { Self.key($0) != seedKey }
+            knownNames = neighbours.filter { libKeys.contains(Self.key($0)) }
+            knownNames.shuffle(using: &rng)
+            knownNames.insert(seedName, at: 0)
+            similarNames = neighbours.filter { !libKeys.contains(Self.key($0)) }
         } else {
+            knownNames = Self.unique(lib.artists)
+            knownNames.shuffle(using: &rng)
             for name in Self.unique(lib.artists).shuffled(using: &rng).prefix(Self.youFMSampleArtists) {
                 similarNames += try await similar(of: name, fm)
             }
+            similarNames = Self.unique(similarNames).filter { !libKeys.contains(Self.key($0)) }
         }
-        similarNames = Self.unique(similarNames).filter { !libKeys.contains(Self.key($0)) && Self.key($0) != seedKey }
         similarNames.shuffle(using: &rng)
 
         let p = min(max(seed.adventurousness, 0), 1)

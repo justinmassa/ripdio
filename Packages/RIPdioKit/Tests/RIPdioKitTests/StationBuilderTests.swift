@@ -9,8 +9,10 @@ struct FakeSimilarity: StationSimilarity {
     var similar: [String: [String]] = [:]
     var top: [String: [String]] = [:]
     var broken: Set<String> = []
+    /// Artists whose similar-artist list fails while their top songs still answer.
+    var brokenSimilar: Set<String> = []
     func similarArtistNames(_ artist: String, limit: Int) async throws -> [String] {
-        if broken.contains(artist) { throw URLError(.notConnectedToInternet) }
+        if broken.contains(artist) || brokenSimilar.contains(artist) { throw URLError(.notConnectedToInternet) }
         return Array((similar[artist] ?? []).prefix(limit))
     }
     func topTrackNames(_ artist: String, limit: Int) async throws -> [String] {
@@ -63,11 +65,12 @@ func artistOf(_ uri: String) -> String {
     String(uri.dropFirst("spotify:track:".count).split(separator: "|")[0])
 }
 
-/// One seed artist, 10 library artists, 30 similar artists (one of which, "L3", is in the library).
+/// One seed artist, 10 library artists, 35 similar artists (five of which, L0 to L4, are in the library;
+/// L5 to L9 are favorites unrelated to the seed).
 struct World {
     static let seed = "Seed"
     static let libraryArtists = (0..<10).map { "L\($0)" }
-    static let similarArtists = (0..<30).map { "S\($0)" } + ["L3"]
+    static let similarArtists = ["L0", "L1", "L2", "L3", "L4"] + (0..<30).map { "S\($0)" }   // first 30 are asked for
     static let tracks = (0..<10).map { "T\($0)" }
 
     static func similarity() -> FakeSimilarity {
@@ -91,7 +94,8 @@ struct World {
                        rng: SeededRNG(seed))
     }
 
-    static func isKnown(_ artist: String) -> Bool { artist == seed || libraryArtists.contains(artist) }
+    /// Known for an artist station: the seed or a similar artist the library holds.
+    static func isKnown(_ artist: String) -> Bool { artist == seed || (libraryArtists.contains(artist) && similarArtists.contains(artist)) }
     static func isSimilar(_ artist: String) -> Bool { artist.hasPrefix("S") && artist != seed }
 }
 
@@ -109,7 +113,7 @@ private func run(_ b: StationBuilder, seed: StationSeed, batches: Int, size: Int
 // MARK: - Tests
 
 @Suite struct StationBuilderTests {
-    @Test func adventurousnessZeroStaysWithSeedAndLibraryArtists() async throws {
+    @Test func adventurousnessZeroStaysWithSeedAndTheSimilarArtistsTheLibraryHolds() async throws {
         let uris = try await run(World.builder(), seed: seed(0), batches: 5, size: 10)
         #expect(uris.count == 50)
         #expect(uris.allSatisfy { World.isKnown(artistOf($0)) })
@@ -147,7 +151,7 @@ private func run(_ b: StationBuilder, seed: StationSeed, batches: Int, size: Int
     }
 
     @Test func excludedURIsNeverComeBack() async throws {
-        // Exclude everything the seed artist has; a station at 0 must still fill from the library.
+        // Exclude everything the seed artist has; a station at 0 must still fill from its known neighbours.
         let blocked = Set(World.tracks.map { "spotify:track:Seed|\($0)" })
         for _ in 0..<5 {
             let uris = try await World.builder().nextBatch(for: seed(0), size: 20, exclude: blocked)
@@ -183,7 +187,7 @@ private func run(_ b: StationBuilder, seed: StationSeed, batches: Int, size: Int
     }
 
     @Test func libraryTracksAreUsedWithoutResolving() async throws {
-        let saved = (0..<4).map { StationTrack(uri: "spotify:track:L1|saved\($0)", artist: "L1") }
+        let saved = (0..<4).map { StationTrack(uri: "spotify:track:L1|saved\($0)", artist: "L1") }   // L1 is similar to the seed
         let resolver = FakeStationResolver()
         let b = World.builder(resolver: resolver, similarity: World.similarity(), library: World.library(savedTracks: saved))
         let uris = try await run(b, seed: seed(0), batches: 6, size: 10)
@@ -210,9 +214,10 @@ private func run(_ b: StationBuilder, seed: StationSeed, batches: Int, size: Int
 
     @Test func similarityErrorsDegradeToWhatIsKnown() async throws {
         var f = World.similarity()
-        f.broken.insert(World.seed)
+        f.brokenSimilar.insert(World.seed)
         let uris = try await World.builder(similarity: f).nextBatch(for: seed(1), size: 10, exclude: [])
-        #expect(uris.count == 10)   // seed's similar list failed; library artists fill in
+        #expect(uris.count == 10)   // seed's similar list failed; the seed's own songs fill in
+        #expect(uris.allSatisfy { artistOf($0) == World.seed })
     }
 
     // MARK: No similarity source
@@ -327,6 +332,36 @@ private func run(_ b: StationBuilder, seed: StationSeed, batches: Int, size: Int
         #expect(Set(all).isDisjoint(with: blocked) && Set(all).count == all.count)
         let artists = all.map(artistOf)
         for (x, y) in zip(artists, artists.dropFirst()) { #expect(x != y) }
+    }
+
+    // MARK: Artist stations stay in the seed's neighbourhood (F85)
+
+    @Test func artistStationPicksOnlyTheSeedAndItsSimilarArtists() async throws {
+        // Saved songs by library artists that are not similar to the seed (L5, L7) must never leak in.
+        let saved = ["L5", "L7", "L3"].flatMap { a in (0..<4).map { StationTrack(uri: "spotify:track:\(a)|saved\($0)", artist: a) } }
+        let neighbourhood = Set([World.seed] + World.similarArtists)
+        for a in [0.0, 0.5, 1.0] {
+            for kind in [StationKind.artist(name: World.seed), .autoPlay(fromArtist: World.seed)] {
+                let b = World.builder(library: World.library(savedTracks: saved))
+                let uris = try await run(b, seed: StationSeed(kind: kind, adventurousness: a), batches: 5, size: 10)
+                #expect(uris.count == 50)
+                let outside = uris.map(artistOf).filter { !neighbourhood.contains($0) }
+                #expect(outside.isEmpty, "adventurousness \(a), \(kind): \(outside)")
+            }
+        }
+    }
+
+    @Test func artistStationAtZeroIsTheSeedAndTheSimilarArtistsYouKnow() async throws {
+        let uris = try await World.builder().nextBatch(for: seed(0), size: 10, exclude: [])
+        #expect(uris.count == 10)
+        // L0 to L4 are the similar artists the library holds; they count as "known" for this station.
+        #expect(uris.allSatisfy { World.isKnown(artistOf($0)) })
+        #expect(uris.contains { artistOf($0) == World.seed })
+    }
+
+    @Test func youFMStillMixesInLibraryArtists() async throws {
+        let uris = try await World.builder().nextBatch(for: StationSeed(kind: .youFM, adventurousness: 0.5), size: 20, exclude: [])
+        #expect(uris.contains { World.libraryArtists.contains(artistOf($0)) })
     }
 
     @Test func cancellationIsRethrown() async {
