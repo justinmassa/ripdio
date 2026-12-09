@@ -99,7 +99,7 @@ func quotaMessage(resetIn seconds: Int, now: Date = Date()) -> String {
 
 /// The part of the app a spent Spotify allowance blocks, for the plain "blocked until" message.
 public enum QuotaFeature: String, Sendable {
-    case library, hearts, playlists, search, remotePlayback
+    case library, hearts, playlists, search, remotePlayback, artistPages
 
     var phrase: String {
         switch self {
@@ -108,6 +108,7 @@ public enum QuotaFeature: String, Sendable {
         case .playlists: "playlists"
         case .search: "search"
         case .remotePlayback: "other devices"
+        case .artistPages: "artist pages"
         }
     }
 

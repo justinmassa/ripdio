@@ -408,6 +408,8 @@ final class SleepLog: @unchecked Sendable {
         _ = try await r.api.topArtists(range: .longTerm)
         let reqs = r.stub.requests
         #expect(Self.query(reqs[0])["include_groups"] == "album,single")
+        // Development Mode caps this endpoint at 10 a page; a larger limit is refused (F73).
+        #expect(Self.query(reqs[0])["limit"] == "10")
         #expect(reqs[0].url?.path == "/v1/artists/ar1/albums")
         #expect(reqs[1].url?.path == "/v1/me/top/tracks" && Self.query(reqs[1])["time_range"] == "short_term")
         #expect(reqs[2].url?.path == "/v1/me/top/artists" && Self.query(reqs[2])["time_range"] == "long_term")

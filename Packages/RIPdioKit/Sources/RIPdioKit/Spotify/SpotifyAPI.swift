@@ -88,10 +88,14 @@ public actor SpotifyAPI {
 
     public func artist(id: String) async throws -> Artist { try await get("/artists/\(id)") }
 
+    /// Development Mode caps this endpoint at 10 a page (Spotify's reference: "Maximum: 10"); a
+    /// larger limit is refused outright, which left every artist page empty (F73).
+    public static let artistAlbumsPageSize = 10
+
     public func artistAlbums(id: String, groups: [AlbumGroup], offset: Int) async throws -> Page<Album> {
         try await get("/artists/\(id)/albums", [
             "include_groups": groups.map(\.rawValue).joined(separator: ","),
-            "limit": "50", "offset": "\(offset)",
+            "limit": "\(Self.artistAlbumsPageSize)", "offset": "\(offset)",
         ])
     }
 

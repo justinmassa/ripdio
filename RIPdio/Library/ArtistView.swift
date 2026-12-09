@@ -7,7 +7,9 @@ struct ArtistView: View {
     let model: AppModel
     let id: String
     @State private var artist: Artist?
-    @State private var sections: [(title: String, albums: [Album])] = []
+    @State private var sections: [ArtistDiscography.Section] = []
+    @State private var albumsProblem: UserFacingError?
+    @State private var albumsLoaded = false
     @State private var failed = false
 
     var body: some View {
@@ -29,6 +31,13 @@ struct ArtistView: View {
                 } else {
                     PageNote(text: failed ? "Couldn't load this artist." : "Loading\u{2026}")
                 }
+                if artist != nil {
+                    if let albumsProblem {
+                        PageNote(text: albumsProblem.message)
+                    } else if albumsLoaded, sections.isEmpty {
+                        PageNote(text: "Spotify lists no albums for this artist.")
+                    }
+                }
                 ForEach(sections, id: \.title) { section in
                     Text(section.title)
                         .font(.system(size: 20, weight: .light))
@@ -49,18 +58,25 @@ struct ArtistView: View {
     private func load() async {
         failed = false
         sections = []
+        albumsProblem = nil
+        albumsLoaded = false
         do {
             artist = try await model.catalog.artist(id: id)
         } catch {
             failed = true
             return
         }
-        let groups: [(String, AlbumGroup)] = [("Albums", .album), ("Singles & EPs", .single), ("Appears on", .appearsOn)]
-        for (title, group) in groups {
-            guard let albums = try? await model.catalog.allArtistAlbums(id: id, groups: [group]),
-                  !albums.isEmpty else { continue }
-            sections.append((title, albums))
+        // Nothing asked while Spotify's allowance for this endpoint is spent; any failure is said
+        // on the page instead of showing an empty discography (F73/F24).
+        let catalog = model.catalog, id = id
+        let d = await ArtistDiscography.load(
+            blockedUntil: model.api.quota.blockedUntil(path: DiscoveryService.artistAlbumsEndpoint)) { group, offset in
+            try await catalog.artistAlbums(id: id, groups: [group], offset: offset)
         }
+        guard !Task.isCancelled else { return }
+        sections = d.sections
+        albumsProblem = d.problem
+        albumsLoaded = true
     }
 }
 

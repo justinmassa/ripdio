@@ -28,10 +28,6 @@ extension CatalogAPI {
         try await collect { try await playlistItems(id: id, offset: $0) }
     }
 
-    func allArtistAlbums(id: String, groups: [AlbumGroup]) async throws -> [Album] {
-        try await collect(limit: 500) { try await artistAlbums(id: id, groups: groups, offset: $0) }
-    }
-
     private func collect<T>(limit: Int = 10_000, _ fetch: (Int) async throws -> Page<T>) async throws -> [T] {
         var out: [T] = []
         while out.count < limit {
