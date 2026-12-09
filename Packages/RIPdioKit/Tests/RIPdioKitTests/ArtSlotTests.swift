@@ -35,3 +35,23 @@ import Testing
         #expect(slot.image(for: nil) == nil)
     }
 }
+
+/// F88 follow-up: a playlist with no image of its own shows a mosaic of its first covers. The
+/// mosaic is held with the playlist's ID and version, so a tile reused for another playlist
+/// never keeps (or skips loading because it still has) the old one's covers.
+@Suite struct HeldMosaicTests {
+    let covers = [URL(string: "https://i.scdn.co/image/a")!]
+
+    @Test func aMosaicShowsOnlyForThePlaylistItWasLoadedFor() {
+        var held = HeldArt<String, [URL]>()
+        held.store(covers, for: "summer|v1")
+        #expect(held.art(for: "summer|v1") == covers)
+        #expect(held.art(for: "winter|v1") == nil)
+    }
+
+    @Test func aNewVersionOfThePlaylistLoadsAgain() {
+        var held = HeldArt<String, [URL]>()
+        held.store(covers, for: "summer|v1")
+        #expect(held.art(for: "summer|v2") == nil)
+    }
+}
