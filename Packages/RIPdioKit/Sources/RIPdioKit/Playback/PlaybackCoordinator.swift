@@ -458,7 +458,8 @@ public final class PlaybackCoordinator {
         var s = settings
         if let sentQueueURI, sentQueueURI == queue.currentTrackURI, contextURI == nil, !suspended, !stopped {
             s.resumePoint = (sentQueueURI, progressMs)
-        } else {
+        } else if sentQueueURI != nil {
+            // Something else plays now. A session that sent nothing keeps the spot it found.
             s.resumePoint = nil
         }
     }

@@ -69,4 +69,17 @@ import Testing
         #expect(await rig.engine.plays.last == "spotify:track:A1")
         #expect(c.progressMs < 5_000)
     }
+
+    @Test func aSessionThatPlaysNothingKeepsTheSavedSpot() async throws {
+        let rig = LocalRig()
+        let idle = await relaunched(rig)
+        idle.flush()   // quit again without pressing Play
+        await rig.engine.externalPick("spotify:track:Other")
+        await rig.engine.externalPause()
+        let c = rig.make()
+        await c.tick()
+        c.togglePlay(); await c.actionTask?.value
+        #expect(await rig.engine.plays.last == "spotify:track:A1")
+        #expect(c.progressMs >= 45_000)
+    }
 }
