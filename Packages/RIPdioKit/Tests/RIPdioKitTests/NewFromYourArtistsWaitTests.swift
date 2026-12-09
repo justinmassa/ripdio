@@ -1,0 +1,121 @@
+import Foundation
+import Testing
+@testable import RIPdioKit
+
+/// F76/F42/F27: after a morning when Spotify's limit for artist pages was spent, "New from your
+/// artists" stayed empty all day: the empty section was cached as the day's answer. A section
+/// that couldn't be fetched now says what it waits on, and is fetched again once that is over.
+@Suite struct NewFromYourArtistsWaitTests {
+    static let start = Date(timeIntervalSince1970: 1_800_000_000) // 2027-01-15
+
+    struct Rig {
+        let service: DiscoveryService
+        let spotify: FakeDiscoverySpotify
+        let cache: ArtistAlbumsCache
+        let blockedUntil: LockedBox<Date?>
+    }
+
+    func rig(artists: Int = 3, loaded: Bool = true, cache: ArtistAlbumsCache? = nil) -> Rig {
+        let blockedUntil = LockedBox<Date?>(nil)
+        let cache = cache ?? ArtistAlbumsCache(now: { Self.start })
+        let spotify = FakeDiscoverySpotify()
+        let library = LibrarySnapshot(followedArtists: (0..<artists).map { Make.artist("a\($0)", "A\($0)") },
+                                      isLoaded: loaded)
+        let service = DiscoveryService(spotify: spotify, listenBrainz: FakeListenBrainz(), genres: FakeGenres(),
+                                       resolver: FakeResolver(known: [:]), library: { library }, playLog: nil,
+                                       outThisWeek: { [DMake.album("w", artist: "W")] },
+                                       limiter: RequestLimiter(permits: 4), now: { Self.start },
+                                       quotaBlockedUntil: { nil }, artistAlbums: cache,
+                                       artistAlbumsBlockedUntil: { blockedUntil.value })
+        return Rig(service: service, spotify: spotify, cache: cache, blockedUntil: blockedUntil)
+    }
+
+    @Test func aBlockedMorningWaitsForTheLimitInsteadOfBeingAnEmptyDay() async throws {
+        let r = rig()
+        let lift = Self.start.addingTimeInterval(3_600)
+        r.blockedUntil.mutate { $0 = lift }
+        let sections = try await r.service.newReleaseSections()
+        #expect(sections.fromYourArtists.isEmpty)
+        #expect(sections.fromYourArtistsWait == .limit(until: lift))
+        #expect(sections.failed.isEmpty)   // no error strip
+        #expect(await r.spotify.artistAlbumCalls.isEmpty)
+    }
+
+    @Test func onceTheLimitLiftsTheSameCallFetchesAndNothingWaits() async throws {
+        let r = rig()
+        r.blockedUntil.mutate { $0 = Self.start.addingTimeInterval(3_600) }
+        _ = try await r.service.newReleaseSections()
+        r.blockedUntil.mutate { $0 = nil }
+        let sections = try await r.service.newReleaseSections()
+        #expect(sections.fromYourArtistsWait == nil)
+        #expect(await r.spotify.artistAlbumCalls.count == 3)
+    }
+
+    @Test func blockedWithEveryArtistFreshInTheCacheDoesNotWait() async throws {
+        let r = rig()
+        _ = try await r.service.newReleaseSections()             // fills the cache (3 calls)
+        r.blockedUntil.mutate { $0 = Self.start.addingTimeInterval(3_600) }
+        let sections = try await r.service.newReleaseSections()
+        #expect(sections.fromYourArtistsWait == nil)
+        #expect(await r.spotify.artistAlbumCalls.count == 3)
+    }
+
+    @Test func aLibraryNotLoadedYetWaitsForTheLibrary() async throws {
+        let r = rig(artists: 0, loaded: false)
+        let sections = try await r.service.newReleaseSections()
+        #expect(sections.fromYourArtistsWait == .library)
+    }
+
+    @Test func anEmptyLoadedLibraryIsAnAnswer() async throws {
+        let r = rig(artists: 0, loaded: true)
+        #expect(try await r.service.newReleaseSections().fromYourArtistsWait == nil)
+    }
+
+    @Test func failuresThatLeaveTheSectionEmptyWait() async throws {
+        let r = rig(artists: 2)
+        await r.spotify.set(albums: [], for: "a0")
+        await r.spotify.set(failingIDs: ["a1"])
+        #expect(try await r.service.newReleaseSections().fromYourArtistsWait == .failed(attempts: 1))
+    }
+
+    // MARK: When a waiting section is fetched again
+
+    @Test func aLimitWaitIsOverOnlyOnceTheBlockIsGone() {
+        let w = NewReleaseWait.limit(until: Self.start)
+        #expect(!w.isOver(artistPagesBlocked: true, cacheAge: 86_000))
+        #expect(w.isOver(artistPagesBlocked: false, cacheAge: 1))
+    }
+
+    @Test func aLibraryWaitIsAlwaysWorthOneMoreLook() {
+        #expect(NewReleaseWait.library.isOver(artistPagesBlocked: true, cacheAge: 0))
+    }
+
+    @Test func aFailureIsRetriedOnceAfterAnHour() {
+        #expect(!NewReleaseWait.failed(attempts: 1).isOver(artistPagesBlocked: false, cacheAge: 600))
+        #expect(NewReleaseWait.failed(attempts: 1).isOver(artistPagesBlocked: false, cacheAge: 3_600))
+        #expect(!NewReleaseWait.failed(attempts: 2).isOver(artistPagesBlocked: false, cacheAge: 86_000))
+        #expect(NewReleaseWait.failed(attempts: 1).following(.failed(attempts: 1)) == .failed(attempts: 2))
+        #expect(NewReleaseWait.failed(attempts: 1).following(nil) == .failed(attempts: 1))
+        #expect(NewReleaseWait.library.following(.failed(attempts: 1)) == .library)
+    }
+
+    // MARK: On disk and on screen
+
+    @Test func theWaitIsSavedAndOldFilesStillRead() throws {
+        var s = NewReleaseSections(outThisWeek: [DMake.album("w", artist: "W")])
+        s.fromYourArtistsWait = .limit(until: Self.start)
+        let back = try JSONDecoder().decode(NewReleaseSections.self, from: JSONEncoder().encode(s))
+        #expect(back.fromYourArtistsWait == .limit(until: Self.start))
+        let old = #"{"fromYourArtists":[],"outThisWeek":[],"popular":[]}"#
+        #expect(try JSONDecoder().decode(NewReleaseSections.self, from: Data(old.utf8)).fromYourArtistsWait == nil)
+    }
+
+    @Test func aWaitingEmptySectionKeepsWhatWasOnScreen() {
+        let old = NewReleaseSections(fromYourArtists: [DMake.album("m", artist: "M")])
+        var fresh = NewReleaseSections(outThisWeek: [DMake.album("w", artist: "W")])
+        fresh.fromYourArtistsWait = .limit(until: Self.start)
+        let merged = fresh.keepingFailed(from: old)
+        #expect(merged.fromYourArtists.map(\.id) == ["m"])
+        #expect(merged.fromYourArtistsWait == .limit(until: Self.start))
+    }
+}

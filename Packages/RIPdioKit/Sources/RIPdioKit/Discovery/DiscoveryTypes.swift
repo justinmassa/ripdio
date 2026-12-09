@@ -82,9 +82,14 @@ public struct LibrarySnapshot: Sendable {
     public var savedAlbums: [Album]
     public var followedArtists: [Artist]
     public var playlists: [Playlist]
+    /// False while the library hasn't loaded (empty because nothing is known yet, not because
+    /// nothing is saved): "New from your artists" then waits for it instead of being empty.
+    public var isLoaded: Bool
 
-    public init(savedAlbums: [Album] = [], followedArtists: [Artist] = [], playlists: [Playlist] = []) {
+    public init(savedAlbums: [Album] = [], followedArtists: [Artist] = [], playlists: [Playlist] = [],
+                isLoaded: Bool = true) {
         self.savedAlbums = savedAlbums; self.followedArtists = followedArtists; self.playlists = playlists
+        self.isLoaded = isLoaded
     }
 }
 
@@ -98,8 +103,11 @@ public struct NewReleaseSections: Codable, Sendable, Equatable {
     /// Sections whose source failed this time (left empty). Not stored: a result with failures
     /// is never cached.
     public var failed: Set<Part> = []
+    /// "New from your artists" couldn't be fetched in full and is fetched again once this is over
+    /// (F76). Stored, so a relaunch knows the section isn't the day's answer.
+    public var fromYourArtistsWait: NewReleaseWait?
 
-    private enum CodingKeys: String, CodingKey { case fromYourArtists, outThisWeek, popular }
+    private enum CodingKeys: String, CodingKey { case fromYourArtists, outThisWeek, popular, fromYourArtistsWait }
 
     public init(fromYourArtists: [Album] = [], outThisWeek: [Album] = [], popular: [Album] = []) {
         self.fromYourArtists = fromYourArtists; self.outThisWeek = outThisWeek; self.popular = popular
@@ -114,8 +122,11 @@ public struct NewReleaseSections: Codable, Sendable, Equatable {
         func pick(_ part: Part, _ new: [Album], _ old: [Album]) -> [Album] {
             failed.contains(part) && !old.isEmpty ? old : new
         }
+        // A waiting section that came out empty keeps what was on screen too.
+        let mineWaits = fromYourArtistsWait != nil && fromYourArtists.isEmpty && !previous.fromYourArtists.isEmpty
         var out = self
-        out.fromYourArtists = pick(.fromYourArtists, fromYourArtists, previous.fromYourArtists)
+        out.fromYourArtists = mineWaits ? previous.fromYourArtists
+            : pick(.fromYourArtists, fromYourArtists, previous.fromYourArtists)
         out.outThisWeek = pick(.outThisWeek, outThisWeek, previous.outThisWeek)
         out.popular = pick(.popular, popular, previous.popular)
         return out

@@ -1,0 +1,33 @@
+import Foundation
+
+/// Why "New from your artists" couldn't be fetched in full, kept with the cached sections so the
+/// section isn't treated as the day's answer (F76/F42/F27). Each case says when to look again.
+public enum NewReleaseWait: Codable, Equatable, Sendable {
+    /// Spotify's daily limit for artist pages was spent (until this time, when known) while some
+    /// artists were due a fetch. Fetched again once the block is gone: when the lift timer fires,
+    /// or at the next visit if the block ended while RIPdio was closed.
+    case limit(until: Date?)
+    /// The library hadn't loaded, so no followed artists or saved albums were known.
+    case library
+    /// Some artists' fetches failed and the section came out empty. Fetched again once, an hour
+    /// later at the earliest; a second failure keeps the normal daily refresh.
+    case failed(attempts: Int)
+
+    static let failedRetryAfter: TimeInterval = 3_600
+
+    /// Whether the cached section should be fetched again now.
+    public func isOver(artistPagesBlocked: Bool, cacheAge: TimeInterval) -> Bool {
+        switch self {
+        case .limit: !artistPagesBlocked
+        case .library: true
+        case .failed(let attempts): attempts < 2 && cacheAge >= Self.failedRetryAfter
+        }
+    }
+
+    /// This wait after a fetch that replaced a section waiting on `previous`: a second failure in
+    /// a row counts its attempt, so it is retried only once.
+    public func following(_ previous: NewReleaseWait?) -> NewReleaseWait {
+        if case .failed(let n) = self, case .failed(let before)? = previous { return .failed(attempts: max(n, before + 1)) }
+        return self
+    }
+}

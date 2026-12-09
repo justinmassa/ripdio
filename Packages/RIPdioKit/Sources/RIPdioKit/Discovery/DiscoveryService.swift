@@ -32,6 +32,7 @@ public actor DiscoveryService {
     private let limiter: RequestLimiter
     private let artistAlbums: ArtistAlbumsCache
     private let artistAlbumsBlocked: @Sendable () -> Bool
+    private let artistAlbumsBlockedUntil: @Sendable () -> Date?
     private let now: @Sendable () -> Date
 
     /// - Parameters:
@@ -45,6 +46,8 @@ public actor DiscoveryService {
     ///   - artistAlbums: each artist's albums page, shared with the Stations catalog (memory only by default).
     ///   - artistAlbumsBlocked: true while Spotify's allowance for `artists/{id}/albums` is spent;
     ///     "New from your artists" then comes from the cache alone.
+    ///   - artistAlbumsBlockedUntil: the same, with when the allowance comes back (the app's
+    ///     source); the section then records that it waits for that time (`NewReleaseWait`).
     public init(spotify: any DiscoverySpotifyAPI,
                 listenBrainz: any ListenBrainzDiscovering,
                 genres: any GenreAlbumSearching,
@@ -57,7 +60,8 @@ public actor DiscoveryService {
                 now: @escaping @Sendable () -> Date = { Date() },
                 quotaBlockedUntil: @escaping @Sendable () -> Date? = { SpotifyQuota.persistent.blockedUntil(path: "/search") },
                 artistAlbums: ArtistAlbumsCache? = nil,
-                artistAlbumsBlocked: @escaping @Sendable () -> Bool = { false }) {
+                artistAlbumsBlocked: @escaping @Sendable () -> Bool = { false },
+                artistAlbumsBlockedUntil: @escaping @Sendable () -> Date? = { nil }) {
         self.spotify = spotify
         self.listenBrainz = listenBrainz
         self.genres = genres
@@ -69,7 +73,8 @@ public actor DiscoveryService {
         self.popularNew = popularNew
         self.limiter = limiter
         self.artistAlbums = artistAlbums ?? ArtistAlbumsCache(now: now)
-        self.artistAlbumsBlocked = artistAlbumsBlocked
+        self.artistAlbumsBlocked = { artistAlbumsBlocked() || artistAlbumsBlockedUntil() != nil }
+        self.artistAlbumsBlockedUntil = artistAlbumsBlockedUntil
         self.now = now
     }
 
@@ -127,6 +132,13 @@ public actor DiscoveryService {
     /// list is refreshed in turn over the days. While Spotify's allowance for that endpoint is
     /// spent nothing is fetched and the cache alone answers.
     public func newFromYourArtists(since: Date) async throws -> [Album] {
+        try await newFromYourArtistsResult(since: since).albums
+    }
+
+    /// `newFromYourArtists`, with what the list still waits on when it couldn't be fetched in full
+    /// (F76): the spent allowance while artists were due, a library not loaded yet, or failures
+    /// that left it empty.
+    func newFromYourArtistsResult(since: Date) async throws -> (albums: [Album], wait: NewReleaseWait?) {
         let lib = await library()
         var ids: [String] = []
         var seen = Set<String>()
@@ -135,7 +147,9 @@ public actor DiscoveryService {
             ids.append(id)
         }
         let blocked = artistAlbumsBlocked
-        let due = blocked() ? [] : await artistAlbums.due(ids, limit: Self.maxArtistFetches)
+        let wanted = await artistAlbums.due(ids, limit: Self.maxArtistFetches)
+        let blockedAtStart = blocked()
+        let due = blockedAtStart ? [] : wanted
         let spotify = spotify, limiter = limiter
         let results: [FetchResult] = try await FanOut.map(due, limit: 4) { id in
             // Refused mid-refresh: the rest wait for tomorrow and count as nothing.
@@ -150,12 +164,12 @@ public actor DiscoveryService {
         }
         // Cancelled pages come back as skipped; the list is incomplete and nothing is recorded.
         if Task.isCancelled { throw CancellationError() }
-        var fetched: [String: [Album]] = [:], failed: [String] = []
+        var fetched: [String: [Album]] = [:], failed: [String] = [], skipped = false
         for (id, r) in zip(due, results) {
             switch r {
             case .found(let albums): fetched[id] = albums
             case .failed: failed.append(id)
-            case .skipped: break
+            case .skipped: skipped = true
             }
         }
         await artistAlbums.record(fetched: fetched, failed: failed)
@@ -164,7 +178,18 @@ public actor DiscoveryService {
         // Every fetch failing with nothing on file is an outage, not "nothing new". Some failing
         // is not: those artists are tried again on a later refresh.
         if !failed.isEmpty, fetched.isEmpty, pages.isEmpty { throw DiscoveryError.network }
-        return Self.recent(pages, since: since, now: now())
+        let albums = Self.recent(pages, since: since, now: now())
+        let wait: NewReleaseWait?
+        if (blockedAtStart && !wanted.isEmpty) || (skipped && blocked()) {
+            wait = .limit(until: artistAlbumsBlockedUntil())
+        } else if !lib.isLoaded {
+            wait = .library
+        } else if !failed.isEmpty, albums.isEmpty {
+            wait = .failed(attempts: 1)
+        } else {
+            wait = nil
+        }
+        return (albums, wait)
     }
 
     private static func recent(_ pages: [[Album]], since: Date, now: Date) -> [Album] {
@@ -227,7 +252,12 @@ public actor DiscoveryService {
         let since = now().addingTimeInterval(-Self.newFromArtistsWindow)
         var failed: Set<NewReleaseSections.Part> = []
         var firstError: Error?
-        let mineOutcome = await outcome { try await newFromYourArtists(since: since) }
+        var mineWait: NewReleaseWait?
+        let mineOutcome = await outcome {
+            let r = try await newFromYourArtistsResult(since: since)
+            mineWait = r.wait
+            return r.albums
+        }
         let weekOutcome = await outcome { try await outThisWeek() }
         let popularOutcome = await outcome {
             let external = Array(try await popularNew().prefix(Self.maxPopular))
@@ -252,6 +282,7 @@ public actor DiscoveryService {
         var sections = NewReleaseSections(fromYourArtists: mine, outThisWeek: weekOnly,
                                           popular: popular.filter { seen.insert($0.id).inserted }).cleaned()
         sections.failed = failed
+        sections.fromYourArtistsWait = mineWait
         return sections
     }
 

@@ -331,6 +331,8 @@ final class AppModel {
         Task {
             if libraryWaited { await refreshLibrary() }
             if discoveryWaited { discovery.retry() }
+            // After the library: "New from your artists" reads its artists (F76).
+            await discovery.newReleasesLimitLifted(prepare: { [weak self] in await self?.awaitLibrary() })
         }
     }
 

@@ -85,7 +85,10 @@ extension AppModel {
         let snapshot: @Sendable () async -> LibrarySnapshot = {
             await MainActor.run {
                 LibrarySnapshot(savedAlbums: library.albums, followedArtists: library.artists,
-                                playlists: library.playlists)
+                                playlists: library.playlists,
+                                // Known to be empty, or something is there: not "still loading" (F76).
+                                isLoaded: !library.artists.isEmpty || !library.albums.isEmpty
+                                    || (library.albumsComplete && library.loadError == nil))
             }
         }
         let service = DiscoveryService(
@@ -99,8 +102,8 @@ extension AppModel {
             popularNew: { try await apple.albums(country: country) },
             limiter: limiter,
             artistAlbums: artistAlbums,
-            artistAlbumsBlocked: { [quota = api.quota] in
-                quota.blockedUntil(path: DiscoveryService.artistAlbumsEndpoint) != nil
+            artistAlbumsBlockedUntil: { [quota = api.quota] in
+                quota.blockedUntil(path: DiscoveryService.artistAlbumsEndpoint)
             })
         let inputs: @Sendable () -> RecommendationInputs = { recommendationInputs(keychain: keychain) }
         let agent = RecommendationAgent(
@@ -125,7 +128,10 @@ extension AppModel {
             spotifySignedIn: { !(keychain.get(.spotifyRefreshToken) ?? "").isEmpty })
         return DiscoveryModel(source: service, recommendations: feed, cache: cache,
                               recommendationInputs: inputs,
-                              spotifyReady: { !(keychain.get(.spotifyClientID) ?? "").isEmpty })
+                              spotifyReady: { !(keychain.get(.spotifyClientID) ?? "").isEmpty },
+                              artistPagesBlocked: { [quota = api.quota] in
+                                  quota.blockedUntil(path: DiscoveryService.artistAlbumsEndpoint) != nil
+                              })
     }
 
     /// What Recommendations decides on, read fresh from Settings and the Keychain.
