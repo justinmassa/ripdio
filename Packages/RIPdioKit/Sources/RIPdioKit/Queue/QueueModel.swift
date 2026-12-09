@@ -274,6 +274,13 @@ public struct QueueModel: Codable, Equatable, Sendable {
         return out
     }
 
+    /// True only when nothing follows the current song: no later song of the current item (in
+    /// play order) and nothing queued after it. A queued item counts even before it has songs (a
+    /// station still filling). Now playing's "Nothing up next" reads this (F17).
+    public var isNothingUpNext: Bool {
+        upNext.isEmpty && upcoming(limit: 1).isEmpty
+    }
+
     // MARK: - Internals
 
     private func playOrder(for item: QueueItem) -> [Int] {

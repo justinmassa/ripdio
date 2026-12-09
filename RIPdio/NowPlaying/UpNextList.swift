@@ -18,12 +18,25 @@ struct UpNextList: View {
             playingLine
             header
             list
+                // The List takes exactly the height left under the playing line and header, so
+                // its last rows scroll into view above the player bar (F20).
+                .frame(maxHeight: .infinity)
+                .layoutPriority(1)
         }
         .padding(.top, 50)
         .padding(.trailing, 70)
-        .frame(maxWidth: 640, alignment: .leading)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: 640, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task(id: queue.current?.id) { await model.queueDetails.load(for: queue.current) }
+    }
+
+    /// Changes once per item: when its songs arrive the List is rebuilt, since a macOS List can
+    /// mis-size its content when rows of another height are inserted after it appeared (F20).
+    /// Never per song, which would scroll the list back to the top at every track.
+    private var listIdentity: String {
+        guard let current = queue.current else { return "none" }
+        let details = model.queueDetails
+        return "\(current.id)-\(details.isSettled(for: current))-\(details.hasSongs(for: current))"
     }
 
     private var list: some View {
@@ -38,15 +51,11 @@ struct UpNextList: View {
                     }
                     .nowPlayingRow()
                 }
+                if isLoadingSongs(of: current) {
+                    note("Loading songs\u{2026}")
+                }
             }
-            if queue.upNext.isEmpty {
-                Text("Nothing up next")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.6))
-                    .padding(.top, 18)
-                    .padding(.leading, 14)
-                    .nowPlayingRow()
-            } else {
+            if !queue.upNext.isEmpty {
                 ForEach(queue.upNext) { item in
                     ItemRow(item: item,
                             moveToTop: { coordinator.moveToTop(id: item.id) },
@@ -54,11 +63,34 @@ struct UpNextList: View {
                     .nowPlayingRow()
                 }
                 .onMove { coordinator.move(fromOffsets: $0, toOffset: $1) }
+            } else if queue.isNothingUpNext {
+                // Only when neither the current item nor the queue has anything left (F17).
+                note("Nothing up next")
             }
+            // Room under the last row, so it never sits flush on the player bar.
+            Color.clear.frame(height: 24).nowPlayingRow()
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 1)
+        .id(listIdentity)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 13))
+            .foregroundStyle(.white.opacity(0.6))
+            .padding(.top, 18)
+            .padding(.leading, 14)
+            .nowPlayingRow()
+    }
+
+    /// An album or playlist whose song names haven't arrived yet (only the playing song shows).
+    private func isLoadingSongs(of item: QueueItem) -> Bool {
+        switch item.kind {
+        case .album, .playlist: !model.queueDetails.isSettled(for: item) && item.trackURIs.count > 1
+        case .track, .station: false
+        }
     }
 
     private var header: some View {

@@ -63,3 +63,33 @@ struct QueueUpcomingTests {
         #expect(q.upcoming(limit: 0).isEmpty)
     }
 }
+
+/// F17: Now playing said "Nothing up next" while three songs of the playing album remained.
+struct NothingUpNextTests {
+    @Test func songsLeftInTheAlbumMeanSomethingIsUpNext() {
+        var q = QueueModel()
+        q.playNow(album("A", tracks: 18))
+        q.jump(toTrack: 14)
+        #expect(q.upNext.isEmpty)
+        #expect(!q.isNothingUpNext)
+    }
+
+    @Test func theLastSongWithAnEmptyQueueIsNothingUpNext() {
+        var q = QueueModel()
+        q.playNow(album("A", tracks: 3))
+        q.jump(toTrack: 2)
+        #expect(q.isNothingUpNext)
+    }
+
+    @Test func aQueuedItemIsSomethingUpNextEvenWithNoSongsYet() {
+        var q = QueueModel()
+        q.playNow(album("A", tracks: 2))
+        q.jump(toTrack: 1)
+        q.playLater(QueueItem.station(StationSeed(kind: .artist(name: "X"), adventurousness: 0.5), trackURIs: []))
+        #expect(!q.isNothingUpNext)
+    }
+
+    @Test func nothingPlayingIsNothingUpNext() {
+        #expect(QueueModel().isNothingUpNext)
+    }
+}

@@ -19,7 +19,8 @@ struct NowPlayingView: View {
                         ArtColumn(model: model, size: geo.size)
                             .frame(width: geo.size.width * 0.5)
                         UpNextList(model: model)
-                            .frame(width: geo.size.width * 0.5)
+                            .frame(width: geo.size.width * 0.5, height: geo.size.height)
+                            .clipped()
                     }
                 }
             } else {
