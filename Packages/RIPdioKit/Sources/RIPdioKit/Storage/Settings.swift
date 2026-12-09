@@ -30,6 +30,8 @@ public struct Settings: @unchecked Sendable {
         static let appearance = "appearance"
         static let raidioDisclosureAccepted = "raidioDisclosureAccepted"
         static let modernChrome = "modernChrome"
+        static let resumeURI = "resumeTrackURI"
+        static let resumeMs = "resumePositionMs"
     }
 
     /// The person's ListenBrainz username. Their token is a secret and lives in `KeychainStore`.
@@ -113,5 +115,18 @@ public struct Settings: @unchecked Sendable {
     public var modernChrome: Bool {
         get { defaults.bool(forKey: Key.modernChrome) }
         set { defaults.set(newValue, forKey: Key.modernChrome) }
+    }
+
+    /// The queue's song and where it was when RIPdio last quit, so Play after a relaunch carries on
+    /// from there (F05). Nil when RIPdio's own song wasn't the one in Spotify at quit.
+    public var resumePoint: (uri: String, ms: Int)? {
+        get {
+            guard let uri = defaults.string(forKey: Key.resumeURI) else { return nil }
+            return (uri, defaults.integer(forKey: Key.resumeMs))
+        }
+        set {
+            defaults.set(newValue?.uri, forKey: Key.resumeURI)
+            if let ms = newValue?.ms { defaults.set(ms, forKey: Key.resumeMs) } else { defaults.removeObject(forKey: Key.resumeMs) }
+        }
     }
 }

@@ -177,10 +177,32 @@ public final class PlaybackCoordinator {
             } else if c.sentURI != nil {
                 await c.resumeOrReplay()
             } else {
-                c.userActed()
-                await c.playCurrent()
+                await c.playAfterLaunch()
             }
         }
+    }
+
+    /// The first Play with nothing sent this session (a relaunch): when Spotify still holds the
+    /// queue's song, it is the song RIPdio sent before quitting, so it resumes where it is; else
+    /// the queue's song starts at the spot saved at quit, if it was that song, or from the top.
+    private func playAfterLaunch() async {
+        guard let current = queue.currentTrackURI else { userActed(); await playCurrent(); return }
+        if lastSeenURI == current, contextURI == nil {
+            playbackLog.notice("play after launch: Spotify holds \(current, privacy: .public) at \(self.progressMs); resuming")
+            sentURI = current
+            sentQueueURI = current
+            sentSeen = true
+            sentExpected = expectedTrack(current)
+            stopped = false
+            suspended = false
+            await resumeOrReplay()
+            return
+        }
+        let saved = settings.resumePoint
+        let start = saved?.uri == current ? max(0, saved?.ms ?? 0) : 0
+        if start > 0 { playbackLog.notice("play after launch: \(current, privacy: .public) from the spot saved at quit, \(start)") }
+        userActed()
+        await playCurrent(startMs: start)
     }
 
     private func resumeOrReplay() async {
@@ -432,6 +454,13 @@ public final class PlaybackCoordinator {
         saveTask?.cancel()
         saveTask = nil
         try? queueStore.save(queue)
+        // Where the queue's song is, for Play after a relaunch; only when Spotify holds RIPdio's song.
+        var s = settings
+        if let sentQueueURI, sentQueueURI == queue.currentTrackURI, contextURI == nil, !suspended, !stopped {
+            s.resumePoint = (sentQueueURI, progressMs)
+        } else {
+            s.resumePoint = nil
+        }
     }
 
     /// RIPdio started what Spotify plays on this Mac (its queue, not a song the user picked in
