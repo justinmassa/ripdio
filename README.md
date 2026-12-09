@@ -37,7 +37,16 @@ RIPdio is an unofficial fan tribute. It is not affiliated with or endorsed by Rd
 
 ## Install
 
-Once RIPdio is published, download the latest zip from this project's Releases page, unzip it and drag RIPdio to Applications. RIPdio checks for updates itself.
+Once RIPdio is published, download the latest zip from this project's Releases page, unzip it and drag RIPdio to Applications.
+
+### If someone sent you RIPdio
+
+1. Unzip the file and drag RIPdio into your Applications folder. Open it from there, not from Downloads.
+2. Double-click RIPdio. macOS asks once whether to open an app downloaded from the internet; click Open. RIPdio is signed and checked by Apple, so there is no "unverified developer" warning. It runs on both Apple Silicon and Intel Macs.
+3. Follow the setup guide. Make your own Spotify developer app; don't borrow the sender's Client ID. Spotify counts requests per developer account, so sharing one would use up both of your daily limits.
+4. A brand-new Spotify developer app is sometimes paused by Spotify for up to a day after its first few requests. If Settings shows a pause, leave it; it lifts on its own. Don't delete and recreate the app.
+5. Updates don't arrive by themselves yet. When there's a new version, you'll get a new zip: quit RIPdio, replace it in Applications, and open it again. Your setup and library stay.
+6. When something looks wrong, send the person who gave you RIPdio a note with your macOS version, whether your Mac is Apple Silicon or Intel, and a screenshot.
 
 Until then, build it from source:
 
