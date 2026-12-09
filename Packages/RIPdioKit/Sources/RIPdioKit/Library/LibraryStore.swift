@@ -72,6 +72,8 @@ public final class LibraryStore {
     /// Where each list's whole read stopped partway, when the rows held are that read's first
     /// pages: the next whole read carries on from there instead of from the top.
     @ObservationIgnored private var wholeReadResume: [String: WholeReadResume] = [:]
+    /// An empty list whose whole read failed twice (not Spotify's limit) waits until then.
+    @ObservationIgnored private var emptyReadWaitsUntil: [String: Date] = [:]
     /// Something in the refresh running now failed (its error is in `loadError`).
     @ObservationIgnored private var refreshFailed = false
     @ObservationIgnored private var editCount = 0
@@ -167,6 +169,7 @@ public final class LibraryStore {
         skippedRows = s.skippedRows ?? [:]
         wholeReadFailed = Set((s.wholeReadFailed ?? [:]).filter(\.value).keys)
         wholeReadResume = s.wholeReadResume ?? [:]
+        emptyReadWaitsUntil = s.emptyReadWaitsUntil ?? [:]
     }
 
     /// Writes the library for the user it belongs to; nothing before `restore` names them.
@@ -180,7 +183,8 @@ public final class LibraryStore {
                 skippedRows: skippedRows.isEmpty ? nil : skippedRows,
                 wholeReadFailed: wholeReadFailed.isEmpty ? nil
                     : Dictionary(uniqueKeysWithValues: wholeReadFailed.map { ($0, true) }),
-                wholeReadResume: wholeReadResume.isEmpty ? nil : wholeReadResume))
+                wholeReadResume: wholeReadResume.isEmpty ? nil : wholeReadResume,
+                emptyReadWaitsUntil: emptyReadWaitsUntil.isEmpty ? nil : emptyReadWaitsUntil))
         } catch {
             libraryDiskLog.error("Couldn't save the library: \(error.localizedDescription, privacy: .public)")
         }
@@ -204,6 +208,7 @@ public final class LibraryStore {
         albumRows = []; trackRows = []
         albumsComplete = false; tracksComplete = false
         artistsFetchedAt = nil; fullReloadAt = [:]; skippedRows = [:]; wholeReadFailed = []; wholeReadResume = [:]
+        emptyReadWaitsUntil = [:]
         refreshFailed = false
         saved = []; addedAt = [:]; searchKey = [:]; artistKey = [:]; nameKey = [:]
         checking.removeAll(); known.removeAll(); listed.removeAll(); checkedSinceSync.removeAll()
@@ -362,8 +367,13 @@ public final class LibraryStore {
                 // An empty list that never completed obeys the once-a-day rule too: after a stamped
                 // failure it waits for tomorrow, as the log said (F46). A daily-limit stop is never
                 // stamped (`wholeReadStopped`), so it reads again as soon as the limit lifts.
-                if !complete, !fullReloadAllowed(list) {
+                if !complete, let until = emptyReadWaitsUntil[list], until > now() {
                     libraryLog.notice("\(list, privacy: .public) is empty; its whole read waits for tomorrow")
+                    if !refreshFailed {
+                        refreshFailed = true
+                        let time = until.formatted(date: .omitted, time: .shortened)
+                        loadError = UserFacingError(message: "Your library didn\u{2019}t load from Spotify. RIPdio tries again tomorrow at \(time).")
+                    }
                     return (nil, false)
                 }
                 wholeReadResume[list] = nil
@@ -436,6 +446,7 @@ public final class LibraryStore {
         fullReloadAt[list] = now()
         wholeReadFailed.remove(list)
         wholeReadResume[list] = nil
+        emptyReadWaitsUntil[list] = nil
         skippedRows[list] = r.skipped
         let complete = covers(r)
         if !complete { logIncomplete(list, r, why: "whole read falls short of Spotify's count") }
@@ -457,12 +468,15 @@ public final class LibraryStore {
         let deterministic: Bool = if case SpotifyError.decoding = error { true } else { error is DecodingError }
         if deterministic || wholeReadFailed.contains(list) {
             fullReloadAt[list] = now()
+            if rowCount(list) == 0 { emptyReadWaitsUntil[list] = now().addingTimeInterval(Self.fullReloadInterval) }
             libraryLog.notice("\(list, privacy: .public) whole read failed again; next whole read tomorrow")
         } else {
             wholeReadFailed.insert(list)
             libraryLog.notice("\(list, privacy: .public) whole read stopped partway; left incomplete, retried at the next sync")
         }
     }
+
+    private func rowCount(_ list: String) -> Int { list == "tracks" ? trackRows.count : albumRows.count }
 
     /// A read is complete only if it holds at least what Spotify's page one counted (null rows
     /// included): a spurious empty page must not mark a real library empty.

@@ -25,7 +25,7 @@ private final class LiftClock: @unchecked Sendable {
         let q = SpotifyQuota(defaults: nil, now: { clock.now })
         q.recordExhausted(path: "/me/tracks", retryAfter: 3600)
         var lifted = 0
-        let w = QuotaLiftWatcher(nextEnd: { q.nextBlockEnd }, now: { clock.now },
+        let w = QuotaLiftWatcher(ends: { Array(q.activeBlocks.values) }, now: { clock.now },
                                  sleep: { clock.sleep($0) }, onLifted: { lifted += 1 })
         w.arm()
         await settle()
@@ -40,9 +40,9 @@ private final class LiftClock: @unchecked Sendable {
         let clock = LiftClock()
         let q = SpotifyQuota(defaults: nil, now: { clock.now })
         q.recordExhausted(path: "/me/tracks", retryAfter: 600)
-        q.recordExhausted(path: "/search", retryAfter: 1800)
+        q.recordExhausted(path: "/search", retryAfter: 3600)
         var lifted = 0
-        let w = QuotaLiftWatcher(nextEnd: { q.nextBlockEnd }, now: { clock.now },
+        let w = QuotaLiftWatcher(ends: { Array(q.activeBlocks.values) }, now: { clock.now },
                                  sleep: { clock.sleep($0) }, onLifted: { lifted += 1 })
         w.arm()
         await settle()
@@ -53,7 +53,7 @@ private final class LiftClock: @unchecked Sendable {
     @Test func noBlockNoTimer() async {
         let clock = LiftClock()
         var lifted = 0
-        let w = QuotaLiftWatcher(nextEnd: { nil }, now: { clock.now }, sleep: { clock.sleep($0) },
+        let w = QuotaLiftWatcher(ends: { [] }, now: { clock.now }, sleep: { clock.sleep($0) },
                                  onLifted: { lifted += 1 })
         w.arm()
         await settle()
@@ -65,12 +65,30 @@ private final class LiftClock: @unchecked Sendable {
         let end = clock.now.addingTimeInterval(100)
         var lifted = 0
         let gate = AsyncStream<Void>.makeStream()
-        let w = QuotaLiftWatcher(nextEnd: { end > clock.now ? end : nil }, now: { clock.now },
+        let w = QuotaLiftWatcher(ends: { [end] }, now: { clock.now },
                                  sleep: { d in for await _ in gate.stream { break }; clock.sleep(d) },
                                  onLifted: { lifted += 1 })
         w.arm(); w.arm()
         gate.continuation.yield(); gate.continuation.yield(); gate.continuation.finish()
         await settle()
         #expect(lifted == 1)
+    }
+
+    /// The test Mac's record: library and /me ended at 14:32:59 and 14:33:00, artist albums at
+    /// 14:33:36. One retry for all of them.
+    @Test func blocksEndingSecondsApartCostOneRetry() async {
+        let clock = LiftClock()
+        let q = SpotifyQuota(defaults: nil, now: { clock.now })
+        q.recordExhausted(path: "/me/tracks", retryAfter: 3599)
+        q.recordExhausted(path: "/me/player/recently-played", retryAfter: 3600)
+        q.recordExhausted(path: "/artists/{id}/albums", retryAfter: 3636)
+        var lifted = 0
+        let w = QuotaLiftWatcher(ends: { Array(q.activeBlocks.values) }, now: { clock.now },
+                                 sleep: { clock.sleep($0) }, onLifted: { lifted += 1 })
+        w.arm()
+        await settle()
+        #expect(lifted == 1)
+        #expect(q.activeBlocks.isEmpty)
+        #expect(clock.slept.count == 1)
     }
 }

@@ -298,15 +298,21 @@ final class AppModel {
     /// A Spotify daily-limit block just ended (F66): its messages go, and what waited on it is
     /// tried once: the library sync (an empty library reads whole now), the discovery sections
     /// that failed, and an artist page that couldn't load its albums.
+    /// Only what actually waited is retried: the library when it is empty, incomplete or its
+    /// load hit the limit; discovery when a section hit the limit.
     func quotaLifted() {
-        if let e = library.loadError, e.isQuotaMessage { library.loadError = nil }
-        if let e = discovery.error, e.isQuotaMessage { discovery.error = nil }
-        if let e = actionError, e.isQuotaMessage { actionError = nil }
+        let libraryWaited = library.loadError?.isQuotaMessage == true
+            || (library.tracks.isEmpty && library.albums.isEmpty)
+            || !library.tracksComplete || !library.albumsComplete
+        let discoveryWaited = discovery.error?.isQuotaMessage == true
+        if library.loadError?.isQuotaMessage == true { library.loadError = nil }
+        if discoveryWaited { discovery.error = nil }
+        if actionError?.isQuotaMessage == true { actionError = nil }
         quotaLifts += 1
         guard isSpotifyConfigured, isSignedIn else { return }
         Task {
-            await refreshLibrary()
-            discovery.retry()
+            if libraryWaited { await refreshLibrary() }
+            if discoveryWaited { discovery.retry() }
         }
     }
 

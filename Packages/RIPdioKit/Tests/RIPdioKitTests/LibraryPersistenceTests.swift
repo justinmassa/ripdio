@@ -504,6 +504,36 @@ private final class TestClock: @unchecked Sendable {
         #expect(relaunched.tracks.count == 120 && relaunched.tracksComplete)
     }
 
+    /// The test Mac's snapshot (F32): empty, both lists stamped and flagged by the older build while
+    /// Spotify's limit was spent. Those stamps never hold an empty library back: the first sync
+    /// after the limit lifts reads it whole.
+    @Test func oldStampsOnAnEmptyLibraryDoNotHoldItBack() async throws {
+        let stampedAt = clock.date.addingTimeInterval(-2 * 3600)
+        try disk.save(LibraryDiskSnapshot(userID: "me", fullReloadAt: ["albums": stampedAt, "tracks": stampedAt],
+                                          wholeReadFailed: ["albums": true, "tracks": true]))
+        disk.flush()
+        let api = CountingLibraryAPI(tracks: (0..<120).map { savedTrack("t\($0)") },
+                                     albums: (0..<30).map { savedAlbum("al\($0)") })
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()
+        #expect(lib.tracks.count == 120 && lib.tracksComplete)
+        #expect(lib.albums.count == 30 && lib.albumsComplete)
+    }
+
+    /// An empty list waiting for tomorrow says so; it never reads as an empty library.
+    @Test func anEmptyListWaitingForTomorrowSaysSo() async throws {
+        let api = CountingLibraryAPI(tracks: (0..<120).map { savedTrack("t\($0)") })
+        await api.set(tracksError: SpotifyError.server(500))
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()
+        await lib.refresh()
+        lib.loadError = nil
+        await lib.refresh()   // gated
+        #expect(lib.loadError?.message.contains("tries again") == true)
+    }
+
     /// Spotify's daily limit is not a failed read: nothing is stamped or flagged, so the first sync
     /// after the limit lifts reads the empty library whole.
     @Test func theDailyLimitNeverPostponesTheFirstReadPastItsEnd() async throws {

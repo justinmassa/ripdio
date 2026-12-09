@@ -30,16 +30,23 @@ public struct LibraryDiskSnapshot: Codable, Sendable, Equatable {
     /// are its first pages: the next whole read carries on from there. Optional so older files
     /// still load.
     public var wholeReadResume: [String: WholeReadResume]?
+    /// "albums" / "tracks" → when a list that is still empty may be read whole again, set only when
+    /// its whole read failed twice for a reason other than Spotify's daily limit. Stamps in
+    /// `fullReloadAt` never hold an empty list back (older builds stamped daily-limit stops too).
+    /// Optional so older files still load.
+    public var emptyReadWaitsUntil: [String: Date]?
 
     public init(userID: String, albums: [SavedAlbum] = [], tracks: [SavedTrack] = [], artists: [Artist] = [],
                 playlists: [Playlist] = [], albumsComplete: Bool = false, tracksComplete: Bool = false,
                 artistsFetchedAt: Date? = nil, fullReloadAt: [String: Date] = [:], skippedRows: [String: Int]? = nil,
-                wholeReadFailed: [String: Bool]? = nil, wholeReadResume: [String: WholeReadResume]? = nil) {
+                wholeReadFailed: [String: Bool]? = nil, wholeReadResume: [String: WholeReadResume]? = nil,
+                emptyReadWaitsUntil: [String: Date]? = nil) {
         self.userID = userID; self.albums = albums; self.tracks = tracks; self.artists = artists
         self.playlists = playlists; self.albumsComplete = albumsComplete; self.tracksComplete = tracksComplete
         self.artistsFetchedAt = artistsFetchedAt; self.fullReloadAt = fullReloadAt; self.skippedRows = skippedRows
         self.wholeReadFailed = wholeReadFailed
         self.wholeReadResume = wholeReadResume
+        self.emptyReadWaitsUntil = emptyReadWaitsUntil
     }
 }
 
