@@ -73,6 +73,9 @@ final class AppModel {
     var autoPlay: Bool { didSet { var s = Settings(); s.autoPlay = autoPlay } }
     /// True while a station's first songs are being found.
     var isBuildingStation = false
+    /// Bumped each time a Spotify daily-limit block ends (`quotaLifted`): pages that couldn't load
+    /// because of it (an artist's albums) load again.
+    private(set) var quotaLifts = 0
     /// Mini player mode: the strip shows in place of the big window. Remembered across quits
     /// (`MiniPlayerModeStore`); never read or written by the DEBUG preview.
     private(set) var isMiniPlayer: Bool { didSet { if !isPreview { miniStore.isMini = isMiniPlayer } } }
@@ -105,6 +108,8 @@ final class AppModel {
     /// The first library load; discovery waits on it so saved albums and followed artists are known.
     @ObservationIgnored var libraryLoad: Task<Void, Never>?
     @ObservationIgnored var stationTask: Task<Void, Never>?
+    /// A timer to the end of Spotify's current daily-limit block (no polling).
+    @ObservationIgnored private var quotaWatcher: QuotaLiftWatcher?
     @ObservationIgnored private let miniStore = MiniPlayerModeStore(defaults: .standard)
     /// The big window, kept alive (ordered out, never closed) while the strip shows, so its frame
     /// and page survive. Held strongly so "Back to full app" always has it; cleared when it closes.
@@ -279,7 +284,30 @@ final class AppModel {
                     Task { await self.refreshLibraryIfStale() }
                 }
             },
+            // A new block: set (or move up) the timer to its end.
+            center.addObserver(forName: SpotifyQuota.blocksChanged, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.quotaWatcher?.arm() }
+            },
         ]
+        guard !isPreview else { return }
+        let watcher = QuotaLiftWatcher(quota: api.quota) { [weak self] in self?.quotaLifted() }
+        quotaWatcher = watcher
+        watcher.arm()
+    }
+
+    /// A Spotify daily-limit block just ended (F66): its messages go, and what waited on it is
+    /// tried once: the library sync (an empty library reads whole now), the discovery sections
+    /// that failed, and an artist page that couldn't load its albums.
+    func quotaLifted() {
+        if let e = library.loadError, e.isQuotaMessage { library.loadError = nil }
+        if let e = discovery.error, e.isQuotaMessage { discovery.error = nil }
+        if let e = actionError, e.isQuotaMessage { actionError = nil }
+        quotaLifts += 1
+        guard isSpotifyConfigured, isSignedIn else { return }
+        Task {
+            await refreshLibrary()
+            discovery.retry()
+        }
     }
 
     func willTerminate() {

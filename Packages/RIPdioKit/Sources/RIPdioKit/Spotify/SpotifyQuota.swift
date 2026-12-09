@@ -84,6 +84,16 @@ public final class SpotifyQuota: @unchecked Sendable {
         lock.withLock { day == Self.dayString(now()) ? count : 0 }
     }
 
+    /// The soonest time a spent allowance comes back, nil while none is spent. The app sets a
+    /// timer to it (`QuotaLiftWatcher`), so a lifted block clears its message and retries what
+    /// waited, without polling Spotify.
+    public var nextBlockEnd: Date? {
+        lock.withLock { blocked.values.filter { $0 > now() }.min() }
+    }
+
+    /// Posted (on no particular thread) when a new block is recorded.
+    public static let blocksChanged = Notification.Name("SpotifyQuota.blocksChanged")
+
     /// Every group whose allowance is spent right now, with when it comes back.
     public var activeBlocks: [String: Date] {
         lock.withLock { blocked.filter { $0.value > now() } }
@@ -130,6 +140,7 @@ public final class SpotifyQuota: @unchecked Sendable {
             blocked[Self.group(of: path)] = t.addingTimeInterval(TimeInterval(max(seconds, 1)))
             defaults?.set(blocked, forKey: Self.blockedKey)
         }
+        NotificationCenter.default.post(name: Self.blocksChanged, object: self)
     }
 
     private static func dayString(_ date: Date) -> String {

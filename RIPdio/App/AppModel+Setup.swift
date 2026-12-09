@@ -163,9 +163,19 @@ extension AppModel {
     }
 
     /// Ends the wizard on Home.
+    /// Ends the wizard on Home. When the library is empty or its last load failed (Spotify's
+    /// limit, say, which the wizard's Check has just seen pass), it is synced again now rather
+    /// than at the next launch (F67).
     func finishOnboarding() {
         showOnboarding = false
         navigate(.home)
+        guard isSpotifyConfigured, isSignedIn, !isPreview else { return }
+        let empty = library.tracks.isEmpty && library.albums.isEmpty && library.playlists.isEmpty
+        guard empty || library.loadError != nil else { return }
+        Task {
+            await refreshLibrary()
+            discovery.retry()
+        }
     }
 
     // MARK: - Checks

@@ -477,6 +477,52 @@ private final class TestClock: @unchecked Sendable {
         #expect(lib.tracksComplete)
         #expect(lib.loadError == nil)
     }
+    // MARK: Batch C (F32/F46/F66): an empty library and Spotify's daily limit
+
+    /// An empty list whose whole read failed twice waits for tomorrow, as the log says, instead of
+    /// a page-one retry at every launch.
+    @Test func anEmptyListThatKeepsFailingWaitsForTomorrow() async throws {
+        let api = CountingLibraryAPI(tracks: (0..<120).map { savedTrack("t\($0)") })
+        await api.set(tracksError: SpotifyError.server(500))
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()   // flagged
+        await lib.refresh()   // the one retry; stamped
+        #expect(disk.load(userID: "me")?.fullReloadAt["tracks"] != nil)
+        await api.resetCalls()
+        await lib.refresh()
+        #expect(await api.count("tracks") == 0)
+        disk.flush()
+        let relaunched = store(api)
+        relaunched.restore(userID: "me")
+        await relaunched.refresh()
+        #expect(await api.count("tracks") == 0)
+        // Tomorrow it reads again.
+        await api.set(tracksError: nil)
+        clock.advance(hours: 25)
+        await relaunched.refresh()
+        #expect(relaunched.tracks.count == 120 && relaunched.tracksComplete)
+    }
+
+    /// Spotify's daily limit is not a failed read: nothing is stamped or flagged, so the first sync
+    /// after the limit lifts reads the empty library whole.
+    @Test func theDailyLimitNeverPostponesTheFirstReadPastItsEnd() async throws {
+        let api = CountingLibraryAPI(tracks: (0..<120).map { savedTrack("t\($0)") })
+        await api.set(tracksError: SpotifyError.rateLimited(retryAfter: 3600, quotaExceeded: true))
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()
+        await lib.refresh()
+        await lib.refresh()
+        let saved = disk.load(userID: "me")
+        #expect(saved?.fullReloadAt["tracks"] == nil)
+        #expect(saved?.wholeReadFailed?["tracks"] == nil)
+        await api.set(tracksError: nil)
+        clock.advance(hours: 1)
+        await lib.refresh()
+        #expect(lib.tracks.count == 120 && lib.tracksComplete)
+    }
+
     // MARK: N1: a whole read that keeps failing
 
     /// One unstamped retry, then the failure is stamped: a page that always fails costs one

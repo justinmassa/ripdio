@@ -53,6 +53,10 @@ struct ArtistView: View {
             .padding(.bottom, 40)
         }
         .task(id: id) { await load() }
+        // Spotify's limit lifted while this page said it couldn't load: load it once more.
+        .task(id: model.quotaLifts) {
+            if albumsProblem?.isQuotaMessage == true { await load() }
+        }
     }
 
     private func load() async {

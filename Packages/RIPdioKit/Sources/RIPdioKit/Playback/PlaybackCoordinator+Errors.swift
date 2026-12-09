@@ -118,6 +118,9 @@ public enum QuotaFeature: String, Sendable {
 }
 
 extension UserFacingError {
+    /// The message is about Spotify's daily limit (it clears when the limit lifts).
+    public var isQuotaMessage: Bool { message.contains("Spotify\u{2019}s daily limit") }
+
     /// "Spotify's daily limit for Liked Songs is used up until 3:40 PM. Playing music still works."
     /// The time carries a short date when it isn't today.
     public static func quotaBlocked(_ feature: QuotaFeature, until: Date, now: Date = Date()) -> UserFacingError {

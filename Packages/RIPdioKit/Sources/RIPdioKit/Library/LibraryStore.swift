@@ -359,6 +359,13 @@ public final class LibraryStore {
         let mark: (WholeReadResume) -> Void = { reached = $0 }
         do {
             if rows.isEmpty {
+                // An empty list that never completed obeys the once-a-day rule too: after a stamped
+                // failure it waits for tomorrow, as the log said (F46). A daily-limit stop is never
+                // stamped (`wholeReadStopped`), so it reads again as soon as the limit lifts.
+                if !complete, !fullReloadAllowed(list) {
+                    libraryLog.notice("\(list, privacy: .public) is empty; its whole read waits for tomorrow")
+                    return (nil, false)
+                }
                 wholeReadResume[list] = nil
                 let r = try await IncrementalSync.merge(
                     known: [], key: key, identity: identity,
@@ -441,6 +448,12 @@ public final class LibraryStore {
     /// whole read at every sync. A cancellation counts as neither.
     private func wholeReadStopped(_ list: String, _ error: Error) {
         guard !Self.isCancellation(error) else { return }
+        // Spotify's daily limit: no request goes out until it lifts, and the app retries then.
+        // Not a failed read, so neither flagged nor stamped.
+        if case SpotifyError.rateLimited(_, quotaExceeded: true) = error {
+            libraryLog.notice("\(list, privacy: .public) whole read waits for Spotify's daily limit to lift")
+            return
+        }
         let deterministic: Bool = if case SpotifyError.decoding = error { true } else { error is DecodingError }
         if deterministic || wholeReadFailed.contains(list) {
             fullReloadAt[list] = now()
