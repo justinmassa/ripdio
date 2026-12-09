@@ -120,7 +120,9 @@ extension AppModel {
             lazy: LazyResolver(resolver: resolver),
             library: snapshot,
             inputs: inputs,
-            requestGuard: requestGuard)
+            requestGuard: requestGuard,
+            // Not signed in: no AI batch is bought; the page shows the sign-in message.
+            spotifySignedIn: { !(keychain.get(.spotifyRefreshToken) ?? "").isEmpty })
         return DiscoveryModel(source: service, recommendations: feed, cache: cache,
                               recommendationInputs: inputs,
                               spotifyReady: { !(keychain.get(.spotifyClientID) ?? "").isEmpty })

@@ -93,13 +93,15 @@ struct FeedRig {
     var fileURL: URL { dir.appendingPathComponent("recommendations-feed.json") }
     var fakeAgent: FakeAgent { agent as! FakeAgent }
 
-    func feed(requestGuard: RAIdioRequestGuard? = nil) -> RecommendationFeed {
+    func feed(requestGuard: RAIdioRequestGuard? = nil,
+              spotifySignedIn: @escaping @Sendable () -> Bool = { true }) -> RecommendationFeed {
         let clock = clock, inputs = inputs, agent = agent, library = library, quota = quota
         return RecommendationFeed(
             fileURL: fileURL, taste: taste, agent: { agent }, cf: cf,
             lazy: LazyResolver(resolver: resolver, quotaBlockedUntil: { quota.value }, now: { clock.now }),
             library: { library.value }, inputs: { inputs.value },
-            requestGuard: requestGuard ?? self.requestGuard, now: { clock.now })
+            requestGuard: requestGuard ?? self.requestGuard, now: { clock.now },
+            spotifySignedIn: spotifySignedIn)
     }
 
     func cleanUp() { try? FileManager.default.removeItem(at: dir) }

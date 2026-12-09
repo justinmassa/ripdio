@@ -177,6 +177,8 @@ public enum RAIdioError: Error, Equatable, Sendable {
     case keyRejected, rateLimited
     case providerFailed(status: Int)
     case badResponse, network
+    /// Spotify isn't signed in: nothing could be found or played, so no AI request is sent.
+    case spotifyNotSignedIn
 }
 
 /// The HTTP providers. `makeRequest` builds the exact request (body included) that `complete`

@@ -10,14 +10,16 @@ extension AppModel {
 
     /// The account name and ID, remembered between launches so a failed /me (Spotify's daily
     /// limit, no connection) never shows "Not signed in" to someone who is signed in.
-    func refreshProfile() async {
+    func refreshProfile(_ known: SpotifyUser? = nil) async {
         let defaults = UserDefaults.standard
-        if let me = try? await api.me() {
+        var me = known
+        if me == nil { me = try? await api.me() }
+        if let me {
             userName = me.displayName ?? me.id
             userID = me.id
             defaults.set(userName, forKey: "profileName")
             defaults.set(me.id, forKey: "profileID")
-        } else if userName == nil, tokens.auth != nil {
+        } else if userName == nil, isSignedIn {
             userName = defaults.string(forKey: "profileName")
             userID = defaults.string(forKey: "profileID")
         }
@@ -26,8 +28,8 @@ extension AppModel {
     /// After a sign-in: a fresh profile and a fresh library load. The cached first load may have
     /// run (and failed) before there was a token, so it is replaced: a load still running is
     /// cancelled and waited for first, so two loads never write the library at once.
-    func reloadAfterSignIn() async {
-        await refreshProfile()
+    func reloadAfterSignIn(profile: SpotifyUser? = nil) async {
+        await refreshProfile(profile)
         if let old = libraryLoad {
             old.cancel()
             await old.value
@@ -70,7 +72,8 @@ extension AppModel {
     /// Syncs when Favorites or Playlists appears or the app comes forward, at most every 3 hours.
     /// A sync asks only for what changed, but each one still counts against Spotify's daily limit.
     func refreshLibraryIfStale() async {
-        guard isSpotifyConfigured || isPreview else { return }
+        // Signed out: a refresh could only fail into a "Sign in" strip at every activation.
+        guard (isSpotifyConfigured && isSignedIn) || isPreview else { return }
         restoreLibrary()
         await library.refreshIfStale(olderThan: .seconds(3 * 60 * 60))
         syncSidebarPlaylists()
@@ -90,6 +93,7 @@ extension AppModel {
     func signOut() {
         guard let auth = tokens.auth else { return }
         Task { await auth.signOut() }
+        isSignedIn = false
         forgetAccount()
     }
 

@@ -38,6 +38,9 @@ final class AppModel {
 
     /// False until a Spotify Client ID is in the Keychain.
     var isSpotifyConfigured: Bool
+    /// A Spotify sign-in is stored (a refresh token). False after Sign out or a new Client ID,
+    /// true after a sign-in; the toolbar's name, rAIdio and the AI recommendations read it.
+    var isSignedIn: Bool
     /// The setup wizard, shown over the window on first launch and from Settings.
     var showOnboarding = false
     /// The "Modern look" (glass toolbar). Persists in `Settings`; switching is live.
@@ -167,6 +170,7 @@ final class AppModel {
         self.tokens = tokens
         self.secrets = secrets
         self.isSpotifyConfigured = configured
+        self.isSignedIn = preview || (configured && secrets.has(.spotifyRefreshToken))
         self.isPreview = preview
         let cache = ArtCache()
         self.artCache = cache

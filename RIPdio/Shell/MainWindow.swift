@@ -140,6 +140,9 @@ struct RoutePlaceholder: View {
                 .foregroundStyle(Color.rdio(.textPrimary))
             if !model.isSpotifyConfigured {
                 SetUpSpotifyNote { model.showOnboarding = true }
+            } else if !model.isSignedIn {
+                SetUpSpotifyNote(text: "Sign in to Spotify first. RIPdio plays music through your Spotify account.",
+                                 button: "Sign in to Spotify") { model.navigate(.settings) }
             }
             Spacer()
         }
@@ -150,17 +153,19 @@ struct RoutePlaceholder: View {
     }
 }
 
-/// Shown when no Spotify Client ID is stored; opens the setup wizard.
+/// Shown when no Spotify Client ID is stored (opens the setup wizard), or when signed out.
 private struct SetUpSpotifyNote: View {
+    var text = "RIPdio plays music through your Spotify account."
+    var button = "Set up Spotify"
     let open: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
-            Text("RIPdio plays music through your Spotify account.")
+            Text(text)
                 .font(.system(size: 13))
                 .foregroundStyle(Color.rdio(.textSecondary))
             Button(action: open) {
-                Text("Set up Spotify")
+                Text(button)
                     .font(.system(size: 12))
                     .foregroundStyle(Color.rdio(.textPrimary))
                     .padding(.horizontal, 10)

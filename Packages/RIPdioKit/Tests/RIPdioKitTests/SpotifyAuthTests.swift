@@ -38,6 +38,9 @@ import Testing
         #expect(s.contains("code_challenge_method=S256"))
         #expect(s.contains("client_id=cid123"))
         #expect(s.contains("state=st8"))
+        // Spotify always shows its consent page, with "Not you?", so "Sign in again" can switch
+        // accounts instead of silently reusing the browser's (review: spotify-library 1).
+        #expect(s.contains("show_dialog=true"))
         #expect(s.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A43821%2Fcallback"))
         let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)!
         let scope = comps.queryItems!.first { $0.name == "scope" }!.value

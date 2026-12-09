@@ -79,6 +79,9 @@ public actor SpotifyAuth: SpotifyTokenProviding {
             ("code_challenge_method", "S256"),
             ("code_challenge", pkce.challenge),
             ("state", state),
+            // Always the consent page (with Spotify's "Not you?"), so signing in again can pick
+            // another account instead of silently reusing the one the browser is logged into.
+            ("show_dialog", "true"),
         ]
         return URL(string: Self.authorizeEndpoint + "?" + Self.formEncode(items))!
     }
@@ -176,5 +179,19 @@ public actor SpotifyAuth: SpotifyTokenProviding {
         items.map { k, v in
             "\(k)=\(v.addingPercentEncoding(withAllowedCharacters: unreserved) ?? v)"
         }.joined(separator: "&")
+    }
+}
+
+/// "Sign in again" while an account's library, queue and caches are loaded: whether they must be
+/// forgotten (`forgetAccount`) before the new sign-in loads anything.
+public enum SpotifyAccountSwitch {
+    /// - Parameters:
+    ///   - previousID: the account RIPdio held before the sign-in (nil: none).
+    ///   - signedInID: `/me`'s ID right after it (nil: `/me` failed, so it can't be told).
+    /// - Returns: true for another account, and for an unknown one after a previous account: its
+    ///   rows must never be saved under the old ID.
+    public static func mustForget(previousID: String?, signedInID: String?) -> Bool {
+        guard let previousID else { return false }
+        return signedInID != previousID
     }
 }

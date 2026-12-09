@@ -25,7 +25,9 @@ extension AppModel {
             // playback): the guard blocks any that reach a request without also coming from the
             // user, ListenBrainz or the model.
             spotifyNames: { corpus.names },
-            requestGuard: requestGuard)
+            requestGuard: requestGuard,
+            // Not signed in: no AI request (every Spotify lookup would fail).
+            spotifySignedIn: { !(keychain.get(.spotifyRefreshToken) ?? "").isEmpty })
         return RAIdioPanelModel(agent: agent, hasKey: {
             isAIProviderSetUp(settings: Settings()) { keychain.get($0) }
         })

@@ -126,6 +126,9 @@ public actor RecommendationFeed {
     private let inputs: @Sendable () -> RecommendationInputs
     private let requestGuard: RAIdioRequestGuard
     private let now: @Sendable () -> Date
+    /// False while Spotify isn't signed in: no batch is bought (the AI's picks could never be
+    /// found on Spotify), and load and more fail with the sign-in error.
+    private let spotifySignedIn: @Sendable () -> Bool
 
     private var state: RecommendationFeedState?
     /// Every raw AI pick, oldest first, at most 500. Sent back (the last 300) as "already suggested".
@@ -140,7 +143,9 @@ public actor RecommendationFeed {
     public init(fileURL: URL, taste: any TasteProviding, agent: @escaping @Sendable () -> (any AlbumRecommending)?,
                 cf: any CFRecommending, lazy: LazyResolver, library: @escaping @Sendable () async -> LibrarySnapshot,
                 inputs: @escaping @Sendable () -> RecommendationInputs, requestGuard: RAIdioRequestGuard,
-                now: @escaping @Sendable () -> Date = { Date() }) {
+                now: @escaping @Sendable () -> Date = { Date() },
+                spotifySignedIn: @escaping @Sendable () -> Bool = { true }) {
+        self.spotifySignedIn = spotifySignedIn
         self.fileURL = fileURL; self.taste = taste; self.agent = agent; self.cf = cf; self.lazy = lazy
         self.library = library; self.inputs = inputs; self.requestGuard = requestGuard; self.now = now
         let stored = (try? Data(contentsOf: fileURL)).flatMap { try? JSONDecoder().decode(Stored.self, from: $0) }
@@ -160,13 +165,15 @@ public actor RecommendationFeed {
     /// The current batch, or a new one when there is none, it is 24 hours old, the settings changed,
     /// it is used up with nothing shown (`isUsedUpEmpty`), or `force`. Resolves the first page of 20.
     public func load(force: Bool) async throws -> RecommendationFeedState {
-        try await coalesced { feed in try await feed.performLoad(force: force) }
+        guard spotifySignedIn() else { throw SpotifyAuthError.notSignedIn }
+        return try await coalesced { feed in try await feed.performLoad(force: force) }
     }
 
     /// The next 20; when none are waiting, the next batch (AI with the exclusion list, or the next
     /// ListenBrainz page).
     public func more() async throws -> RecommendationFeedState {
-        try await coalesced { feed in try await feed.performMore() }
+        guard spotifySignedIn() else { throw SpotifyAuthError.notSignedIn }
+        return try await coalesced { feed in try await feed.performMore() }
     }
 
     /// Sign-out: forget the batch and the history.

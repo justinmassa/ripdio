@@ -149,6 +149,7 @@ final class RAIdioPanelModel {
         case .network: ("Couldn\u{2019}t reach your AI provider. Check your connection.", false)
         case .providerFailed, .badResponse: ("Your AI provider couldn\u{2019}t answer. Try again.", false)
         case .nothingToSave: ("Make a playlist first.", false)
+        case .spotifyNotSignedIn: ("Sign in to Spotify first. rAIdio finds and plays its songs there.", true)
         }
     }
 }

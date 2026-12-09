@@ -66,6 +66,8 @@ public actor RAIdioAgent {
     private let resolver: any RAIdioTrackResolving
     private let playlists: any RAIdioPlaylistWriting
     private let spotifyNames: @Sendable () async -> Set<String>
+    /// False while Spotify isn't signed in: every request stops before the AI is asked.
+    private let spotifySignedIn: @Sendable () -> Bool
     /// One guard per session: Spotify names seen and allowed text accumulate.
     public nonisolated let requestGuard: RAIdioRequestGuard
 
@@ -81,7 +83,8 @@ public actor RAIdioAgent {
                 resolver: any RAIdioTrackResolving,
                 playlists: any RAIdioPlaylistWriting,
                 spotifyNames: @escaping @Sendable () async -> Set<String>,
-                requestGuard: RAIdioRequestGuard) {
+                requestGuard: RAIdioRequestGuard,
+                spotifySignedIn: @escaping @Sendable () -> Bool = { true }) {
         self.makeProvider = makeProvider
         self.listenBrainz = listenBrainz
         self.listenBrainzUsername = listenBrainzUsername
@@ -90,12 +93,15 @@ public actor RAIdioAgent {
         self.playlists = playlists
         self.spotifyNames = spotifyNames
         self.requestGuard = requestGuard
+        self.spotifySignedIn = spotifySignedIn
     }
 
     static func pickCount(for target: Int) -> Int { Int((Double(target) * 1.3).rounded(.up)) }
 
     /// Starts a new playlist from the user's description.
     public func propose(prompt: String, targetCount: Int = 25) async throws -> RAIdioResult {
+        // Without Spotify every song lookup fails: a paid AI request would buy nothing.
+        guard spotifySignedIn() else { throw RAIdioError.spotifyNotSignedIn }
         let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let target = max(1, targetCount)
         // A new conversation, committed only if it succeeds: a failed propose keeps the last one.
@@ -107,6 +113,7 @@ public actor RAIdioAgent {
 
     /// Asks for a new version of the whole list ("more like this, less like that").
     public func refine(_ instruction: String) async throws -> RAIdioResult {
+        guard spotifySignedIn() else { throw RAIdioError.spotifyNotSignedIn }
         let instruction = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !history.isEmpty else { return try await propose(prompt: instruction, targetCount: targetCount) }
         return try await run(RAIdioPrompts.refine(instruction, count: Self.pickCount(for: targetCount)),

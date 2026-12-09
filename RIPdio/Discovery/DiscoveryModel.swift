@@ -371,6 +371,7 @@ final class DiscoveryModel {
         case .network: return retry("Couldn\u{2019}t reach your AI provider. Check your connection.")
         case .noMatches: return retry("Your AI had no new albums this time. Try again.")
         case .spotifyBusy: return retry("Spotify is busy. Try again in a moment.")
+        case .spotifyNotSignedIn: return UserFacingError(SpotifyAuthError.notSignedIn)
         case .blockedSpotifyData, .tooManySteps, .providerFailed, .badResponse, .nothingToSave:
             return retry("Your AI provider couldn\u{2019}t answer. Try again.")
         }

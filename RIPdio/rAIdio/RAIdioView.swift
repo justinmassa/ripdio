@@ -7,8 +7,9 @@ struct RAIdioView: View {
     let model: AppModel
 
     var body: some View {
-        // Without Spotify nothing can be found or played, so no AI request is worth paying for.
-        if !model.isSpotifyConfigured {
+        // Without Spotify (no Client ID, or signed out) nothing can be found or played, so no AI
+        // request is worth paying for.
+        if !model.isSpotifyConfigured || !model.isSignedIn {
             RoutePlaceholder(model: model)
         } else {
             panelBody

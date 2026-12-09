@@ -81,11 +81,11 @@ struct ShellToolbar: View {
         Menu {
             Button("Settings") { model.navigate(.settings) }
             Button("Sign out") { model.signOut() }
-                .disabled(model.userName == nil && model.tokens.auth == nil)
+                .disabled(!model.isSignedIn && model.userName == nil)
         } label: {
             HStack(spacing: 8) {
                 // Signed in but the name not loaded yet (Spotify's daily limit, no connection).
-                Text(model.userName ?? (model.tokens.auth != nil ? "Spotify" : "Not signed in"))
+                Text(model.userName ?? (model.isSignedIn ? "Spotify" : "Not signed in"))
                     .font(.system(size: 13))
                     .foregroundStyle(Color.rdio(.textSecondary))
                 ShellColor.controlBorder.frame(width: 1, height: 16)

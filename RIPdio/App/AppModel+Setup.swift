@@ -95,6 +95,7 @@ extension AppModel {
         guard id != spotifyClientID else { return }
         secrets.remove(.spotifyRefreshToken)
         tokens.auth = nil
+        isSignedIn = false
         // The old app's sign-in is gone, and with it the account's library.
         forgetAccount()
         guard !id.isEmpty else {
@@ -111,17 +112,28 @@ extension AppModel {
 
     /// Opens Spotify's sign-in page in the browser and waits for the redirect. Cancel the calling
     /// task to stop waiting (the loopback listener closes).
+    ///
+    /// Spotify always shows its consent page (`show_dialog`), so this can sign in as another
+    /// account. When the account differs from the one loaded (or `/me` can't say which it is),
+    /// the old account's library, queue and caches are forgotten before anything loads, so the two
+    /// never mix (`SpotifyAccountSwitch`).
     func signInToSpotify() async throws {
         guard let auth = tokens.auth else { throw SpotifyAuthError.notSignedIn }
+        let previousID = userID ?? UserDefaults.standard.string(forKey: "profileID")
         try await auth.signIn()
-        spotifyDidConnect()
+        let me = try? await api.me()
+        if SpotifyAccountSwitch.mustForget(previousID: previousID, signedInID: me?.id) {
+            forgetAccount()
+        }
+        isSignedIn = true
+        spotifyDidConnect(profile: me)
     }
 
     /// Runs what `start()` skipped when there was no Client ID: polling, profile, library, discovery.
-    func spotifyDidConnect() {
+    func spotifyDidConnect(profile: SpotifyUser? = nil) {
         coordinator.start()
         Task {
-            await reloadAfterSignIn()
+            await reloadAfterSignIn(profile: profile)
             discovery.retry()
         }
     }
