@@ -192,7 +192,8 @@ final class DiscoveryModel {
     func loadNewReleases(prepare: @escaping @MainActor @Sendable () async -> Void = {}) async {
         await load(DiscoveryCache.Key.newReleases, ttl: TTL.newReleases, label: "New Releases", prepare: prepare,
                    apply: { fresh in
-                       let merged = fresh.keepingFailed(from: self.newReleases)
+                       // Cleaned here too: a copy cached before the duplicate rule paints clean (F26).
+                       let merged = fresh.cleaned().keepingFailed(from: self.newReleases)
                        if !merged.isEmpty || self.newReleases.isEmpty { self.newReleases = merged }
                    },
                    persist: { self.cache.store($0, key: DiscoveryCache.Key.newReleases) },

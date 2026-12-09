@@ -31,14 +31,14 @@ public actor SpotifyNewReleases {
         self.now = now
     }
 
-    /// Up to 60 new albums (album type "album" only), best first. Refreshes at most once a day; the last complete list is
+    /// Up to 60 new albums (album type "album" only, no compilations, each release once), best first. Refreshes at most once a day; the last complete list is
     /// kept on disk. A later page failing gives `DiscoveryError.partial` (shown, not cached); the
     /// first page failing is a network error; cancellation is passed on and nothing is cached.
     public func albums() async throws -> [Album] {
         if let data = try? Data(contentsOf: listURL),
            let cached = try? JSONDecoder().decode(ListCache.self, from: data),
            now().timeIntervalSince(cached.storedAt) < Self.listTTL {
-            return cached.albums.filter(Self.isAlbum)
+            return NewReleaseFilter.clean(cached.albums)
         }
         var found: [Album] = []
         var seen = Set<String>()
@@ -60,7 +60,8 @@ public actor SpotifyNewReleases {
             if items.isEmpty || result.albums?.next == nil { break }
         }
         if Task.isCancelled { throw CancellationError() }
-        let kept = Array(await rank(found).prefix(Self.keep))
+        // One card per release, no compilations (F26), before ranking and the cap.
+        let kept = Array(await rank(NewReleaseFilter.clean(found)).prefix(Self.keep))
         if Task.isCancelled { throw CancellationError() }
         if failed { throw DiscoveryError.partial(kept) }
         if !kept.isEmpty, let data = try? JSONEncoder().encode(ListCache(storedAt: now(), albums: kept)) {

@@ -169,7 +169,7 @@ public actor DiscoveryService {
 
     private static func recent(_ pages: [[Album]], since: Date, now: Date) -> [Album] {
         var albumIDs = Set<String>()
-        return pages.joined()
+        let dated = pages.joined()
             .compactMap { a -> (Album, Date)? in
                 guard SpotifyNewReleases.isAlbum(a), let d = DayDate.parse(a.releaseDate), d >= since, d <= now
                 else { return nil }
@@ -178,6 +178,7 @@ public actor DiscoveryService {
             .sorted { $0.1 > $1.1 }
             .map(\.0)
             .filter { albumIDs.insert($0.id).inserted }
+        return NewReleaseFilter.clean(dated)
     }
 
     private enum FetchResult: Sendable { case found([Album]), failed, skipped }
@@ -247,8 +248,9 @@ public actor DiscoveryService {
         if failed.count == 3, let firstError { throw firstError }
         var seen = Set(mine.map(\.id))
         let weekOnly = week.filter { seen.insert($0.id).inserted }
+        // Each release once across the sections, by artist and title too (F26).
         var sections = NewReleaseSections(fromYourArtists: mine, outThisWeek: weekOnly,
-                                          popular: popular.filter { seen.insert($0.id).inserted })
+                                          popular: popular.filter { seen.insert($0.id).inserted }).cleaned()
         sections.failed = failed
         return sections
     }
