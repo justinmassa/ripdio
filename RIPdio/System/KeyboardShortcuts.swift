@@ -78,8 +78,12 @@ final class KeyboardShortcuts {
 /// Menu items for the same actions, so they're discoverable from the menu bar.
 struct ShellCommands: Commands {
     let model: AppModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        // The menu bar's openWindow outlives every window: the model's last way to open the big
+        // window when none exists (F45).
+        let _ = model.registerCommandsOpenWindow(openWindow)
         // Single window: a File menu with Close (Cmd-W) only, never New Window. On current macOS a
         // lone `Window` scene gets no File menu at all, so the group is filled explicitly.
         CommandGroup(replacing: .newItem) {
@@ -88,6 +92,9 @@ struct ShellCommands: Commands {
                 // The strip hides its standard close button, so closing it is the mode switch.
                 if let window, window === model.miniWindow {
                     model.exitMiniPlayer()
+                } else if let window, window === model.mainWindow {
+                    // Hidden, not closed: RIPdio and the music keep going (F58).
+                    model.closeMainWindow()
                 } else {
                     window?.performClose(nil)
                 }
@@ -98,7 +105,7 @@ struct ShellCommands: Commands {
         CommandGroup(replacing: .appSettings) {
             Button("Settings\u{2026}") {
                 guard !model.showOnboarding else { return }
-                model.exitMiniPlayer()
+                model.showMainWindow()
                 model.navigate(.settings)
             }
                 .keyboardShortcut(",", modifiers: .command)
@@ -107,7 +114,7 @@ struct ShellCommands: Commands {
         CommandGroup(after: .appInfo) {
             Button("How RIPdio works") {
                 guard !model.showOnboarding else { return }
-                model.exitMiniPlayer()
+                model.showMainWindow()
                 model.navigate(.howItWorks)
             }
                 .disabled(model.showOnboarding)

@@ -41,13 +41,20 @@ final class RIPdioAppDelegate: NSObject, NSApplicationDelegate {
         model?.handleReopen() ?? true
     }
 
+    /// The big window's view says the same; this one runs even when that window is gone.
+    func applicationWillTerminate(_ notification: Notification) {
+        model?.willTerminate()
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Windows closing from here on are the quit, not the person leaving mini mode.
         model?.prepareForQuit()
         return .terminateNow
     }
 
-    /// One window, as before the strip existed: closing the big window quits RIPdio. In mini mode
-    /// the big window is only hidden, and leaving mini mode shows it before the strip closes.
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// A player keeps running with no window (QA checklist "Cmd-W", F58): Cmd-W and the close
+    /// button only hide the big window, and the Dock icon brings it back (`handleReopen`).
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        MiniPlayerModeRules.terminatesAfterLastWindowClosed
+    }
 }

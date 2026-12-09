@@ -130,6 +130,14 @@ final class AppModel {
     /// apart so a window can always be opened from a view that is still alive.
     @ObservationIgnored private var mainOpenWindow: OpenWindowAction?
     @ObservationIgnored private var stripOpenWindow: OpenWindowAction?
+    /// The menu bar's `openWindow`, handed over when the commands are built: it exists even when
+    /// no window does, so a launch that showed nothing can still open the big window (F45).
+    @ObservationIgnored private var commandsOpenWindow: OpenWindowAction?
+    /// The big window's close button hides it instead of closing it (F58).
+    @ObservationIgnored private lazy var closeTarget = MainWindowCloseTarget(model: self)
+    /// The launch check found nothing on screen and couldn't fix it yet: try again when RIPdio
+    /// becomes active (a background launch makes no window until then).
+    @ObservationIgnored private var launchRepairPending = false
     /// The big window is being opened to leave mini mode (or to replace a stray strip).
     @ObservationIgnored private var mainOpenRequestedAt: Date?
     /// The next strip to appear comes up without becoming key (the launch restore).
@@ -144,6 +152,7 @@ final class AppModel {
     @ObservationIgnored private var appObservers: [NSObjectProtocol] = []
     /// Set when the app starts quitting: windows closing after that don't change the mode.
     @ObservationIgnored var isTerminating = false
+    @ObservationIgnored private var willTerminateRan = false
 
     init(api: SpotifyAPI, catalog: (any CatalogAPI)? = nil, engine: any PlaybackEngine,
                  coordinator: PlaybackCoordinator, tokens: SpotifyTokenSwitch, secrets: SecretStore,
@@ -289,6 +298,7 @@ final class AppModel {
             center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    self.recheckLaunchIfPending()
                     Task { await self.refreshLibraryIfStale() }
                 }
             },
@@ -324,7 +334,11 @@ final class AppModel {
         }
     }
 
+    /// Runs once per quit: from the big window's view and from the app delegate, since the window
+    /// may be gone (a full-screen window closed with Cmd-W) while RIPdio keeps running.
     func willTerminate() {
+        guard !willTerminateRan else { return }
+        willTerminateRan = true
         isTerminating = true
         coordinator.flush()
         // Spotify runs hidden: a song RIPdio started mustn't keep playing after RIPdio is gone.
@@ -338,7 +352,45 @@ final class AppModel {
     var openWindowAction: OpenWindowAction? {
         if mainWindow != nil, let mainOpenWindow { return mainOpenWindow }
         if miniWindow != nil || strayStrip != nil, let stripOpenWindow { return stripOpenWindow }
-        return mainOpenWindow ?? stripOpenWindow
+        return mainOpenWindow ?? stripOpenWindow ?? commandsOpenWindow
+    }
+
+    /// The menu bar hands over its `openWindow` (`ShellCommands`).
+    func registerCommandsOpenWindow(_ openWindow: OpenWindowAction) {
+        commandsOpenWindow = openWindow
+    }
+
+    /// Brings the big window up from anywhere: leaves mini mode, shows it after Cmd-W hid it, or
+    /// opens it when there is none.
+    func showMainWindow() {
+        if isMiniPlayer { exitMiniPlayer(); return }
+        guard let mainWindow else { requestMainWindow(reason: "show"); return }
+        if mainWindow.isMiniaturized { mainWindow.deminiaturize(nil) }
+        mainWindow.alphaValue = 1
+        mainWindow.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
+    /// Cmd-W or the close button on the big window: it is hidden, not closed, so RIPdio keeps
+    /// running, the music keeps playing and the Dock icon brings it back on the same page (F58).
+    /// A full-screen window really closes (`MiniPlayerModeRules.closeMain`).
+    func closeMainWindow() {
+        guard let window = mainWindow else { return }
+        switch MiniPlayerModeRules.closeMain(isFullScreen: window.styleMask.contains(.fullScreen)) {
+        case .hide:
+            miniLog.info("big window hidden (Cmd-W)")
+            window.orderOut(nil)
+        case .close:
+            window.close()
+        }
+    }
+
+    /// Points the close button at `closeMainWindow`. Applied again whenever the window shows, in
+    /// case SwiftUI rebuilt its title bar.
+    private func interceptCloseButton(_ window: NSWindow) {
+        guard let button = window.standardWindowButton(.closeButton) else { return }
+        button.target = closeTarget
+        button.action = #selector(MainWindowCloseTarget.closeMainWindow(_:))
     }
 
     /// The big window's view appeared and hands over its `openWindow`.
@@ -460,10 +512,14 @@ final class AppModel {
         let names: [Notification.Name] = [NSWindow.didBecomeKeyNotification,
                                           NSWindow.didChangeOcclusionStateNotification]
         mainObservers = names.map { name in
-            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.mainWindowShowed() }
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self, weak window] _ in
+                MainActor.assumeIsolated {
+                    if let window { self?.interceptCloseButton(window) }
+                    self?.mainWindowShowed()
+                }
             }
         }
+        interceptCloseButton(window)
         mainObservers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                                                                     object: window, queue: .main) { [weak self, weak window] _ in
             MainActor.assumeIsolated {
@@ -557,8 +613,15 @@ final class AppModel {
     /// Dock icon clicked while in mini mode: show the strip, not the big window. Returns whether
     /// AppKit should go on with its usual reopen.
     func handleReopen() -> Bool {
-        guard isMiniPlayer else { return true }
-        showMiniWindow(activating: true)
+        let step = MiniPlayerModeRules.reopen(isMini: isMiniPlayer, hasMainWindow: mainWindow != nil,
+                                              canOpenWindow: openWindowAction != nil)
+        miniLog.info("reopen: \(String(describing: step))")
+        switch step {
+        case .showStrip: showMiniWindow(activating: true)
+        case .showMain: showMainWindow()
+        case .openMain: requestMainWindow(reason: "reopen")
+        case .systemDefault: return true
+        }
         return false
     }
 
@@ -566,7 +629,9 @@ final class AppModel {
     /// transparent) so macOS remembers it as open and brings it back at the next launch.
     func prepareForQuit() {
         isTerminating = true
-        guard isMiniPlayer, let mainWindow, !mainWindow.isVisible else { return }
+        guard MiniPlayerModeRules.keepForRestore(hasMainWindow: mainWindow != nil,
+                                                 mainVisible: mainWindow?.isVisible ?? false),
+              let mainWindow else { return }
         mainWindow.alphaValue = 0
         mainWindow.orderBack(nil)
     }
@@ -578,6 +643,7 @@ final class AppModel {
         let repair = MiniPlayerModeRules.launchRepair(isMini: isMiniPlayer, mainShowing: mainShowing,
                                                       stripShowing: stripShowing, hasMainWindow: mainWindow != nil,
                                                       canOpenWindow: openWindowAction != nil)
+        launchRepairPending = false
         guard repair != .none else { return }
         miniLog.error("nothing on screen after launch: \(String(describing: repair))")
         switch repair {
@@ -588,9 +654,21 @@ final class AppModel {
             isMiniPlayer = false
             mainWindow.alphaValue = 1
             mainWindow.makeKeyAndOrderFront(nil)
+            NSApp.activate()
         case .openMain: requestMainWindow(reason: "launch")
-        case .menuFallback: openMainFromWindowMenu()
+        case .menuFallback:
+            // A background launch makes no window until RIPdio is active (F45): activate, and look
+            // again once it is.
+            launchRepairPending = true
+            NSApp.activate()
+            openMainFromWindowMenu()
         }
+    }
+
+    /// RIPdio became active: if the launch check is still waiting for a window, run it again.
+    func recheckLaunchIfPending() {
+        guard launchRepairPending else { return }
+        checkSomethingShows()
     }
 
     // MARK: - Navigation
@@ -624,13 +702,15 @@ final class AppModel {
         guard !showOnboarding else { return }
         // From the mini player: back to the big window, showing now playing.
         if isMiniPlayer { exitMiniPlayer(); showNowPlaying = true; return }
+        // From the menu bar with the big window hidden (Cmd-W): bring it back showing now playing.
+        if mainWindow?.isVisible != true { showMainWindow(); showNowPlaying = true; return }
         showNowPlaying.toggle()
     }
 
     /// Cmd-F. Does nothing while the setup wizard covers the window.
     func focusSearch() {
         guard !showOnboarding else { return }
-        exitMiniPlayer()
+        showMainWindow()
         searchFocusRequest += 1
     }
     func dismissSearch() {
@@ -733,5 +813,19 @@ final class AppModel {
     static func blurKey(_ album: AlbumRef) -> String {
         if !album.id.isEmpty { return album.id }
         return album.images.first?.url ?? album.name
+    }
+}
+
+/// The big window's close button target: hides the window instead of closing it (F58).
+@MainActor
+final class MainWindowCloseTarget: NSObject {
+    private weak var model: AppModel?
+
+    init(model: AppModel) {
+        self.model = model
+    }
+
+    @objc func closeMainWindow(_ sender: Any?) {
+        model?.closeMainWindow()
     }
 }

@@ -55,4 +55,47 @@ public enum MiniPlayerModeRules {
         if hasMainWindow { return .showMain }
         return canOpenWindow ? .openMain : .menuFallback
     }
+
+    // MARK: Closing and reopening the big window (F58, F45)
+
+    /// RIPdio is a player: closing its window never quits it (QA checklist "Cmd-W"). The music
+    /// keeps playing and the Dock icon brings the window back.
+    public static let terminatesAfterLastWindowClosed = false
+
+    /// What Cmd-W or the close button does to the big window.
+    public enum CloseStep: Equatable, Sendable {
+        /// Hide it (ordered out, still alive): it comes back on the same page.
+        case hide
+        /// Let it close: a full-screen window ordered out would leave an empty Space behind.
+        case close
+    }
+
+    public static func closeMain(isFullScreen: Bool) -> CloseStep {
+        isFullScreen ? .close : .hide
+    }
+
+    /// The Dock icon was clicked.
+    public enum ReopenStep: Equatable, Sendable {
+        /// Mini mode: show the strip.
+        case showStrip
+        /// Show the big window, hidden or not.
+        case showMain
+        /// No big window: open one.
+        case openMain
+        /// No big window and nothing of RIPdio's can open one: let AppKit's own reopen run.
+        case systemDefault
+    }
+
+    public static func reopen(isMini: Bool, hasMainWindow: Bool, canOpenWindow: Bool) -> ReopenStep {
+        if isMini { return .showStrip }
+        if hasMainWindow { return .showMain }
+        return canOpenWindow ? .openMain : .systemDefault
+    }
+
+    /// Quitting with the big window hidden (mini mode, or closed with Cmd-W): it is put back in the
+    /// window list, still transparent, so macOS remembers it as open and the next launch shows a
+    /// window (F45).
+    public static func keepForRestore(hasMainWindow: Bool, mainVisible: Bool) -> Bool {
+        hasMainWindow && !mainVisible
+    }
 }

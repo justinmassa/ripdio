@@ -53,4 +53,30 @@ import Testing
         #expect(R.launchRepair(isMini: false, mainShowing: false, stripShowing: false,
                                hasMainWindow: false, canOpenWindow: false) == .menuFallback)
     }
+
+    // F58: Cmd-W hides the big window and RIPdio keeps running; the Dock icon brings it back.
+
+    @Test func closingTheBigWindowHidesItAndKeepsRIPdioRunning() {
+        #expect(R.closeMain(isFullScreen: false) == .hide)
+        // A full-screen window really closes (hiding it would leave an empty Space); the Dock
+        // icon then opens a new one.
+        #expect(R.closeMain(isFullScreen: true) == .close)
+        #expect(R.terminatesAfterLastWindowClosed == false)
+    }
+
+    @Test func theDockIconBringsBackWhatWasThere() {
+        #expect(R.reopen(isMini: true, hasMainWindow: true, canOpenWindow: true) == .showStrip)
+        #expect(R.reopen(isMini: false, hasMainWindow: true, canOpenWindow: true) == .showMain)
+        #expect(R.reopen(isMini: false, hasMainWindow: true, canOpenWindow: false) == .showMain)
+        #expect(R.reopen(isMini: false, hasMainWindow: false, canOpenWindow: true) == .openMain)
+        // Nothing of RIPdio's can open it: AppKit's own reopen runs (SwiftUI opens its window).
+        #expect(R.reopen(isMini: false, hasMainWindow: false, canOpenWindow: false) == .systemDefault)
+    }
+
+    @Test func aHiddenBigWindowIsKeptForTheNextLaunch() {
+        // Mini mode, or closed with Cmd-W: put back in the window list so macOS reopens it (F45).
+        #expect(R.keepForRestore(hasMainWindow: true, mainVisible: false))
+        #expect(!R.keepForRestore(hasMainWindow: true, mainVisible: true))
+        #expect(!R.keepForRestore(hasMainWindow: false, mainVisible: false))
+    }
 }
