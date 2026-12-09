@@ -48,8 +48,12 @@ public final class PlaybackCoordinator {
 
     /// URI RIPdio last asked Spotify to play. Nil until RIPdio plays something.
     @ObservationIgnored var sentURI: String?
-    /// The user picked something else in the Spotify app; leave the queue alone until they act here.
-    @ObservationIgnored var suspended = false
+    /// The user picked something else in the Spotify app; leave the queue alone until they act
+    /// here. Observed: the main window shows a strip while it is set (`isFollowingSpotify`).
+    var suspended = false
+    /// Where the queue's song was when the user took over in Spotify: "Back to my queue" plays it
+    /// again from there.
+    @ObservationIgnored var suspendedAtMs = 0
     /// A whole Spotify playlist is playing, Spotify choosing the songs (`playContext`); the
     /// transport goes to Spotify and RIPdio's own queue waits.
     public internal(set) var contextURI: String?
@@ -323,6 +327,20 @@ public final class PlaybackCoordinator {
         }
     }
 
+    /// The user picked something else in the Spotify app (or its keyboard keys, or a crossfade
+    /// read as one), so RIPdio mirrors Spotify and its queue waits. Not set for a whole playlist
+    /// RIPdio asked Spotify to play. The main window offers "Back to my queue".
+    public var isFollowingSpotify: Bool { suspended && contextURI == nil }
+
+    /// "Back to my queue": plays the queue's song Spotify took over from, from where it was, and
+    /// RIPdio drives again. The same path as Play and Next (`userActed`, then `playCurrent`).
+    public func backToQueue() {
+        guard isFollowingSpotify else { return }
+        let start = suspendedAtMs
+        userActed()
+        runAction { await $0.playCurrent(startMs: start) }
+    }
+
     private func runAction(_ body: @escaping @MainActor (PlaybackCoordinator) async -> Void) {
         _ = enqueue(body)
     }
@@ -385,6 +403,7 @@ public final class PlaybackCoordinator {
         lastError = nil
         sentURI = nil
         suspended = false
+        suspendedAtMs = 0
         stopped = false
         awaitingSentURI = false
         transferring = false

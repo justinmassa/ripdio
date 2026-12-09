@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import RIPdioKit
 
-/// The whole window: toolbar row, sidebar and content, remote bar, player bar.
+/// The whole window: toolbar row, sidebar and content, remote (or following-Spotify) bar, player bar.
 struct MainWindow: View {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
@@ -35,6 +35,8 @@ struct MainWindow: View {
             }
             if case .remote(let device) = model.coordinator.mode {
                 RemoteBar(deviceName: device) { model.coordinator.playHereInstead() }
+            } else if model.coordinator.isFollowingSpotify {
+                FollowingSpotifyBar { model.coordinator.backToQueue() }
             }
             PlayerBar(model: model)
         }

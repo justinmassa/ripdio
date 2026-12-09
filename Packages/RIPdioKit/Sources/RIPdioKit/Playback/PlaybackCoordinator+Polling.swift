@@ -212,7 +212,12 @@ extension PlaybackCoordinator {
             // A different track appeared. Natural end (Spotify Autoplay, or its own next) if our
             // track was at its end on the last poll; otherwise the user took over in Spotify.
             reflect(state)
-            if atEnd { await advanceAndPlay() } else { suspended = true }
+            if atEnd {
+                await advanceAndPlay()
+            } else {
+                suspendedAtMs = lastProgress
+                suspended = true
+            }
             return
         }
         if atEnd && restarted(progress) {
