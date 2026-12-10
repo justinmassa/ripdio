@@ -114,19 +114,58 @@ extension AppModel {
     /// task to stop waiting (the loopback listener closes).
     ///
     /// Spotify always shows its consent page (`show_dialog`), so this can sign in as another
-    /// account. When the account differs from the one loaded (or `/me` can't say which it is),
-    /// the old account's library, queue and caches are forgotten before anything loads, so the two
-    /// never mix (`SpotifyAccountSwitch`).
+    /// account. When the account differs from the one loaded, the old account's library, queue and
+    /// caches are forgotten before anything loads, so the two never mix (`SpotifyAccountSwitch`).
+    /// When `/me` can't say which account it is, nothing is forgotten and nothing loads or saves
+    /// until a `/me` answers (`confirmAccountIfPending`, when RIPdio comes forward, at launch and
+    /// when a daily-limit block ends).
     func signInToSpotify() async throws {
         guard let auth = tokens.auth else { throw SpotifyAuthError.notSignedIn }
         let previousID = userID ?? UserDefaults.standard.string(forKey: "profileID")
         try await auth.signIn()
         let me = try? await api.me()
-        if SpotifyAccountSwitch.mustForget(previousID: previousID, signedInID: me?.id) {
-            forgetAccount()
+        switch SpotifyAccountSwitch.decide(previousID: previousID, signedInID: me?.id) {
+        case .forget: forgetAccount()
+        case .keep: break
+        case .unconfirmed:
+            UserDefaults.standard.set(previousID, forKey: Self.unconfirmedAccountKey)
+            isSignedIn = true
+            library.loadError = Self.unconfirmedAccountMessage
+            // Playing keeps working (local reads); a queue found to be another account's is
+            // forgotten once `/me` answers.
+            coordinator.start()
+            return
         }
         isSignedIn = true
         spotifyDidConnect(profile: me)
+    }
+
+    /// The account RIPdio held before a sign-in whose account `/me` couldn't name yet.
+    static let unconfirmedAccountKey = "accountUnconfirmedPrevious"
+    static let unconfirmedAccountMessage = UserFacingError(
+        message: "Signed in, but Spotify didn\u{2019}t say which account yet. RIPdio loads your library once it does.")
+
+    /// A sign-in is waiting for `/me` to say which account it is: nothing loads or saves for it.
+    var accountUnconfirmed: Bool {
+        !isPreview && UserDefaults.standard.string(forKey: Self.unconfirmedAccountKey) != nil
+    }
+
+    /// Asks `/me` again for a sign-in it couldn't name (second review library I3); one at a time.
+    /// Once it answers: another account is forgotten first, then everything loads as after any
+    /// sign-in. Still no answer: nothing changes until the next try.
+    func confirmAccountIfPending() async {
+        guard accountUnconfirmed, accountCheck == nil else { return }
+        let check = Task {
+            defer { accountCheck = nil }
+            guard let previous = UserDefaults.standard.string(forKey: Self.unconfirmedAccountKey),
+                  let me = try? await api.me() else { return }
+            UserDefaults.standard.removeObject(forKey: Self.unconfirmedAccountKey)
+            if SpotifyAccountSwitch.decide(previousID: previous, signedInID: me.id) == .forget { forgetAccount() }
+            if library.loadError == Self.unconfirmedAccountMessage { library.loadError = nil }
+            spotifyDidConnect(profile: me)
+        }
+        accountCheck = check
+        await check.value
     }
 
     /// Runs what `start()` skipped when there was no Client ID: polling, profile, library, discovery.

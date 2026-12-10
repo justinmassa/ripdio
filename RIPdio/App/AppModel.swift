@@ -116,6 +116,8 @@ final class AppModel {
     /// The first library load; discovery waits on it so saved albums and followed artists are known.
     @ObservationIgnored var libraryLoad: Task<Void, Never>?
     @ObservationIgnored var stationTask: Task<Void, Never>?
+    /// The `/me` call naming a sign-in it couldn't name before (`confirmAccountIfPending`).
+    @ObservationIgnored var accountCheck: Task<Void, Never>?
     /// A timer to the end of Spotify's current daily-limit block (no polling).
     @ObservationIgnored private var quotaWatcher: QuotaLiftWatcher?
     @ObservationIgnored private let miniStore = MiniPlayerModeStore(defaults: .standard)
@@ -289,6 +291,13 @@ final class AppModel {
         // Without a Client ID, or signed out (a Client ID but no sign-in), there is nothing to
         // poll; signing in starts it (`spotifyDidConnect`).
         guard isSpotifyConfigured, secrets.has(.spotifyRefreshToken) else { return }
+        // A sign-in `/me` couldn't name before the last quit: name it first (library I3).
+        if accountUnconfirmed {
+            library.loadError = Self.unconfirmedAccountMessage
+            coordinator.start()
+            Task { await confirmAccountIfPending() }
+            return
+        }
         coordinator.start()
         Task { await loadProfile() }
     }
@@ -301,7 +310,10 @@ final class AppModel {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.recheckLaunchIfPending()
-                    Task { await self.refreshLibraryIfStale() }
+                    Task {
+                        await self.confirmAccountIfPending()
+                        await self.refreshLibraryIfStale()
+                    }
                 }
             },
             // A new block: set (or move up) the timer to its end.
@@ -331,6 +343,7 @@ final class AppModel {
         quotaLifts += 1
         guard isSpotifyConfigured, isSignedIn else { return }
         Task {
+            await confirmAccountIfPending()
             if libraryWaited { await refreshLibrary() }
             if discoveryWaited { discovery.retry() }
             // After the library: "New from your artists" reads its artists (F76).

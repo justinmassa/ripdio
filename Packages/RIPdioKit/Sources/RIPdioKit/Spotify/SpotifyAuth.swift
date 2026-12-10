@@ -188,10 +188,24 @@ public enum SpotifyAccountSwitch {
     /// - Parameters:
     ///   - previousID: the account RIPdio held before the sign-in (nil: none).
     ///   - signedInID: `/me`'s ID right after it (nil: `/me` failed, so it can't be told).
-    /// - Returns: true for another account, and for an unknown one after a previous account: its
-    ///   rows must never be saved under the old ID.
+    /// - Returns: true only for another account. An unknown one is `decide`'s `.unconfirmed`.
     public static func mustForget(previousID: String?, signedInID: String?) -> Bool {
-        guard let previousID else { return false }
-        return signedInID != previousID
+        decide(previousID: previousID, signedInID: signedInID) == .forget
+    }
+
+    public enum Decision: Sendable, Equatable {
+        /// The same account, or a first sign-in: keep everything and load.
+        case keep
+        /// Another account: forget the old one's library, queue and caches before anything loads.
+        case forget
+        /// `/me` couldn't say who signed in after a previous account: forget nothing, and load or
+        /// save nothing for the account until a `/me` answers and this is decided again.
+        case unconfirmed
+    }
+
+    public static func decide(previousID: String?, signedInID: String?) -> Decision {
+        guard let previousID else { return .keep }
+        guard let signedInID else { return .unconfirmed }
+        return signedInID == previousID ? .keep : .forget
     }
 }

@@ -19,10 +19,15 @@ import Testing
         #expect(!SpotifyAccountSwitch.mustForget(previousID: nil, signedInID: nil))
     }
 
-    /// /me failed right after the sign-in: whose library this is can't be told, so the old one
-    /// is forgotten rather than have the new account's rows saved under the old ID.
-    @Test func anUnknownAccountAfterAPreviousOneIsForgotten() {
-        #expect(SpotifyAccountSwitch.mustForget(previousID: "alice", signedInID: nil))
+    /// /me failed right after the sign-in: whose library this is can't be told yet. Nothing is
+    /// forgotten (second review library I3: a wipe plus a reload that couldn't be saved); the
+    /// decision waits for a /me that answers, and nothing loads or saves meanwhile.
+    @Test func anUnknownAccountAfterAPreviousOneWaits() {
+        #expect(!SpotifyAccountSwitch.mustForget(previousID: "alice", signedInID: nil))
+        #expect(SpotifyAccountSwitch.decide(previousID: "alice", signedInID: nil) == .unconfirmed)
+        #expect(SpotifyAccountSwitch.decide(previousID: "alice", signedInID: "bob") == .forget)
+        #expect(SpotifyAccountSwitch.decide(previousID: "alice", signedInID: "alice") == .keep)
+        #expect(SpotifyAccountSwitch.decide(previousID: nil, signedInID: nil) == .keep)
     }
 }
 

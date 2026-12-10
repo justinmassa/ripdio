@@ -56,6 +56,8 @@ extension AppModel {
     /// changed and updates the sidebar's playlist list. The account comes from the profile, or the
     /// one remembered from the last launch when the first load starts before /me answers.
     func refreshLibrary() async {
+        // Whose library this would be isn't known yet: nothing is read or saved (library I3).
+        guard !accountUnconfirmed else { return }
         restoreLibrary()
         await library.refresh()
         syncSidebarPlaylists()
@@ -73,7 +75,7 @@ extension AppModel {
     /// A sync asks only for what changed, but each one still counts against Spotify's daily limit.
     func refreshLibraryIfStale() async {
         // Signed out: a refresh could only fail into a "Sign in" strip at every activation.
-        guard (isSpotifyConfigured && isSignedIn) || isPreview else { return }
+        guard (isSpotifyConfigured && isSignedIn) || isPreview, !accountUnconfirmed else { return }
         restoreLibrary()
         await library.refreshIfStale(olderThan: .seconds(3 * 60 * 60))
         syncSidebarPlaylists()
@@ -101,6 +103,7 @@ extension AppModel {
     /// playlists, the queue and play log on disk, the Recommendations feed and the ListenBrainz
     /// taste profile) and stops polling Spotify until the next sign-in (`spotifyDidConnect`).
     func forgetAccount() {
+        UserDefaults.standard.removeObject(forKey: Self.unconfirmedAccountKey)
         coordinator.forgetAccount()
         libraryLoad?.cancel()
         libraryLoad = nil
