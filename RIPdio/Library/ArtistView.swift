@@ -10,7 +10,8 @@ struct ArtistView: View {
     @State private var sections: [ArtistDiscography.Section] = []
     @State private var albumsProblem: UserFacingError?
     @State private var albumsLoaded = false
-    @State private var failed = false
+    /// Why the artist itself didn't load (its own limit, the sign-in, the connection).
+    @State private var headerProblem: UserFacingError?
 
     var body: some View {
         ScrollView {
@@ -29,7 +30,7 @@ struct ArtistView: View {
                             PlusMenuButton(model: model, target: .artist(a))
                         })
                 } else {
-                    PageNote(text: failed ? "Couldn't load this artist." : "Loading\u{2026}")
+                    PageNote(text: headerProblem?.message ?? "Loading\u{2026}")
                 }
                 if artist != nil {
                     if let albumsProblem {
@@ -55,21 +56,35 @@ struct ArtistView: View {
         .task(id: id) { await load() }
         // Spotify's limit lifted while this page said it couldn't load: load it once more.
         .task(id: model.quotaLifts) {
-            if albumsProblem?.isQuotaMessage == true { await load() }
+            if albumsProblem?.isQuotaMessage == true || headerProblem?.isQuotaMessage == true { await load() }
         }
     }
 
     private func load() async {
-        failed = false
+        // Read in full earlier this session: shown at once, no request (second review I2).
+        if let kept = model.artistPages.entry(id: id) {
+            artist = kept.artist
+            sections = kept.discography.sections
+            albumsProblem = nil
+            headerProblem = nil
+            albumsLoaded = true
+            return
+        }
+        headerProblem = nil
         sections = []
         albumsProblem = nil
         albumsLoaded = false
+        let loaded: Artist
         do {
-            artist = try await model.catalog.artist(id: id)
+            loaded = try await model.catalog.artist(id: id)
         } catch {
-            failed = true
+            guard !Task.isCancelled else { return }
+            // Says why (its own limit, the sign-in, the connection), and reloads after a lift (M8).
+            headerProblem = UserFacingError.precise(error)
+                ?? UserFacingError(message: "Couldn\u{2019}t load this artist. Try again in a moment.")
             return
         }
+        artist = loaded
         // Nothing asked while Spotify's allowance for this endpoint is spent; any failure is said
         // on the page instead of showing an empty discography (F73/F24).
         let catalog = model.catalog, id = id
@@ -81,6 +96,7 @@ struct ArtistView: View {
         sections = d.sections
         albumsProblem = d.problem
         albumsLoaded = true
+        model.artistPages.store(id: id, artist: loaded, discography: d)
     }
 }
 

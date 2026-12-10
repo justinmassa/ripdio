@@ -116,6 +116,8 @@ final class AppModel {
     /// The first library load; discovery waits on it so saved albums and followed artists are known.
     @ObservationIgnored var libraryLoad: Task<Void, Never>?
     @ObservationIgnored var stationTask: Task<Void, Never>?
+    /// Artist pages read in full this session (an hour), so Back to one costs nothing.
+    @ObservationIgnored let artistPages = ArtistPageCache()
     /// The `/me` call naming a sign-in it couldn't name before (`confirmAccountIfPending`).
     @ObservationIgnored var accountCheck: Task<Void, Never>?
     /// A timer to the end of Spotify's current daily-limit block (no polling).

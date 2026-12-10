@@ -105,6 +105,7 @@ extension AppModel {
     func forgetAccount() {
         UserDefaults.standard.removeObject(forKey: Self.unconfirmedAccountKey)
         coordinator.forgetAccount()
+        artistPages.removeAll()
         libraryLoad?.cancel()
         libraryLoad = nil
         library.reset()
