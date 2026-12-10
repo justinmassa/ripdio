@@ -110,6 +110,8 @@ public final class PlaybackCoordinator {
     @ObservationIgnored var prePlayURI: String?
     /// The latest play never landed ("Spotify isn't ready"); cleared if the song shows up late.
     @ObservationIgnored var landingFailed = false
+    /// Where the latest play was to start: Play after it failed starts there again.
+    @ObservationIgnored var failedPlayStartMs = 0
     /// An ad is playing (a free account): nothing is sent until it ends. Then the sent song is
     /// played again if it never showed, else the queue moves on.
     @ObservationIgnored var inAdBreak = false
@@ -174,6 +176,10 @@ public final class PlaybackCoordinator {
                 if await c.send({ try await c.engine.pause() }) { c.isPlaying = false }
             } else if c.contextURI != nil {
                 if await c.send({ try await c.engine.resume() }) { c.isPlaying = true; c.kickPoll() }
+            } else if c.sentURI != nil, c.stopped {
+                // The last play failed (Spotify wasn't ready, or refused it): what Spotify holds
+                // isn't the queue's song, so Play sends that song again, never a resume.
+                await c.replayAfterFailure()
             } else if c.sentURI != nil {
                 await c.resumeOrReplay()
             } else {
@@ -201,6 +207,14 @@ public final class PlaybackCoordinator {
         let saved = settings.resumePoint
         let start = saved?.uri == current ? max(0, saved?.ms ?? 0) : 0
         if start > 0 { playbackLog.notice("play after launch: \(current, privacy: .public) from the spot saved at quit, \(start)") }
+        userActed()
+        await playCurrent(startMs: start)
+    }
+
+    /// Play after a failed play: the queue's song from where that play was to start.
+    private func replayAfterFailure() async {
+        let start = failedPlayStartMs
+        playbackLog.notice("play after a failed play: \(self.queue.currentTrackURI ?? "-", privacy: .public) from \(start)")
         userActed()
         await playCurrent(startMs: start)
     }
@@ -565,6 +579,7 @@ public final class PlaybackCoordinator {
         var start = startMs
         while let uri = queue.currentTrackURI {
             playGeneration += 1
+            failedPlayStartMs = start
             playbackLog.notice("play: \(uri, privacy: .public) start=\(start) mode=\(String(describing: self.mode), privacy: .public)")
             let expecting = expectedTrack(uri)
             do {
