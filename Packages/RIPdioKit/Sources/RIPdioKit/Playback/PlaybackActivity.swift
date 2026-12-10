@@ -10,16 +10,19 @@ public protocol PlaybackActivity: AnyObject {
     func end()
 }
 
-/// The real one: a `.userInitiated` process activity, held between `begin` and `end`.
+/// The real one: a user-initiated process activity, held between `begin` and `end`. It stops
+/// App Nap only; idle system sleep stays allowed (Spotify's own audio holds sleep off while music
+/// is heard; second review M-5).
 @MainActor
 public final class ProcessPlaybackActivity: PlaybackActivity {
     private var token: NSObjectProtocol?
+    nonisolated static let options: ProcessInfo.ActivityOptions = .userInitiatedAllowingIdleSystemSleep
 
     public init() {}
 
     public func begin() {
         guard token == nil else { return }
-        token = ProcessInfo.processInfo.beginActivity(options: .userInitiated,
+        token = ProcessInfo.processInfo.beginActivity(options: Self.options,
                                                       reason: "Playing the RIPdio queue in Spotify")
     }
 

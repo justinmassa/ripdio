@@ -226,3 +226,29 @@ actor SlowPlayEngine: PlaybackEngine {
         #expect(c.isFollowingSpotify)
     }
 }
+
+// MARK: - M-5: the nap guard doesn't hold idle system sleep off
+
+@Suite struct PlaybackActivityOptionsTests {
+    @Test func napGuardAllowsIdleSystemSleep() {
+        let options = ProcessPlaybackActivity.options
+        #expect(!options.contains(.idleSystemSleepDisabled))
+        #expect(options.contains(.userInitiatedAllowingIdleSystemSleep))
+    }
+}
+
+// MARK: - M-8: a free account's refused Web API start isn't tried again each song
+
+@Suite struct FreeAccountWebStartTests {
+    @Test func premiumRefusalStartsSongsOverAppleScriptForTheSession() async throws {
+        let runner = FakeScriptRunner()
+        let mac = Device(id: "mac1", name: "Test MacBook", type: "Computer", isActive: true, volumePercent: nil)
+        let api = FakePlayerAPI(deviceLists: [[mac]])
+        await api.setPlayErrors([.premiumRequired])
+        let connect = ConnectEngine(api: api, launcher: FakeLauncher(), localDeviceName: "Test MacBook", sleep: { _ in })
+        let e = SelectingEngine(local: scriptEngine(runner), connect: connect)
+        try? await e.play(trackURIs: ["spotify:track:a"], startMs: 0)
+        try? await e.play(trackURIs: ["spotify:track:b"], startMs: 0)
+        #expect(await api.playCalls.count == 1)
+    }
+}
