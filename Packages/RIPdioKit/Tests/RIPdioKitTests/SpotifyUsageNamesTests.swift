@@ -11,7 +11,9 @@ import Testing
         #expect(N.plain("/artists/{id}/albums") == "artist pages")
         #expect(N.plain("/me") == "your profile")
         #expect(N.plain("library") == "your library")
-        #expect(N.plain("player") == "starting songs")
+        // Songs still start while it is spent (over AppleScript, Spotify's window flashing), so
+        // the block names what is actually lost (second review library M4).
+        #expect(N.plain("player") == "starting songs without Spotify\u{2019}s window")
         #expect(N.plain("search") == "search")
         #expect(N.plain("/me/player/recently-played") == "recently played")
         // Old keys from before groups existed, as still found on the test Mac.

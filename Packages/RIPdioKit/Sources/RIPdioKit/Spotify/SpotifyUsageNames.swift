@@ -18,7 +18,9 @@ public enum SpotifyUsageNames {
     public static func plain(_ key: String) -> String {
         switch key {
         case "library": return "your library"
-        case "player": return "starting songs"
+        // The player group's block: songs still start over AppleScript, with Spotify's window
+        // flashing up, so what is lost is starting them without it (second review M4).
+        case "player": return "starting songs without Spotify\u{2019}s window"
         case "search": return "search"
         default: break
         }
