@@ -44,6 +44,19 @@ import Testing
         #expect(q.blockedUntil(path: "/search") == clock.now.addingTimeInterval(86_400))
     }
 
+    /// The library sync sends four requests at once: several short answers for one group while its
+    /// short block runs are the same refusal, not Spotify coming straight back.
+    @Test func shortAnswersWhileTheShortBlockRunsKeepIt() {
+        let clock = Clock(Self.noon)
+        let q = SpotifyQuota(defaults: nil, now: { clock.now })
+        q.recordExhausted(path: "/me/tracks", retryAfter: 5)
+        clock.advance(0.01)
+        q.recordExhausted(path: "/me/albums", retryAfter: 5)
+        clock.advance(0.01)
+        q.recordExhausted(path: "/me/following", retryAfter: 5)
+        #expect(q.blockedUntil(path: "/me/tracks") == Self.noon.addingTimeInterval(SpotifyQuota.shortestBlock))
+    }
+
     /// A missing one joins another group's block, the best guess at the reset: Spotify's groups
     /// were seen ending together.
     @Test func missingRetryAfterJoinsAnotherGroupsReset() {

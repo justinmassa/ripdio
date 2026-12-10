@@ -138,8 +138,9 @@ public final class SpotifyQuota: @unchecked Sendable {
     private var shortBlockEnds: [String: Date] = [:]
 
     /// Records a spent allowance and returns when it comes back. `seconds` is Spotify's
-    /// Retry-After, nil when missing or unreadable. A missing one, or a short one for a group whose
-    /// previous short block ended within the last hour (Spotify still refusing), means "until the
+    /// Retry-After, nil when missing or unreadable. A short one while that group's short block still
+    /// runs keeps that block. A missing one, or a short one for a group whose previous short block
+    /// ended within the last hour (Spotify still refusing), means "until the
     /// next daily reset": the end of another group's block when one is on (Spotify's groups were
     /// seen ending together), else `fallbackBlock` from now. Any other short one counts as
     /// `shortestBlock`. Never a block of seconds.
@@ -154,10 +155,13 @@ public final class SpotifyQuota: @unchecked Sendable {
                     ?? t.addingTimeInterval(Self.fallbackBlock)
             }
             let until: Date
+            let shortEnd = shortBlockEnds[group]
             if let seconds, TimeInterval(seconds) >= Self.shortestBlock {
                 until = t.addingTimeInterval(TimeInterval(seconds))
-            } else if let seconds,
-                      shortBlockEnds[group].map({ t.timeIntervalSince($0) > 3_600 }) ?? true {
+            } else if seconds != nil, let shortEnd, shortEnd > t {
+                // The same refusal again while its short block runs (requests sent together): keep it.
+                until = shortEnd
+            } else if let seconds, shortEnd.map({ t.timeIntervalSince($0) > 3_600 }) ?? true {
                 until = t.addingTimeInterval(max(TimeInterval(seconds), Self.shortestBlock))
                 shortBlockEnds[group] = until
             } else {
