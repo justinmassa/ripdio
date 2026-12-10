@@ -126,14 +126,50 @@ public final class SpotifyQuota: @unchecked Sendable {
         }
     }
 
-    func recordExhausted(path: String, retryAfter seconds: Int) {
-        lock.withLock {
+    /// A daily-limit block is never shorter than this. Spotify's Retry-After is the time to its
+    /// reset, so a short one is real just before the reset; a block of seconds, though, would have
+    /// the lift timer retry it every few seconds if Spotify kept answering that way.
+    static let shortestBlock: TimeInterval = 900
+    /// How long a daily-limit block lasts when Spotify's Retry-After is missing or unreadable, or
+    /// when a short one comes straight back, and no other block names the reset: a day, the
+    /// longest Spotify has been seen to ask for.
+    static let fallbackBlock: TimeInterval = 86_400
+    /// When each group's last short block (under `shortestBlock` as given) ends.
+    private var shortBlockEnds: [String: Date] = [:]
+
+    /// Records a spent allowance and returns when it comes back. `seconds` is Spotify's
+    /// Retry-After, nil when missing or unreadable. A missing one, or a short one for a group whose
+    /// previous short block ended within the last hour (Spotify still refusing), means "until the
+    /// next daily reset": the end of another group's block when one is on (Spotify's groups were
+    /// seen ending together), else `fallbackBlock` from now. Any other short one counts as
+    /// `shortestBlock`. Never a block of seconds.
+    @discardableResult
+    func recordExhausted(path: String, retryAfter seconds: Int?) -> Date {
+        let until: Date = lock.withLock {
             let t = now()
+            let group = Self.group(of: path)
             blocked = blocked.filter { $0.value > t }
-            blocked[Self.group(of: path)] = t.addingTimeInterval(TimeInterval(max(seconds, 1)))
+            let nextReset: () -> Date = {
+                self.blocked.values.filter { $0.timeIntervalSince(t) >= Self.shortestBlock }.max()
+                    ?? t.addingTimeInterval(Self.fallbackBlock)
+            }
+            let until: Date
+            if let seconds, TimeInterval(seconds) >= Self.shortestBlock {
+                until = t.addingTimeInterval(TimeInterval(seconds))
+            } else if let seconds,
+                      shortBlockEnds[group].map({ t.timeIntervalSince($0) > 3_600 }) ?? true {
+                until = t.addingTimeInterval(max(TimeInterval(seconds), Self.shortestBlock))
+                shortBlockEnds[group] = until
+            } else {
+                until = nextReset()
+                shortBlockEnds[group] = nil
+            }
+            blocked[group] = until
             defaults?.set(blocked, forKey: Self.blockedKey)
+            return until
         }
         NotificationCenter.default.post(name: Self.blocksChanged, object: self)
+        return until
     }
 
     private static func dayString(_ date: Date) -> String {

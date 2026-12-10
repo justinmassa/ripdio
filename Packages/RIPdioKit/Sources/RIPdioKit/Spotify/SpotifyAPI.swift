@@ -302,13 +302,16 @@ public actor SpotifyAPI {
                 refreshed = true
                 await tokens.invalidateAccessToken()
             case 429:
-                let retryAfter = Int((resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 1
-                apiLog.notice("429 on \(request.url?.path ?? "", privacy: .public): Retry-After \(retryAfter, privacy: .public)s, reason \(info.reason ?? "none", privacy: .public)")
+                let header = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After")
+                let given = Self.retryAfterSeconds(header, now: Date())
+                let retryAfter = given ?? 1
+                apiLog.notice("429 on \(request.url?.path ?? "", privacy: .public): Retry-After \(header ?? "missing", privacy: .public), reason \(info.reason ?? "none", privacy: .public)")
                 // The daily allowance is spent: retrying only spends more. Nothing goes out until
-                // Spotify's reset time.
+                // Spotify's reset time (a missing or short Retry-After means the next daily reset).
                 if info.reason == "QUOTA_EXCEEDED" {
-                    quota.recordExhausted(path: req.path, retryAfter: retryAfter)
-                    throw SpotifyError.rateLimited(retryAfter: retryAfter, quotaExceeded: true)
+                    let until = quota.recordExhausted(path: req.path, retryAfter: given)
+                    let left = max(1, Int(until.timeIntervalSinceNow.rounded(.up)))
+                    throw SpotifyError.rateLimited(retryAfter: left, quotaExceeded: true)
                 }
                 if waited || retryAfter > Self.maxAutoRetryWait || Self.failFastOnRateLimit {
                     throw SpotifyError.rateLimited(retryAfter: retryAfter, quotaExceeded: info.reason == "QUOTA_EXCEEDED")
@@ -335,6 +338,19 @@ public actor SpotifyAPI {
                 throw SpotifyError.server(status)
             }
         }
+    }
+
+    /// Retry-After in seconds: a number of seconds, or an HTTP date (seconds from `now`). Nil
+    /// when missing or unreadable.
+    static func retryAfterSeconds(_ header: String?, now: Date) -> Int? {
+        guard let header = header?.trimmingCharacters(in: .whitespaces), !header.isEmpty else { return nil }
+        if let s = Int(header) { return max(0, s) }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "GMT")
+        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        guard let date = f.date(from: header) else { return nil }
+        return max(0, Int(date.timeIntervalSince(now).rounded(.up)))
     }
 
     private struct ErrorInfo {

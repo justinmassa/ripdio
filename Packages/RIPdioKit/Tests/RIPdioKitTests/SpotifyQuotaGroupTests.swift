@@ -134,8 +134,8 @@ private final class QuotaTestClock: @unchecked Sendable {
         defer { defaults.removePersistentDomain(forName: name) }
         let clock = QuotaTestClock(Self.noon)
         let q = SpotifyQuota(defaults: defaults, now: { clock.now })
-        q.recordExhausted(path: "/me/tracks", retryAfter: 60)
-        clock.advance(61)
+        q.recordExhausted(path: "/me/tracks", retryAfter: 3_600)
+        clock.advance(3_601)
         #expect(throws: Never.self) { try q.checkAvailable(path: "/me/tracks") }
         #expect(q.activeBlocks.isEmpty)
         #expect((defaults.dictionary(forKey: SpotifyQuota.blockedKey) ?? [:]).isEmpty)
