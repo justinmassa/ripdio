@@ -55,3 +55,17 @@ import Testing
         #expect(await rig.engine.calls == ["play", "pause", "resume"])
     }
 }
+
+// MARK: - I-2: a just-launched Spotify showing its restored song is "not ready", never a skip
+
+@Suite struct ColdLaunchNotReadyTests {
+    /// Spotify for Mac restores its last song, paused, at launch. A play that doesn't land is
+    /// "isn't ready" (nothing skips), not "unplayable".
+    @Test func restoredSongAfterALaunchIsNotReady() async throws {
+        let runner = FakeScriptRunner(running: false)
+        runner.setStateOutput { _ in "paused|30|spotify:track:restored|S|A|B|200000|" }
+        await #expect(throws: PlaybackEngineError.spotifyNotReady) {
+            try await scriptEngine(runner, ScriptLauncher(runner)).play(trackURIs: ["spotify:track:a"], startMs: 0)
+        }
+    }
+}

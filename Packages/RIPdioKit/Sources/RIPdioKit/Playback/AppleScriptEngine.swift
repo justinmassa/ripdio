@@ -63,12 +63,12 @@ public actor AppleScriptEngine: PlaybackEngine {
     /// the song has landed.
     public func play(trackURIs: [String], startMs: Int, expecting: ExpectedTrack?) async throws {
         guard let uri = trackURIs.first else { return }
-        let wasRunning = runner.isRunning()
         try await launchIfNeeded()
         try await ensurePermission()
-        // What Spotify shows before the send, to tell "didn't move" from "moved elsewhere". A
-        // just-launched Spotify has nothing yet. One local read, no request.
-        let before = wasRunning ? (try? await state())?.item?.uri : nil
+        // What Spotify shows before the send, to tell "didn't move" from "moved elsewhere". Read
+        // after a launch too: Spotify for Mac restores its last song, paused, when it starts. One
+        // local read, no request.
+        let before = (try? await state())?.item?.uri
         if PlaybackEngineError.isAd(before) { throw PlaybackEngineError.adPlaying }
         if let expecting, expecting.durationMs != nil { expected = (uri, expecting) } else { expected = nil }
         keepSpotifyBack()

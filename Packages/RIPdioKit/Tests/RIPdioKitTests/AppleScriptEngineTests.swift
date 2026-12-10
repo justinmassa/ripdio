@@ -286,8 +286,10 @@ func scriptEngine(_ runner: FakeScriptRunner, _ launcher: ScriptLauncher? = nil,
         let launcher = ScriptLauncher(runner, runningAfterChecks: 3)
         let log = EngineSleepLog()
         try await scriptEngine(runner, launcher, log).play(trackURIs: ["spotify:track:a"], startMs: 0)
-        #expect(Array(runner.events.prefix(6)) ==
-                ["launch", "running", "permission false", "state", "permission true", "run"])
+        // The state read before the send (what Spotify shows, even just launched) comes after
+        // the permission (second review I-2).
+        #expect(Array(runner.events.prefix(7)) ==
+                ["launch", "running", "permission false", "state", "permission true", "state", "run"])
         #expect(runner.commands.first == SpotifyScript.playTrack("spotify:track:a"))
         // The permission question is its own call, never inside a timed script.
         #expect(!runner.sources.contains { $0.localizedCaseInsensitiveContains("permission") })
