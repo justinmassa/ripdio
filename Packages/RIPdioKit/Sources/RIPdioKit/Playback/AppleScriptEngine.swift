@@ -16,8 +16,25 @@ public actor AppleScriptEngine: PlaybackEngine {
     private let localDeviceName: String
     private let sleep: @Sendable (Duration) async -> Void
     private var permissionGranted = false
-    /// The question in flight, shared so two first calls ask macOS once.
-    private var permissionQuestion: Task<AutomationPermission, Never>?
+    /// macOS said "not determined" and nothing has answered since: the strip asks the person to
+    /// allow it. Reported through `permissionObserver` on every change.
+    private var permissionWaiting = false {
+        didSet { if permissionWaiting != oldValue { permissionObserver?(permissionWaiting) } }
+    }
+    private var permissionObserver: (@Sendable (Bool) -> Void)?
+    /// The one ask with a prompt in flight. Its answer is recorded whenever it lands, even long
+    /// after its waiters gave up; callers that wait share its deadline.
+    private struct PendingAsk {
+        let id: Int
+        var waiters: [CheckedContinuation<AutomationPermission?, Never>] = []
+    }
+    private var ask: PendingAsk?
+    private var asksStarted = 0
+    /// The last ask went unanswered for `permissionTimeout`: plays don't ask again (each would
+    /// wait the full timeout); RIPdio coming forward or the strip's button does (`askForPermissionAgain`).
+    private var askStalled = false
+    private let permissionTimeout: Duration
+    private let permissionWait: @Sendable (Duration) async -> Void
     /// Spotify's duration unit, settled once for the session: on the first read of a song whose
     /// catalog length the coordinator supplied, by which unit fits it; failing that, as ms once a
     /// value only milliseconds can explain (> 36,000) shows up. Until settled, a value is read as
@@ -30,11 +47,40 @@ public actor AppleScriptEngine: PlaybackEngine {
 
     public init(runner: any SpotifyScripting, launcher: any SpotifyAppLaunching = SpotifyAppLauncher(),
                 localDeviceName: String,
-                sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
+                sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+                permissionTimeout: Duration = .seconds(30),
+                permissionWait: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
         self.runner = runner
         self.launcher = launcher
         self.localDeviceName = localDeviceName
         self.sleep = sleep
+        self.permissionTimeout = permissionTimeout
+        self.permissionWait = permissionWait
+    }
+
+    /// Told `true` when RIPdio is waiting for the person to allow it to control Spotify, `false`
+    /// once macOS answers (either way). Called on the engine's actor; hop to the main actor.
+    public func setPermissionObserver(_ observer: @escaping @Sendable (Bool) -> Void) {
+        permissionObserver = observer
+        observer(permissionWaiting)
+    }
+
+    /// Whether RIPdio is waiting on the Automation permission (`setPermissionObserver`).
+    public func isWaitingForPermission() -> Bool { permissionWaiting }
+
+    /// RIPdio came forward, or the strip's button: if a use found the permission not yet
+    /// answered, check again without a prompt, and ask (with the prompt) when RIPdio is the
+    /// active app and no ask is in flight. Never waits for the answer.
+    public func askForPermissionAgain() async {
+        guard permissionWaiting, !permissionGranted, runner.isRunning() else { return }
+        let silent = await runner.permission(askIfNeeded: false)
+        Self.log.notice("permission check (again): \(String(describing: silent), privacy: .public)")
+        guard record(silent) == .notDetermined, ask == nil else { return }
+        guard await runner.canAskForPermission() else {
+            Self.log.notice("permission: not asking now, RIPdio isn't the active app")
+            return
+        }
+        if ask == nil { askStalled = false; startAsk() }
     }
 
     private var localDevice: Device {
@@ -45,7 +91,7 @@ public actor AppleScriptEngine: PlaybackEngine {
 
     public func prepare() async throws -> Device {
         try await launchIfNeeded()
-        try await ensurePermission()
+        try await ensurePermission(waitForAnswer: true)
         return localDevice
     }
 
@@ -64,7 +110,7 @@ public actor AppleScriptEngine: PlaybackEngine {
     public func play(trackURIs: [String], startMs: Int, expecting: ExpectedTrack?) async throws {
         guard let uri = trackURIs.first else { return }
         try await launchIfNeeded()
-        try await ensurePermission()
+        try await ensurePermission(waitForAnswer: true)
         // What Spotify shows before the send, to tell "didn't move" from "moved elsewhere". Read
         // after a launch too: Spotify for Mac restores its last song, paused, when it starts. One
         // local read, no request.
@@ -174,7 +220,7 @@ public actor AppleScriptEngine: PlaybackEngine {
     /// skips once, so the first song is a random one.
     public func playContext(_ uri: String, shuffle: Bool) async throws {
         try await launchIfNeeded()
-        try await ensurePermission()
+        try await ensurePermission(waitForAnswer: true)
         keepSpotifyBack()
         _ = try await script(SpotifyScript.playContext(uri))
         _ = try await script(SpotifyScript.shuffle(shuffle))
@@ -255,26 +301,88 @@ public actor AppleScriptEngine: PlaybackEngine {
         }
     }
 
-    /// Asks once, at first use and only once Spotify is running (macOS can't ask about an app
-    /// that isn't open). Outside any script, so the prompt isn't cut off by the 2 s timeout.
-    private func ensurePermission() async throws {
+    /// Checks without a prompt first (instant, every time until granted). Not determined: a
+    /// play (`waitForAnswer`) asks with the prompt, but only when RIPdio is the active app (a
+    /// prompt asked for in the background may never show) and waits for the answer at most
+    /// `permissionTimeout` from when the ask started; anything else, or a play that can't ask,
+    /// throws `permissionPending` at once so the caller plays over Connect instead. Only once
+    /// Spotify is running (macOS can't ask about an app that isn't open). Outside any script,
+    /// so the prompt isn't cut off by the 2 s timeout.
+    private func ensurePermission(waitForAnswer: Bool = false) async throws {
         if permissionGranted { return }
-        let question: Task<AutomationPermission, Never>
-        if let permissionQuestion {
-            question = permissionQuestion
-        } else {
-            let runner = self.runner
-            question = Task { await runner.permission(askIfNeeded: true) }
-            permissionQuestion = question
-        }
-        let answer = await question.value
-        permissionQuestion = nil
-        switch answer {
-        case .granted: permissionGranted = true
+        let silent = await runner.permission(askIfNeeded: false)
+        if permissionGranted { return }  // an ask's answer landed meanwhile
+        Self.log.notice("permission check: \(String(describing: silent), privacy: .public)")
+        switch record(silent, running: runner.isRunning()) {
+        case .granted: return
         case .denied: throw SpotifyScriptError.notPermitted
-        // Prompt dismissed without an answer: ask again next time, don't fall back for good.
-        case .notDetermined: throw SpotifyScriptError.failed(code: -1744)
+        // Also what macOS says about a Spotify that quit just now (procNotFound): not a wait.
+        case .notDetermined: if !runner.isRunning() { throw SpotifyScriptError.notRunning }
         }
+        if ask == nil {
+            guard waitForAnswer, !askStalled else { throw SpotifyScriptError.permissionPending }
+            guard await runner.canAskForPermission() else {
+                Self.log.notice("permission: not asking now, RIPdio isn't the active app")
+                throw SpotifyScriptError.permissionPending
+            }
+            if permissionGranted { return }
+            if ask == nil { startAsk() }
+        }
+        guard waitForAnswer, ask != nil else { throw SpotifyScriptError.permissionPending }
+        let answer = await withCheckedContinuation { continuation in
+            ask?.waiters.append(continuation)
+        }
+        switch answer {
+        case .granted?: return
+        case .denied?: throw SpotifyScriptError.notPermitted
+        // Prompt dismissed without an answer, or no answer in time.
+        case .notDetermined?, nil: throw SpotifyScriptError.permissionPending
+        }
+    }
+
+    /// Notes what macOS said; returns it.
+    @discardableResult
+    private func record(_ answer: AutomationPermission, running: Bool = true) -> AutomationPermission {
+        switch answer {
+        case .granted: permissionGranted = true; permissionWaiting = false; askStalled = false
+        case .denied: permissionGranted = false; permissionWaiting = false
+        case .notDetermined: if running { permissionWaiting = true }
+        }
+        return answer
+    }
+
+    /// Asks macOS with the prompt on its own task; never awaited directly. A timer gives its
+    /// waiters up after `permissionTimeout`; the answer still counts whenever it comes.
+    private func startAsk() {
+        asksStarted += 1
+        let id = asksStarted
+        ask = PendingAsk(id: id)
+        Self.log.notice("permission: asking macOS (ask \(id))")
+        let runner = self.runner
+        Task { let answer = await runner.permission(askIfNeeded: true); self.askAnswered(id, answer) }
+        let timeout = permissionTimeout, wait = permissionWait
+        Task {
+            await wait(timeout)
+            self.askTimedOut(id)
+        }
+    }
+
+    private func askAnswered(_ id: Int, _ answer: AutomationPermission) {
+        Self.log.notice("permission: ask \(id) answered \(String(describing: answer), privacy: .public)")
+        record(answer)
+        // The current ask's waiters get it; a late answer from an earlier ask also settles a
+        // newer one, unless it says nothing new.
+        guard let current = ask, current.id == id || answer != .notDetermined else { return }
+        ask = nil
+        current.waiters.forEach { $0.resume(returning: answer) }
+    }
+
+    private func askTimedOut(_ id: Int) {
+        guard let current = ask, current.id == id else { return }
+        Self.log.notice("permission: ask \(id) timed out with no answer; playing over Connect until it comes")
+        ask = nil
+        askStalled = true
+        current.waiters.forEach { $0.resume(returning: nil) }
     }
 
     /// True once Spotify reports `uri` as the current song; at most 3 s of quarter-second reads.

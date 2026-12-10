@@ -21,6 +21,11 @@ final class FakeScriptRunner: SpotifyScripting, @unchecked Sendable {
     private var _lastPlayed: String?
     private var _stateOutput: (@Sendable (String?) -> String)?
     private var _error: (@Sendable (String) -> SpotifyScriptError?)?
+    /// RIPdio is the active app (macOS can show the prompt).
+    private var _active = true
+    /// Asks with the prompt hang until `answerHeldAsks` (a prompt macOS never showed).
+    private var _holdAsks = false
+    private var _heldAsks: [CheckedContinuation<AutomationPermission, Never>] = []
 
     init(running: Bool = true) { _running = running }
 
@@ -36,6 +41,21 @@ final class FakeScriptRunner: SpotifyScripting, @unchecked Sendable {
     func setSilentPermission(_ p: AutomationPermission) { lock.withLock { _silentAnswer = p } }
     func setStateOutput(_ f: @escaping @Sendable (String?) -> String) { lock.withLock { _stateOutput = f } }
     func setError(_ f: @escaping @Sendable (String) -> SpotifyScriptError?) { lock.withLock { _error = f } }
+    func setActive(_ on: Bool) { lock.withLock { _active = on } }
+    func holdAsks() { lock.withLock { _holdAsks = true } }
+    var heldAskCount: Int { lock.withLock { _heldAsks.count } }
+    /// The held prompts finally answer (and later asks answer at once). The check without a
+    /// prompt keeps its own answer, so only the late answer itself can settle the engine.
+    func answerHeldAsks(_ answer: AutomationPermission) {
+        let held: [CheckedContinuation<AutomationPermission, Never>] = lock.withLock {
+            _holdAsks = false; _permissionAnswer = answer
+            defer { _heldAsks = [] }
+            return _heldAsks
+        }
+        held.forEach { $0.resume(returning: answer) }
+    }
+
+    func canAskForPermission() async -> Bool { lock.withLock { _active } }
 
     /// Called by `ScriptLauncher`.
     func launched(runningAfterChecks: Int, unreadyProbes: Int) {
@@ -65,11 +85,21 @@ final class FakeScriptRunner: SpotifyScripting, @unchecked Sendable {
     func permission(askIfNeeded: Bool) async -> AutomationPermission {
         // Suspends like the real prompt, so a second caller can arrive while the first waits.
         for _ in 0..<5 { await Task.yield() }
-        return lock.withLock {
+        let hold: Bool = lock.withLock {
             _permissionAsks.append(askIfNeeded)
             _events.append("permission \(askIfNeeded)")
-            return askIfNeeded ? _permissionAnswer : (_silentAnswer ?? _permissionAnswer)
+            return askIfNeeded && _holdAsks
         }
+        if hold {
+            return await withCheckedContinuation { c in
+                let resumeNow: AutomationPermission? = lock.withLock {
+                    if _holdAsks { _heldAsks.append(c); return nil }
+                    return _permissionAnswer
+                }
+                if let resumeNow { c.resume(returning: resumeNow) }
+            }
+        }
+        return lock.withLock { askIfNeeded ? _permissionAnswer : (_silentAnswer ?? _permissionAnswer) }
     }
 
     func run(_ source: String) async throws -> String {
@@ -124,9 +154,11 @@ final class ScriptLauncher: SpotifyAppLaunching, @unchecked Sendable {
 }
 
 func scriptEngine(_ runner: FakeScriptRunner, _ launcher: ScriptLauncher? = nil,
-                  _ log: EngineSleepLog = EngineSleepLog()) -> AppleScriptEngine {
+                  _ log: EngineSleepLog = EngineSleepLog(),
+                  permissionTimeout: Duration = .seconds(30)) -> AppleScriptEngine {
     AppleScriptEngine(runner: runner, launcher: launcher ?? ScriptLauncher(runner),
-                      localDeviceName: "Test MacBook", sleep: { log.add($0) })
+                      localDeviceName: "Test MacBook", sleep: { log.add($0) },
+                      permissionTimeout: permissionTimeout)
 }
 
 @Suite struct AppleScriptEngineTests {
@@ -262,23 +294,36 @@ func scriptEngine(_ runner: FakeScriptRunner, _ launcher: ScriptLauncher? = nil,
         #expect(runner.commands == [SpotifyScript.next, SpotifyScript.previous])
     }
 
+    /// Checked without a prompt first; asked (with the prompt) only when that says not yet,
+    /// once, at first use.
     @Test func permissionAskedOnFirstUseNotAtInit() async throws {
         let runner = FakeScriptRunner()
+        runner.setSilentPermission(.notDetermined)
         let e = scriptEngine(runner)
         #expect(runner.events.isEmpty)
         try await e.play(trackURIs: ["spotify:track:a"], startMs: 0)
         try await e.pause()
-        #expect(runner.permissionAsks == [true])
+        #expect(runner.permissionAsks == [false, true])
     }
 
-    /// Two calls racing on a fresh engine share one permission question.
-    @Test func concurrentFirstCallsAskOnce() async throws {
+    /// Already allowed: the check without a prompt settles it, no prompt is asked for.
+    @Test func grantedPermissionNeverPrompts() async throws {
         let runner = FakeScriptRunner()
         let e = scriptEngine(runner)
-        async let a: Void = e.pause()
-        async let b: Void = e.setVolume(10)
+        try await e.play(trackURIs: ["spotify:track:a"], startMs: 0)
+        try await e.pause()
+        #expect(runner.permissionAsks == [false])
+    }
+
+    /// Two plays racing on a fresh engine share one permission question.
+    @Test func concurrentFirstCallsAskOnce() async throws {
+        let runner = FakeScriptRunner()
+        runner.setSilentPermission(.notDetermined)
+        let e = scriptEngine(runner)
+        async let a = e.prepare()
+        async let b = e.prepare()
         _ = try await (a, b)
-        #expect(runner.permissionAsks.count == 1)
+        #expect(runner.permissionAsks.filter { $0 }.count == 1)
     }
 
     @Test func permissionAskedAfterSpotifyRunning() async throws {
@@ -289,7 +334,7 @@ func scriptEngine(_ runner: FakeScriptRunner, _ launcher: ScriptLauncher? = nil,
         // The state read before the send (what Spotify shows, even just launched) comes after
         // the permission (second review I-2).
         #expect(Array(runner.events.prefix(7)) ==
-                ["launch", "running", "permission false", "state", "permission true", "state", "run"])
+                ["launch", "running", "permission false", "state", "permission false", "state", "run"])
         #expect(runner.commands.first == SpotifyScript.playTrack("spotify:track:a"))
         // The permission question is its own call, never inside a timed script.
         #expect(!runner.sources.contains { $0.localizedCaseInsensitiveContains("permission") })

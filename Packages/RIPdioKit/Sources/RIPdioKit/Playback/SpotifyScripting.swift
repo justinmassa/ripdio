@@ -10,6 +10,10 @@ public enum SpotifyScriptError: Error, Sendable, Equatable {
     case notRunning
     /// Spotify didn't answer within the script's 2 s timeout (errAETimeout, -1712).
     case timedOut
+    /// macOS hasn't been answered yet about controlling Spotify: the question couldn't be shown
+    /// (RIPdio wasn't the active app), or it went unanswered for 30 s. Never a denial; the
+    /// selecting engine plays that call over Connect and tries the Spotify app again next time.
+    case permissionPending
     case failed(code: Int)
 
     /// Maps an AppleScript / Apple Event error number.
@@ -27,8 +31,13 @@ public enum SpotifyScriptError: Error, Sendable, Equatable {
 /// (`AppleEventSpotifyRunner`); tests use a fake and never send an Apple Event.
 public protocol SpotifyScripting: Sendable {
     func isRunning() -> Bool
-    /// Asks macOS (and shows the one-time prompt when `askIfNeeded`). Never on the main actor.
+    /// Asks macOS (and shows the one-time prompt when `askIfNeeded`). Never on the main actor,
+    /// and never on the queue the scripts run on: an ask whose prompt macOS never shows doesn't
+    /// return, and must not hold up anything else.
     func permission(askIfNeeded: Bool) async -> AutomationPermission
+    /// Whether macOS can show the "wants to control Spotify" prompt now: RIPdio is the active
+    /// app. A prompt asked for in the background may never appear.
+    func canAskForPermission() async -> Bool
     /// Runs AppleScript source against Spotify; returns the result as text.
     func run(_ source: String) async throws -> String
     /// Whether the running Spotify answers Apple Events yet (a just-launched one may not).
@@ -38,6 +47,7 @@ public protocol SpotifyScripting: Sendable {
 
 extension SpotifyScripting {
     public func acceptsEvents() async -> Bool { isRunning() }
+    public func canAskForPermission() async -> Bool { true }
 }
 
 /// The song RIPdio meant to play, for recognising Spotify's substitute when it plays a

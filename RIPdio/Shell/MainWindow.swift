@@ -104,6 +104,11 @@ private struct ContentArea: View {
             // Library actions never fail silently: their errors take the strip first.
             if let error = model.actionError {
                 ErrorStrip(error: error, action: { model.navigate(.settings) }, dismiss: { model.actionError = nil })
+            } else if model.waitingForSpotifyPermission {
+                // Songs still play (over Connect); this says why Spotify's app isn't driven.
+                ErrorStrip(error: UserFacingError(message: UserFacingError.permissionWaitingMessage,
+                                                  actionTitle: "Ask again"),
+                           action: { model.askSpotifyPermissionAgain() })
             } else if let error = model.library.lastError {
                 ErrorStrip(error: error, action: {}, dismiss: { model.library.lastError = nil })
             } else if let error = model.library.loadError {
@@ -220,7 +225,9 @@ private struct ErrorStrip: View {
             }
         }
         .padding(.horizontal, 40)
-        .frame(height: 32)
+        .padding(.vertical, 4)
+        // A long message (the permission one) wraps to a second line instead of being cut.
+        .frame(minHeight: 32)
         .background(ShellColor.strip)
         .overlay(alignment: .bottom) { Color.rdio(.hairline).frame(height: 1) }
     }

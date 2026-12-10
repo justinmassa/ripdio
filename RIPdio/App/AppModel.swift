@@ -50,6 +50,9 @@ final class AppModel {
     var userID: String?
     /// A failed library action (add to playlist, reorder) shown in the error strip.
     var actionError: UserFacingError?
+    /// macOS hasn't been answered about RIPdio controlling the Spotify app: songs play over
+    /// Spotify Connect meanwhile, and the strip asks the person to allow it.
+    var waitingForSpotifyPermission = false
     /// The open "+" action menu, drawn by the window's overlay host.
     var actionMenu: ActionMenuRequest?
     /// The toolbar search field's focus and whether it is being edited: the dropdown shows only
@@ -97,6 +100,8 @@ final class AppModel {
 
     @ObservationIgnored let artLoader: ArtDataLoader
     @ObservationIgnored private let engine: any PlaybackEngine
+    /// The AppleScript half of the live engine, for the Automation permission (nil in the preview).
+    @ObservationIgnored var localEngine: AppleScriptEngine?
     /// Spotify sign-in; its `SpotifyAuth` is replaced when the Client ID changes.
     @ObservationIgnored let tokens: SpotifyTokenSwitch
     /// Every secret RIPdio stores: the Keychain, or memory only in the DEBUG preview.
@@ -237,9 +242,8 @@ final class AppModel {
         let deviceName = Host.current().localizedName ?? ""
         // Plays on this Mac by controlling the Spotify app (no Web API requests); Spotify Connect
         // for other devices, and for everything if the user won't let RIPdio control Spotify.
-        let engine = SelectingEngine(
-            local: AppleScriptEngine(runner: AppleEventSpotifyRunner(), localDeviceName: deviceName),
-            connect: ConnectEngine(api: api, localDeviceName: deviceName))
+        let local = AppleScriptEngine(runner: AppleEventSpotifyRunner(), localDeviceName: deviceName)
+        let engine = SelectingEngine(local: local, connect: ConnectEngine(api: api, localDeviceName: deviceName))
         let coordinator = PlaybackCoordinator(engine: engine, localDeviceName: deviceName)
         // One limiter for every Spotify call discovery and stations make.
         let limiter = RequestLimiter(permits: 4)
@@ -267,6 +271,7 @@ final class AppModel {
                                        requestGuard: requestGuard)
                         })
 
+        model.localEngine = local
         // First launch (no Client ID), or setup left before sign-in finished: open the wizard.
         model.showOnboarding = auth == nil || keychain.get(.spotifyRefreshToken) == nil
         return model
@@ -280,6 +285,7 @@ final class AppModel {
         guard !started else { return }
         started = true
         observeAppActivation()
+        observeSpotifyPermission()
         let bridge = NowPlayingBridge(coordinator: coordinator)
         bridge.start()
         self.bridge = bridge
@@ -313,6 +319,10 @@ final class AppModel {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.recheckLaunchIfPending()
+                    // Still waiting on "RIPdio wants to control Spotify": ask now it can show.
+                    if self.waitingForSpotifyPermission, let local = self.localEngine {
+                        Task { await local.askForPermissionAgain() }
+                    }
                     Task {
                         await self.confirmAccountIfPending()
                         await self.refreshLibraryIfStale()
@@ -328,6 +338,24 @@ final class AppModel {
         let watcher = QuotaLiftWatcher(quota: api.quota) { [weak self] in self?.quotaLifted() }
         quotaWatcher = watcher
         watcher.arm()
+    }
+
+    /// The strip under the toolbar follows the engine's wait for the Automation permission.
+    private func observeSpotifyPermission() {
+        guard let local = localEngine else { return }
+        Task {
+            await local.setPermissionObserver { [weak self] waiting in
+                Task { @MainActor in self?.waitingForSpotifyPermission = waiting }
+            }
+        }
+    }
+
+    /// The strip's button: brings RIPdio to the front (macOS shows the prompt only for the
+    /// active app) and asks again. Activation asks too; the engine runs one ask at a time.
+    func askSpotifyPermissionAgain() {
+        NSApp.activate()
+        guard let local = localEngine else { return }
+        Task { await local.askForPermissionAgain() }
     }
 
     /// A Spotify daily-limit block just ended (F66): its messages go, and what waited on it is

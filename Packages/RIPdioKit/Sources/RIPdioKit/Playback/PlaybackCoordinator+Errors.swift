@@ -11,6 +11,9 @@ public struct UserFacingError: Sendable, Equatable {
     public var actionTitle: String?
     public var action: SettingsDestination?
 
+    /// RIPdio is waiting for the person to allow it to control the Spotify app.
+    public static let permissionWaitingMessage = "RIPdio is waiting for permission to control Spotify. Bring RIPdio to the front and click Allow, or turn it on in System Settings > Privacy & Security > Automation."
+
     public init(message: String, actionTitle: String? = nil, action: SettingsDestination? = nil) {
         self.message = message
         self.actionTitle = actionTitle
@@ -58,6 +61,8 @@ public struct UserFacingError: Sendable, Equatable {
             return UserFacingError(message: "Spotify didn\u{2019}t answer in time. Try again in a moment.")
         case SpotifyScriptError.notRunning:
             return UserFacingError(message: "Spotify isn\u{2019}t open. Press play to start it again.")
+        case SpotifyScriptError.permissionPending:
+            return UserFacingError(message: UserFacingError.permissionWaitingMessage)
         case SpotifyScriptError.notPermitted:
             return UserFacingError(message: "RIPdio isn\u{2019}t allowed to control Spotify. Allow it in System Settings, Privacy & Security, Automation.")
         case SpotifyScriptError.failed:
