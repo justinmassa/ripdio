@@ -174,7 +174,7 @@ struct PlayerBar: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Volume")
             .popover(isPresented: $showVolume, arrowEdge: .top) {
-                VolumePopover(value: model.volume) { model.setVolume($0) }
+                VolumePopover(model: model)
             }
             QueueThumbnail(model: model)
         }
@@ -208,28 +208,27 @@ struct Scrubber: View {
     }
 }
 
-/// Follows Spotify's volume (`external`, which a change in the Spotify app moves) except while
-/// the person drags; only their own release is sent, never a value that came in from Spotify.
+/// Follows Spotify's volume (`model.volume`, which a change in the Spotify app moves) except
+/// while the person drags; only their own release is sent, never a value that came in from
+/// Spotify. Reads the model in its own body: the popover is a separate view tree.
 private struct VolumePopover: View {
-    let external: Double
-    let onCommit: (Double) -> Void
+    let model: AppModel
     @State private var value: Double
     @State private var editing = false
 
-    init(value: Double, onCommit: @escaping (Double) -> Void) {
-        external = value
-        self.onCommit = onCommit
-        _value = State(initialValue: value)
+    init(model: AppModel) {
+        self.model = model
+        _value = State(initialValue: model.volume)
     }
 
     var body: some View {
         Slider(value: $value, in: 0...1) { isEditing in
             editing = isEditing
-            if !isEditing { onCommit(value) }
+            if !isEditing { model.setVolume(value) }
         }
         .frame(width: 140)
         .padding(12)
-        .onChange(of: external) { _, new in
+        .onChange(of: model.volume) { _, new in
             if !editing { value = new }
         }
     }

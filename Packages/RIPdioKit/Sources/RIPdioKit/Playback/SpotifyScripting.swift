@@ -88,12 +88,13 @@ public enum SpotifyScript {
         end clean
         with timeout of 2 seconds
         \ttell application "Spotify"
+        \t\tset ps to player state
         \t\tset vol to ""
         \t\ttry
         \t\t\tset vol to my clean(sound volume)
         \t\tend try
-        \t\tif player state is stopped then return "stopped|0|||||||" & vol
-        \t\tif player state is playing then
+        \t\tif ps is stopped then return "stopped|0|||||||" & vol
+        \t\tif ps is playing then
         \t\t\tset playerState to "playing"
         \t\telse
         \t\t\tset playerState to "paused"
