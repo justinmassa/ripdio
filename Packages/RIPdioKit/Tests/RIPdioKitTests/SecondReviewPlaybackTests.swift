@@ -252,3 +252,24 @@ actor SlowPlayEngine: PlaybackEngine {
         #expect(await api.playCalls.count == 1)
     }
 }
+
+/// M-2 only trusts a believable ad length: the AppleScript ad line's duration unit can't be
+/// settled (no catalog length), so a misread one must not halt the queue at every ad's end.
+@Suite struct AdLengthTrustTests {
+    @Test func onlyBelievableAdLengthsCount() {
+        let r = PlaybackCoordinator.plausibleAdMs
+        #expect(r.contains(30_000))
+        #expect(!r.contains(30))            // "30" read as ms
+        #expect(!r.contains(30_000_000))    // "30000" (ms) read as seconds
+    }
+
+    /// The fixture's ad line parses to a length the coordinator either trusts or ignores, never
+    /// one that makes an ended ad look cut short.
+    @Test func theScriptAdLineParsesToAUsableOrIgnoredLength() {
+        let s = SpotifyScript.parseState("playing|5|spotify:ad:xyz|Advertisement||Spotify|30|",
+                                         device: Device(id: "l", name: "Mac", type: "Computer", isActive: true, volumePercent: nil))
+        let ms = s?.item?.durationMs ?? 0
+        #expect(ms == 30_000)
+        #expect(PlaybackCoordinator.plausibleAdMs.contains(ms))
+    }
+}

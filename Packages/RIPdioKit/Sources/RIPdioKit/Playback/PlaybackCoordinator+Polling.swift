@@ -184,8 +184,13 @@ extension PlaybackCoordinator {
             if !inAdBreak { playbackLog.notice("ad playing; waiting for it to end") }
             inAdBreak = true
             awaitingSentURI = false
-            if let ad = state.item {
+            // Only a believable ad length is used: Spotify's duration unit isn't settled for an
+            // ad (no catalog length to compare), so 30 s can read as 30 ms or 8 hours. Otherwise a
+            // stop during the ad counts as its end, as before.
+            if let ad = state.item, Self.plausibleAdMs.contains(ad.durationMs) {
                 adEndsAt = now().addingTimeInterval(Double(max(0, ad.durationMs - (state.progressMs ?? 0))) / 1_000)
+            } else {
+                adEndsAt = nil
             }
             reflect(state)
             return
@@ -239,6 +244,9 @@ extension PlaybackCoordinator {
         }
         reflect(state)
     }
+
+    /// Ad lengths RIPdio believes (5 s to 2 min).
+    nonisolated static let plausibleAdMs = 5_000...120_000
 
     /// Spotify stopped (or quit) well before the ad's end (second review M-2): not the ad ending,
     /// so nothing is replayed, which would launch Spotify again. The queue's song waits for Play,
