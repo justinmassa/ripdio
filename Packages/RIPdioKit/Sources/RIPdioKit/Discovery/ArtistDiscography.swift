@@ -31,13 +31,18 @@ public struct ArtistDiscography: Sendable {
             out.problem = .quotaBlocked(.artistPages, until: until, now: now)
             return out
         }
+        var seen: Set<String> = []
         for (title, group, pages) in groups {
             var albums: [Album] = []
+            // Spotify's offsets count null rows too (`Page.rows`); an album already listed (in this
+            // group or an earlier one) is never shown twice.
+            var offset = 0
             do {
                 for _ in 0..<pages {
-                    let page = try await fetchPage(group, albums.count)
-                    albums += page.items
-                    if page.next == nil || page.items.isEmpty { break }
+                    let page = try await fetchPage(group, offset)
+                    offset += page.rows
+                    for album in page.items where seen.insert(album.id).inserted { albums.append(album) }
+                    if page.next == nil || page.rows == 0 { break }
                 }
             } catch {
                 if !albums.isEmpty { out.sections.append(Section(title: title, albums: albums)) }
@@ -51,10 +56,21 @@ public struct ArtistDiscography: Sendable {
                 } else {
                     out.problem = UserFacingError(message: "Couldn\u{2019}t load this artist\u{2019}s albums. Try again in a moment.")
                 }
+                // A sign-in, permission or Premium failure is the same for every group: ask nothing
+                // more. A network or server blip may be one group's only.
+                if Self.stopsEveryGroup(error) { return out }
                 continue
             }
             if !albums.isEmpty { out.sections.append(Section(title: title, albums: albums)) }
         }
         return out
+    }
+
+    static func stopsEveryGroup(_ error: Error) -> Bool {
+        if UserFacingError.isSignInRequired(error) { return true }
+        switch error {
+        case SpotifyError.forbidden, SpotifyError.premiumRequired, SpotifyError.appOwnerPremiumRequired: return true
+        default: return false
+        }
     }
 }
