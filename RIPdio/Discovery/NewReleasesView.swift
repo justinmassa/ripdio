@@ -15,10 +15,18 @@ struct NewReleasesView: View {
                 DiscoveryStatusNote(model: model, state: discovery.state(DiscoveryCache.Key.newReleases),
                                     empty: "No new releases found this week.")
             }
+            // An empty "New from your artists" that is waiting (the limit, the library) says so
+            // instead of vanishing (second review M2).
+            let mineNote = sections.fromYourArtists.isEmpty ? sections.fromYourArtistsWait?.note() : nil
+            let mineShows = !sections.fromYourArtists.isEmpty || mineNote != nil
+            if let mineNote {
+                DiscoveryHeading(title: "New from your artists", top: 8)
+                PageNote(text: mineNote)
+            }
             section("New from your artists", sections.fromYourArtists, first: true)
-            section("Out this week", sections.outThisWeek, first: sections.fromYourArtists.isEmpty)
+            section("Out this week", sections.outThisWeek, first: !mineShows)
             section("Popular new albums", sections.popular,
-                    first: sections.fromYourArtists.isEmpty && sections.outThisWeek.isEmpty)
+                    first: !mineShows && sections.outThisWeek.isEmpty)
         }
         .task { await discovery.loadNewReleases(prepare: { [model] in await model.awaitLibrary() }) }
     }

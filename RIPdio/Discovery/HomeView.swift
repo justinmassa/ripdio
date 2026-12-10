@@ -20,6 +20,12 @@ struct HomeView: View {
                     model.navigate(.newReleases)
                 }
                 TileRow(items: discovery.newReleases.fromYourArtists) { AlbumTile.album($0, model: model) }
+            } else if let note = discovery.newReleases.fromYourArtistsWait?.note() {
+                // Waiting (the limit, the library): said, not silently missing (second review M2).
+                DiscoveryHeading(title: "New from your artists", top: recent.isEmpty ? 8 : 28) {
+                    model.navigate(.newReleases)
+                }
+                PageNote(text: note)
             }
             trendingRow
             recommendationsRow

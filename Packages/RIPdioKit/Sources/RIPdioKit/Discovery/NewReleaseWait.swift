@@ -45,3 +45,21 @@ extension NewReleaseWait {
         return fetched.at > cachedAt ? fetched.wait : cached
     }
 }
+
+extension NewReleaseWait {
+    /// The line an empty "New from your artists" shows while it waits, so the section never just
+    /// disappears (second review, discovery M2). Nil once a limit wait has ended (a fetch is due).
+    public func note(now: Date = Date()) -> String? {
+        switch self {
+        case .limit(let until?):
+            guard until > now else { return nil }
+            return UserFacingError.quotaBlocked(.artistPages, until: until, now: now).message
+        case .limit(nil):
+            return "Spotify\u{2019}s daily limit for artist pages is used up. RIPdio looks again when it comes back."
+        case .library:
+            return "Waiting for your library to load."
+        case .failed:
+            return "Couldn\u{2019}t check your artists for new albums. RIPdio tries again later."
+        }
+    }
+}

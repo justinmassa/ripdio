@@ -209,3 +209,31 @@ import Testing
         #expect(await r.spotify.artistAlbumCalls.count == DiscoveryService.maxArtistFetches)
     }
 }
+
+/// Second review, discovery M2: an empty "New from your artists" that is waiting says so.
+@Suite struct NewReleaseWaitNoteTests {
+    static let now = NewFromYourArtistsWaitTests.start
+
+    @Test func aLimitWaitSaysUntilWhen() {
+        let until = Self.now.addingTimeInterval(3_600)
+        let note = NewReleaseWait.limit(until: until).note(now: Self.now)
+        #expect(note == UserFacingError.quotaBlocked(.artistPages, until: until, now: Self.now).message)
+    }
+
+    @Test func aLimitWithNoTimeStillSaysSo() {
+        #expect(NewReleaseWait.limit(until: nil).note(now: Self.now)?.contains("daily limit for artist pages") == true)
+    }
+
+    @Test func aLimitThatEndedSaysNothing() {
+        #expect(NewReleaseWait.limit(until: Self.now.addingTimeInterval(-1)).note(now: Self.now) == nil)
+    }
+
+    @Test func aLibraryWaitSaysSo() {
+        #expect(NewReleaseWait.library.note(now: Self.now) == "Waiting for your library to load.")
+    }
+
+    @Test func aFailureSaysItTriesAgain() {
+        #expect(NewReleaseWait.failed(attempts: 1).note(now: Self.now)
+                == "Couldn\u{2019}t check your artists for new albums. RIPdio tries again later.")
+    }
+}
