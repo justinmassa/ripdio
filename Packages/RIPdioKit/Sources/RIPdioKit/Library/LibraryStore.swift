@@ -414,7 +414,12 @@ public final class LibraryStore {
             if let mark = resume {
                 let added = r.items.count - rows.count
                 if let then = mark.total, let total = r.total, added >= 0, total == then + added {
+                    // Moved down, and now matching Spotify's count, so the next sync compares
+                    // against it; kept at once, so a resume that fails on its first page (or waits
+                    // for tomorrow) still resumes from here (second review I2).
                     resume!.offset += added
+                    resume!.total = total
+                    wholeReadResume[list] = resume
                 } else {
                     libraryLog.notice("\(list, privacy: .public) changed since its read stopped; reading it whole again")
                     resume = nil

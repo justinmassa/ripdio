@@ -717,4 +717,54 @@ private final class TestClock: @unchecked Sendable {
         #expect(lib.tracks.count == 200 && !lib.tracksComplete)
         #expect(disk.load(userID: "me")?.wholeReadResume?["tracks"]?.offset == 200)
     }
+
+    // MARK: Second review I2: a resume mark moved by new songs keeps the count it was moved for
+
+    /// A resume that fails on its first page right after songs were liked: the next sync still
+    /// resumes (only the missing pages), never a whole read from the top.
+    @Test func aResumeThatFailsAtOnceAfterNewSongsStillResumes() async throws {
+        let old = (0..<200).map { savedTrack("t\($0)") }
+        let api = CountingLibraryAPI(tracks: old)
+        await api.set(failTracksOnCall: 3)
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()
+        #expect(lib.tracks.count == 100)
+
+        await api.set(tracks: [savedTrack("new1", "2026-02-01T00:00:00Z")] + old)
+        await api.resetCalls()
+        await api.set(failTracksOnCall: 2)   // the check passes, the resumed page fails
+        await lib.refresh()                   // a second failure in a row: stamped, waits a day
+        await api.set(failTracksOnCall: nil)
+        clock.advance(hours: 25)
+        await api.resetCalls()
+        await lib.refresh()
+        #expect(await api.count("tracks") <= 3)
+        #expect(lib.tracks.map(\.id) == ["new1"] + (0..<200).map { "t\($0)" })
+        #expect(lib.tracksComplete)
+    }
+
+    /// The whole read waits for tomorrow (stamped) when songs were liked: the moved mark keeps
+    /// Spotify's new count, so tomorrow's read resumes instead of starting over.
+    @Test func aMarkMovedWhileTheReadWaitsResumesTomorrow() async throws {
+        let old = (0..<300).map { savedTrack("t\($0)") }
+        let api = CountingLibraryAPI(tracks: old)
+        await api.set(failTracksOnCall: 3)
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()                   // pages 1, 2; page 3 fails (flagged)
+        await api.resetCalls()
+        await api.set(failTracksOnCall: 4)
+        await lib.refresh()                   // the check, pages 3, 4; page 5 fails (stamped)
+        #expect(disk.load(userID: "me")?.fullReloadAt["tracks"] != nil)
+        await api.set(failTracksOnCall: nil)
+        await api.set(tracks: [savedTrack("new1", "2026-02-01T00:00:00Z")] + old)
+        await lib.refresh()                   // only the check: the whole read waits
+        clock.advance(hours: 25)
+        await api.resetCalls()
+        await lib.refresh()
+        #expect(await api.count("tracks") <= 4)
+        #expect(lib.tracks.map(\.id) == ["new1"] + (0..<300).map { "t\($0)" })
+        #expect(lib.tracksComplete)
+    }
 }
