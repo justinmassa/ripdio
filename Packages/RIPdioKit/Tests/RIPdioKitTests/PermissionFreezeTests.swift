@@ -180,7 +180,19 @@ import Testing
     @Test func pendingHasItsOwnCopy() {
         let copy = UserFacingError(SpotifyScriptError.permissionPending)
         #expect(copy.message == UserFacingError.permissionWaitingMessage)
-        #expect(copy.message.contains("System Settings > Privacy & Security > Automation"))
+        // The question never shows while macOS's permission service is stuck (seen live): the
+        // copy says what's happening and that a restart fixes it, not "click Allow".
+        #expect(copy.message.contains("web connection"))
+        #expect(copy.message.contains("Restarting your Mac"))
+        #expect(!copy.message.contains("Bring RIPdio to the front"))
+    }
+
+    /// It mentions Spotify's daily limit in passing, but isn't a quota message: a lifted limit
+    /// must not clear it.
+    @Test func pendingCopyIsNotAQuotaMessage() {
+        #expect(!UserFacingError(SpotifyScriptError.permissionPending).isQuotaMessage)
+        #expect(UserFacingError(SpotifyError.rateLimited(retryAfter: 60, quotaExceeded: true)).isQuotaMessage)
+        #expect(UserFacingError.quotaBlocked(.library, until: Date()).isQuotaMessage)
     }
 }
 

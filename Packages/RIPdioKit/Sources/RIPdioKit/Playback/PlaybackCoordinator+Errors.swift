@@ -11,8 +11,10 @@ public struct UserFacingError: Sendable, Equatable {
     public var actionTitle: String?
     public var action: SettingsDestination?
 
-    /// RIPdio is waiting for the person to allow it to control the Spotify app.
-    public static let permissionWaitingMessage = "RIPdio is waiting for permission to control Spotify. Bring RIPdio to the front and click Allow, or turn it on in System Settings > Privacy & Security > Automation."
+    /// macOS hasn't answered whether RIPdio may control the Spotify app. Seen live: its
+    /// permission service hangs and never shows the question until the Mac restarts, so the copy
+    /// says what's happening and what fixes it, not "click Allow" on a dialog that isn't there.
+    public static let permissionWaitingMessage = "RIPdio can\u{2019}t control the Spotify app right now, so it\u{2019}s playing through Spotify\u{2019}s web connection (this uses Spotify\u{2019}s daily limit). Restarting your Mac usually fixes this; then press Play and click OK when macOS asks."
 
     public init(message: String, actionTitle: String? = nil, action: SettingsDestination? = nil) {
         self.message = message
@@ -123,8 +125,9 @@ public enum QuotaFeature: String, Sendable {
 }
 
 extension UserFacingError {
-    /// The message is about Spotify's daily limit (it clears when the limit lifts).
-    public var isQuotaMessage: Bool { message.contains("Spotify\u{2019}s daily limit") }
+    /// The message is about Spotify's daily limit (it clears when the limit lifts). Every quota
+    /// message starts with it; others (the permission strip) may mention the limit in passing.
+    public var isQuotaMessage: Bool { message.hasPrefix("Spotify\u{2019}s daily limit") }
 
     /// "Spotify's daily limit for Liked Songs is used up until 3:40 PM. Playing music still works."
     /// The time carries a short date when it isn't today.
