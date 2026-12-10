@@ -26,6 +26,16 @@ public final class PlaybackCoordinator {
     public internal(set) var isPlaying = false
     public internal(set) var mode: PlaybackMode = .local
     public internal(set) var lastError: UserFacingError?
+    /// Spotify's volume on this Mac, 0...100, as last read (nil until a read carries one). A
+    /// change made in the Spotify app shows here on the next poll; `setVolume` sets it at once.
+    public internal(set) var volumePercent: Int?
+    /// When the person last set the volume here: reads for `userVolumeHold` after it are ignored,
+    /// so a read sent before Spotify applied the change can't move the slider back.
+    @ObservationIgnored var userVolumeAt = Date.distantPast
+    /// Bumped by `setVolume`; a read started before the latest change is ignored too.
+    @ObservationIgnored var volumeGeneration = 0
+    @ObservationIgnored var volumeTask: Task<Void, Never>?
+    static let userVolumeHold: TimeInterval = 1
     @ObservationIgnored public var autoPlayProvider: (@Sendable () async -> QueueItem?)?
     /// Fetches more tracks for a station item (its seed, and every URI the item already has).
     @ObservationIgnored public var stationRefiller: (@Sendable (StationSeed, Set<String>) async throws -> [String])?
@@ -150,6 +160,21 @@ public final class PlaybackCoordinator {
     }
 
     // MARK: - User actions
+
+    /// Sets Spotify's volume on this Mac (0...100). Shown at once; reads for the next
+    /// `userVolumeHold` seconds (and any sent before this) can't move it back. Sent straight to
+    /// the engine, in order, outside the action chain: it never waits behind a play.
+    public func setVolume(_ percent: Int) {
+        let percent = min(100, max(0, percent))
+        volumePercent = percent
+        userVolumeAt = now()
+        volumeGeneration += 1
+        let engine = self.engine, previous = volumeTask
+        volumeTask = Task {
+            await previous?.value
+            try? await engine.setVolume(percent)
+        }
+    }
 
     public func play(_ item: QueueItem, gesture: PlayGesture) {
         let wasEmpty = queue.current == nil

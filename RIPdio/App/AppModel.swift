@@ -76,8 +76,9 @@ final class AppModel {
     var searchText = ""
     /// Bumped to ask the toolbar to focus the search field (Cmd-F).
     private(set) var searchFocusRequest = 0
-    /// Last volume set from the player bar, 0...1.
-    var volume: Double = 0.7
+    /// Spotify's volume on this Mac, 0...1, as the coordinator last read or set it; follows a
+    /// change made in the Spotify app. 0.7 only until the first read carries one.
+    var volume: Double { Double(coordinator.volumePercent ?? 70) / 100 }
     /// Stations screen: the slider (familiar 0 ... adventurous 1) and the AutoPlay switch.
     /// Both persist in `Settings`; the coordinator reads AutoPlay from the same defaults.
     var adventurousness: Double { didSet { var s = Settings(); s.adventurousness = adventurousness } }
@@ -808,13 +809,10 @@ final class AppModel {
 
     // MARK: - Player bar support
 
-    /// The coordinator has no volume call yet, so this goes straight to the engine.
+    /// From the player bar's slider: the coordinator shows it at once and sends it to Spotify.
     func setVolume(_ value: Double) {
-        volume = value
         guard isSpotifyConfigured || isPreview else { return }
-        let engine = engine
-        let percent = Int((value * 100).rounded())
-        Task { try? await engine.setVolume(percent) }
+        coordinator.setVolume(Int((value * 100).rounded()))
     }
 
     /// True once the user has said no to RIPdio controlling the Spotify app this session, so

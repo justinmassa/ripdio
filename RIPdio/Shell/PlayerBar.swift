@@ -208,16 +208,30 @@ struct Scrubber: View {
     }
 }
 
+/// Follows Spotify's volume (`external`, which a change in the Spotify app moves) except while
+/// the person drags; only their own release is sent, never a value that came in from Spotify.
 private struct VolumePopover: View {
-    @State var value: Double
+    let external: Double
     let onCommit: (Double) -> Void
+    @State private var value: Double
+    @State private var editing = false
+
+    init(value: Double, onCommit: @escaping (Double) -> Void) {
+        external = value
+        self.onCommit = onCommit
+        _value = State(initialValue: value)
+    }
 
     var body: some View {
-        Slider(value: $value, in: 0...1) { editing in
-            if !editing { onCommit(value) }
+        Slider(value: $value, in: 0...1) { isEditing in
+            editing = isEditing
+            if !isEditing { onCommit(value) }
         }
         .frame(width: 140)
         .padding(12)
+        .onChange(of: external) { _, new in
+            if !editing { value = new }
+        }
     }
 }
 

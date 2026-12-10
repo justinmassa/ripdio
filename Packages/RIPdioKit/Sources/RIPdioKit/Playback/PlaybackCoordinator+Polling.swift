@@ -101,6 +101,7 @@ extension PlaybackCoordinator {
             return
         }
         let generation = playGeneration
+        let volumeAsked = volumeGeneration
         let state: PlaybackState?
         do {
             state = try await engine.state()
@@ -124,6 +125,8 @@ extension PlaybackCoordinator {
 
         let inGrace = now().timeIntervalSince(graceStart) < Self.graceSeconds
         let local = await isLocal(state.device)
+        // Only this Mac's volume: the slider sets this Mac's, never another device's.
+        if local { noteVolume(state, asked: volumeAsked) }
 
         // Right after "play here", Spotify may still report the old device.
         if transferring {
@@ -353,6 +356,7 @@ extension PlaybackCoordinator {
         if case .remote = mode { mode = .local }
 
         let generation = playGeneration
+        let volumeAsked = volumeGeneration
         let state: PlaybackState?
         do {
             state = try await engine.state()
@@ -362,6 +366,7 @@ extension PlaybackCoordinator {
             pollErrorActive = true
             return
         }
+        noteVolume(state, asked: volumeAsked)
         guard generation == playGeneration else { return }
 
         let inGrace = now().timeIntervalSince(graceStart) < Self.graceSeconds
@@ -370,6 +375,15 @@ extension PlaybackCoordinator {
         } else {
             await handleNoState()
         }
+    }
+
+    /// Takes the volume a read of this Mac carries, unless the person set one here since the read
+    /// was sent or within `userVolumeHold`: Spotify may not have applied theirs yet.
+    func noteVolume(_ state: PlaybackState?, asked: Int) {
+        guard let volume = state?.device?.volumePercent, asked == volumeGeneration,
+              now().timeIntervalSince(userVolumeAt) >= Self.userVolumeHold,
+              volume != volumePercent else { return }
+        volumePercent = volume
     }
 
     /// Another device is in charge: mirror it and never send play commands.

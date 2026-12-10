@@ -72,8 +72,10 @@ public struct ExpectedTrack: Sendable, Equatable {
 /// The AppleScript RIPdio sends, from Spotify's own dictionary (`Spotify.sdef`). Each script
 /// is wrapped in a 2 second timeout, so a hung Spotify can't hold a call for long.
 public enum SpotifyScript {
-    /// One line: state|positionSeconds|uri|name|artist|album|duration|artworkURL. `|` inside a
-    /// name becomes `/`. Stopped reads "stopped|0||||||".
+    /// One line: state|positionSeconds|uri|name|artist|album|duration|artworkURL|volume. `|`
+    /// inside a name becomes `/`. Stopped reads "stopped|0|||||||<volume>". The volume (Spotify's
+    /// `sound volume`, 0...100) rides last, in the same Apple Event, so the player bar follows a
+    /// change made in the Spotify app at no extra cost.
     public static let state: String = """
         on clean(v)
         \tif v is missing value then return ""
@@ -86,7 +88,11 @@ public enum SpotifyScript {
         end clean
         with timeout of 2 seconds
         \ttell application "Spotify"
-        \t\tif player state is stopped then return "stopped|0||||||"
+        \t\tset vol to ""
+        \t\ttry
+        \t\t\tset vol to my clean(sound volume)
+        \t\tend try
+        \t\tif player state is stopped then return "stopped|0|||||||" & vol
         \t\tif player state is playing then
         \t\t\tset playerState to "playing"
         \t\telse
@@ -94,8 +100,8 @@ public enum SpotifyScript {
         \t\tend if
         \t\tset pos to my clean(player position)
         \t\tset t to current track
-        \t\tif t is missing value then return playerState & "|" & pos & "||||||"
-        \t\treturn playerState & "|" & pos & "|" & my clean(id of t) & "|" & my clean(name of t) & "|" & my clean(artist of t) & "|" & my clean(album of t) & "|" & my clean(duration of t) & "|" & my clean(artwork url of t)
+        \t\tif t is missing value then return playerState & "|" & pos & "|||||||" & vol
+        \t\treturn playerState & "|" & pos & "|" & my clean(id of t) & "|" & my clean(name of t) & "|" & my clean(artist of t) & "|" & my clean(album of t) & "|" & my clean(duration of t) & "|" & my clean(artwork url of t) & "|" & vol
         \tend tell
         end timeout
         """
@@ -152,11 +158,15 @@ public enum SpotifyScript {
     /// A value over 36_000 (ten hours in seconds) can only be ms; once one has been seen the
     /// engine passes `durationsInMs` so short songs are read as ms too. Until then a value is
     /// read as ms only when over 36_000.
+    /// A ninth field is Spotify's volume, carried as the device's `volumePercent` (nil when it's
+    /// missing or not a number: an 8-field line from an older script still parses).
     static func parseState(_ output: String, device: Device, durationsInMs: Bool = false) -> PlaybackState? {
         let f = fields(output)
         guard f.count >= 8, ["playing", "paused", "stopped"].contains(f[0]) else { return nil }
         let uri = f[2]
         if f[0] == "stopped" && uri.isEmpty { return nil }
+        let device = Device(id: device.id, name: device.name, type: device.type, isActive: device.isActive,
+                            volumePercent: volume(f) ?? device.volumePercent)
         let seconds = Double(f[1].replacingOccurrences(of: ",", with: ".")) ?? 0
         var item: Track?
         if !uri.isEmpty {
@@ -174,6 +184,14 @@ public enum SpotifyScript {
         return PlaybackState(device: device, isPlaying: f[0] == "playing",
                              progressMs: Int((seconds * 1000).rounded()), item: item, context: nil,
                              shuffle: false, repeatMode: .off)
+    }
+
+    /// The volume field of a `state` line, 0...100; nil when absent or not a number.
+    static func volume(_ output: String) -> Int? { volume(fields(output)) }
+
+    private static func volume(_ f: [String]) -> Int? {
+        guard f.count >= 9, let v = Double(f[8].replacingOccurrences(of: ",", with: ".")) else { return nil }
+        return min(100, max(0, Int(v.rounded())))
     }
 
     private static func fields(_ output: String) -> [String] {

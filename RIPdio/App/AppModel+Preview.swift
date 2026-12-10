@@ -92,17 +92,18 @@ private actor PreviewEngine: PlaybackEngine {
     private var startMs = 0
     private var startedAt = Date()
     private var playing = false
+    private var volume = 70
 
     init(deviceName: String) { self.deviceName = deviceName }
 
-    func prepare() async throws -> Device { try Self.decode(Self.deviceJSON(deviceName)) }
+    func prepare() async throws -> Device { try Self.decode(Self.deviceJSON(deviceName, volume: volume)) }
     func play(trackURIs: [String], startMs: Int) async throws {
         uri = trackURIs.first; self.startMs = startMs; startedAt = Date(); playing = true
     }
     func pause() async throws { startMs = elapsed(); playing = false }
     func resume() async throws { startedAt = Date(); playing = true }
     func seek(ms: Int) async throws { startMs = ms; startedAt = Date() }
-    func setVolume(_ percent: Int) async throws {}
+    func setVolume(_ percent: Int) async throws { volume = percent }
     func devices() async throws -> [Device] { [try await prepare()] }
     func transferHere() async throws {}
 
@@ -117,7 +118,7 @@ private actor PreviewEngine: PlaybackEngine {
         let name = station?.title ?? "Preview track \((n ?? 0) + 1)"
         let artist = station?.artist ?? "Preview artist"
         let json = """
-        {"device": \(Self.deviceJSON(deviceName)), "is_playing": \(uri == nil ? true : playing),
+        {"device": \(Self.deviceJSON(deviceName, volume: volume)), "is_playing": \(uri == nil ? true : playing),
          "progress_ms": \(uri == nil ? 83_000 : elapsed()), "shuffle_state": false, "repeat_state": "off",
          "item": {"id": "preview\((n ?? 0) + 1)", "name": "\(name)", "uri": "\(current)",
                   "duration_ms": 245000, "track_number": \((n ?? 0) + 1), "explicit": false,
@@ -131,8 +132,8 @@ private actor PreviewEngine: PlaybackEngine {
         playing ? startMs + Int(Date().timeIntervalSince(startedAt) * 1000) : startMs
     }
 
-    private static func deviceJSON(_ name: String) -> String {
-        #"{"id": "preview-device", "name": "\#(name)", "type": "Computer", "is_active": true, "volume_percent": 70}"#
+    private static func deviceJSON(_ name: String, volume: Int) -> String {
+        #"{"id": "preview-device", "name": "\#(name)", "type": "Computer", "is_active": true, "volume_percent": \#(volume)}"#
     }
 
     private static func decode<T: Decodable>(_ json: String) throws -> T {
