@@ -46,3 +46,25 @@ private func savedAlbum(_ id: String, _ addedAt: String) -> SavedAlbum {
         #expect(await api.savedAlbumsCalls == 2)
     }
 }
+
+// MARK: - M3: the "waits a day" strip names the list and the right day
+
+@Suite struct EmptyListWaitMessageTests {
+    private static let cal = Calendar.current
+    private static let monday8pm = cal.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 20))!
+
+    @Test func saysTomorrowOnTheDayItFailed() {
+        let until = Self.monday8pm.addingTimeInterval(86_400)
+        let m = LibraryStore.emptyListWaitMessage(list: "albums", until: until, now: Self.monday8pm.addingTimeInterval(60))
+        let time = until.formatted(date: .omitted, time: .shortened)
+        #expect(m == "Your saved albums didn\u{2019}t load from Spotify. RIPdio tries again after tomorrow at \(time).")
+    }
+
+    @Test func saysTodayTheNextDay() {
+        let until = Self.monday8pm.addingTimeInterval(86_400)
+        let tuesdayMorning = Self.monday8pm.addingTimeInterval(13 * 3_600)
+        let m = LibraryStore.emptyListWaitMessage(list: "tracks", until: until, now: tuesdayMorning)
+        let time = until.formatted(date: .omitted, time: .shortened)
+        #expect(m == "Your Liked Songs didn\u{2019}t load from Spotify. RIPdio tries again after today at \(time).")
+    }
+}

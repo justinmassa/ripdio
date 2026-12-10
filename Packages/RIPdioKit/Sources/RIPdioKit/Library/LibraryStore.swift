@@ -390,8 +390,7 @@ public final class LibraryStore {
                     libraryLog.notice("\(list, privacy: .public) is empty; its whole read waits for tomorrow")
                     if !refreshFailed {
                         refreshFailed = true
-                        let time = until.formatted(date: .omitted, time: .shortened)
-                        loadError = UserFacingError(message: "Your library didn\u{2019}t load from Spotify. RIPdio tries again tomorrow at \(time).")
+                        loadError = UserFacingError(message: Self.emptyListWaitMessage(list: list, until: until, now: now()))
                     }
                     return (nil, false)
                 }
@@ -462,6 +461,23 @@ public final class LibraryStore {
             }
             return (nil, stage == "incremental" ? complete : false)
         }
+    }
+
+    /// The strip for an empty list whose whole read waits a day: names the list and says the
+    /// right day (the retry is at the first sync after that time; second review M3).
+    nonisolated static func emptyListWaitMessage(list: String, until: Date, now: Date) -> String {
+        let name = list == "tracks" ? "Your Liked Songs" : list == "albums" ? "Your saved albums" : "Your library"
+        let time = until.formatted(date: .omitted, time: .shortened)
+        let cal = Calendar.current
+        let day: String
+        if cal.isDate(until, inSameDayAs: now) {
+            day = "today at \(time)"
+        } else if let tomorrow = cal.date(byAdding: .day, value: 1, to: now), cal.isDate(until, inSameDayAs: tomorrow) {
+            day = "tomorrow at \(time)"
+        } else {
+            day = until.formatted(date: .abbreviated, time: .shortened)
+        }
+        return "\(name) didn\u{2019}t load from Spotify. RIPdio tries again after \(day)."
     }
 
     /// A whole read reached the end: stamped (even when it falls short of Spotify's count, so a
