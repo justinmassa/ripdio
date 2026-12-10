@@ -155,6 +155,9 @@ extension PlaybackCoordinator {
             return
         }
         isPlaying = false
+        // Spotify stopped or quit before the song's end: the time from now on isn't the song
+        // playing, so a later read can't count it as ended (second review I-4).
+        lastReadPlaying = false
     }
 
     /// A state from this Mac: track ends, takeovers in the Spotify app, and the now-playing view.
@@ -253,10 +256,14 @@ extension PlaybackCoordinator {
     /// busy Mac) still sees the end; a song paused near its end doesn't count on.
     var atTrackEnd: Bool {
         guard lastDuration > 0 else { return false }
-        let elapsed = lastReadPlaying ? max(0, now().timeIntervalSince(lastReadAt)) * 1_000 : 0
+        let since = min(max(0, now().timeIntervalSince(lastReadAt)), Self.longestLateRead)
+        let elapsed = lastReadPlaying ? since * 1_000 : 0
         return Double(lastProgress) + elapsed >= Double(lastDuration - Self.trackEndMarginMs)
     }
     static let trackEndMarginMs = 3_000
+    /// A read later than this isn't counted as the song playing on: polls are a second apart
+    /// while RIPdio drives playback, so a gap this long means Spotify was gone or the Mac slept.
+    static let longestLateRead: TimeInterval = 60
 
     /// The sent song's position went back to (about) its start since the last read: no later
     /// than that read plus the margin, and before where it was then. A scrub back near the end

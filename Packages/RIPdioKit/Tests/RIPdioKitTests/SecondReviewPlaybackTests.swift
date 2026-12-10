@@ -69,3 +69,36 @@ import Testing
         }
     }
 }
+
+// MARK: - I-4: Spotify quit mid-song; its next song isn't read as the end of RIPdio's
+
+@MainActor
+@Suite struct SpotifyQuitMidSongTests {
+    /// Spotify quits a minute into the song; minutes later the user opens it and plays something.
+    /// That is the user's pick, not the queue's song ending: RIPdio follows, sends nothing.
+    @Test func aPickAfterSpotifyQuitMidSongIsATakeover() async throws {
+        let rig = LocalRig(); let c = rig.make(activity: FakeActivity())
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        await rig.run(c, seconds: 60)
+        await rig.engine.externalQuit()
+        await rig.run(c, seconds: 600)
+        #expect(!c.isPlaying)
+        await rig.engine.externalPick("spotify:track:Other")
+        await rig.run(c, seconds: 1)
+        #expect(await rig.engine.plays == ["spotify:track:A1"])
+        #expect(c.queue.currentTrackURI == "spotify:track:A1")
+    }
+
+    /// Spotify comes back showing the queue's song at its start: not an end either.
+    @Test func theRestoredSongAtItsStartIsNotAnEnd() async throws {
+        let rig = LocalRig(); let c = rig.make(activity: FakeActivity())
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        await rig.run(c, seconds: 60)
+        await rig.engine.externalQuit()
+        await rig.run(c, seconds: 600)
+        await rig.engine.externalRestore("spotify:track:A1", at: 0)
+        await rig.run(c, seconds: 5)
+        #expect(await rig.engine.plays == ["spotify:track:A1"])
+        #expect(c.queue.currentTrackURI == "spotify:track:A1")
+    }
+}

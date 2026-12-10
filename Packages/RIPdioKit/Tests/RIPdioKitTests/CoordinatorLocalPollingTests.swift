@@ -47,6 +47,10 @@ actor LocalScriptEngine: PlaybackEngine {
     func setRemote(_ s: PlaybackState?) { remote = s }
     /// The user pauses in the Spotify app (or moves playback to a phone).
     func externalPause() { base = position(); playing = false }
+    /// The user quits Spotify (or it crashes): every read is nothing.
+    func externalQuit() { uri = nil; playing = false; base = 0 }
+    /// Spotify starts again showing `u` paused at `ms` (its restored song).
+    func externalRestore(_ u: String, at ms: Int = 0) { uri = u; playing = false; base = ms }
     /// The user picks another song in the Spotify app.
     func externalPick(_ u: String) { uri = u; base = 0; anchor = nowBox.value; playing = true }
 
