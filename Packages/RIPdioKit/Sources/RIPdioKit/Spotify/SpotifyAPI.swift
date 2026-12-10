@@ -323,6 +323,9 @@ public actor SpotifyAPI {
                 // without Premium ("... premium subscription required for the owner of the app")
                 // never says "premium required", and points at the owner's account.
                 let message = info.message
+                // Spotify's exact wording for an app owner without Premium is unconfirmed: keep
+                // the message in the log so the next report shows it (second review M6).
+                apiLog.notice("403 on \(request.url?.path ?? "", privacy: .public): reason \(info.reason ?? "none", privacy: .public), message \(message, privacy: .public)")
                 if message.localizedCaseInsensitiveContains("premium"),
                    message.localizedCaseInsensitiveContains("owner") {
                     throw SpotifyError.appOwnerPremiumRequired

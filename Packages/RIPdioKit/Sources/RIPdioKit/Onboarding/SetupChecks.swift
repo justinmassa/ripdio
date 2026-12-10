@@ -15,7 +15,9 @@ public actor SetupChecks {
         public static let pasteClientID = "Paste the Client ID from your Spotify developer app"
         public static let signIn = "Sign in with Spotify"
         public static let userManagement = "Add your Spotify account under User Management in your Spotify developer app. The account that owns the app also needs Premium."
-        public static let premium = "Spotify Premium is required"
+        /// Names the owner's account too: Spotify's wording for an owner without Premium is
+        /// unconfirmed, so a Premium refusal may be about that account (second review M6).
+        public static let premium = "Spotify Premium is required on this account, and on the account that owns your Spotify developer app if that's a different one"
         public static let ownerPremium = "Spotify Premium is required on the account that owns your Spotify developer app. Upgrade that account, or create the developer app from a Premium account."
         public static let installSpotify = "Install Spotify for Mac, open it once and sign in"
         public static let connection = "Check your internet connection and try again"

@@ -78,11 +78,15 @@ private func fix(_ r: CheckResult) -> String? {
 
     @Test func premiumRequiredFromProfileOrProbe() async {
         let a = await checks(me: { throw SpotifyError.premiumRequired }).spotify()
-        #expect(fix(a) == "Spotify Premium is required")
+        #expect(fix(a) == SetupChecks.Fix.premium)
         let b = await checks(premiumProbe: { throw SpotifyError.premiumRequired }).spotify()
-        #expect(fix(b) == "Spotify Premium is required")
+        #expect(fix(b) == SetupChecks.Fix.premium)
         let c = await checks(me: { user(product: "free") }).spotify()
-        #expect(fix(c) == "Spotify Premium is required")
+        #expect(fix(c) == SetupChecks.Fix.premium)
+        // Spotify's wording for an owner without Premium is unconfirmed, so a Premium refusal may
+        // be the owner's: the fix names both accounts (second review library M6).
+        #expect(SetupChecks.Fix.premium.hasPrefix("Spotify Premium is required"))
+        #expect(SetupChecks.Fix.premium.contains("owns your Spotify developer app"))
     }
 
     @Test func missingProductIsNotAPremiumProblem() async {
