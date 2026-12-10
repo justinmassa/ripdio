@@ -126,7 +126,7 @@ extension AppModel {
         let me = try? await api.me()
         switch SpotifyAccountSwitch.decide(previousID: previousID, signedInID: me?.id) {
         case .forget: forgetAccount()
-        case .keep: break
+        case .keep: UserDefaults.standard.removeObject(forKey: Self.unconfirmedAccountKey)
         case .unconfirmed:
             UserDefaults.standard.set(previousID, forKey: Self.unconfirmedAccountKey)
             isSignedIn = true
@@ -155,6 +155,9 @@ extension AppModel {
     /// sign-in. Still no answer: nothing changes until the next try.
     func confirmAccountIfPending() async {
         guard accountUnconfirmed, accountCheck == nil else { return }
+        // At most one `/me` every 5 minutes, however often RIPdio comes forward.
+        if let last = lastAccountCheckAt, Date().timeIntervalSince(last) < 300 { return }
+        lastAccountCheckAt = Date()
         let check = Task {
             defer { accountCheck = nil }
             guard let previous = UserDefaults.standard.string(forKey: Self.unconfirmedAccountKey),

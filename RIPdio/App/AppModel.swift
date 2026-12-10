@@ -120,6 +120,7 @@ final class AppModel {
     @ObservationIgnored let artistPages = ArtistPageCache()
     /// The `/me` call naming a sign-in it couldn't name before (`confirmAccountIfPending`).
     @ObservationIgnored var accountCheck: Task<Void, Never>?
+    @ObservationIgnored var lastAccountCheckAt: Date?
     /// A timer to the end of Spotify's current daily-limit block (no polling).
     @ObservationIgnored private var quotaWatcher: QuotaLiftWatcher?
     @ObservationIgnored private let miniStore = MiniPlayerModeStore(defaults: .standard)
