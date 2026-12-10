@@ -269,6 +269,8 @@ final class AppModel {
 
     // MARK: - Lifecycle
 
+    /// Runs once, from the app delegate at launch (a launch may make no window) and from the
+    /// windows' views.
     func start() {
         guard !started else { return }
         started = true

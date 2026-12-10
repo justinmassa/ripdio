@@ -31,6 +31,10 @@ final class RIPdioAppDelegate: NSObject, NSApplicationDelegate {
     var model: AppModel? { Self.sharedModel }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Polling, keys, Now Playing, the app-activation observer (the launch repair's second look,
+        // F45) and the quota-lift timer start here, not only from a window's view: a background or
+        // login launch may make no window at all (second review I-3). `start()` runs once.
+        model?.start()
         // Never nothing on screen: a moment after launch, the big window or the strip must show.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             self?.model?.checkSomethingShows()
