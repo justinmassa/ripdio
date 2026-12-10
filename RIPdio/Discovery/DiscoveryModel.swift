@@ -89,6 +89,9 @@ final class DiscoveryModel {
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var failures: [String: (error: UserFacingError, retry: () -> Void)] = [:]
     @ObservationIgnored private var lastFailure: [String: Date] = [:]
+    /// "New from your artists"'s wait from the latest New Releases fetch this session, and when:
+    /// newer than the cached copy, it decides the next visit (`NewReleaseWait.current`).
+    @ObservationIgnored private var newReleasesFetched: (wait: NewReleaseWait?, at: Date)?
     @ObservationIgnored private var inFlight: Set<String> = []
     /// A load that arrived while the same section was already loading. Run once that load ends
     /// cancelled (its page went away), so the section never sits on "Loading…" with nothing running.
@@ -149,6 +152,7 @@ final class DiscoveryModel {
         loadingMore = []
         failures = [:]
         lastFailure = [:]
+        newReleasesFetched = nil
         inFlight = []
         rerun = [:]
         error = nil
@@ -202,7 +206,11 @@ final class DiscoveryModel {
     func loadNewReleases(force: Bool = false, prepare: @escaping @MainActor @Sendable () async -> Void = {}) async {
         let key = DiscoveryCache.Key.newReleases
         let hit = cache.load(NewReleaseSections.self, key: key)
-        let previousWait = hit?.value.fromYourArtistsWait ?? newReleases.fromYourArtistsWait
+        // A partial fetch is shown but not cached, so the copy on disk can hold a wait that is long
+        // over; the latest fetch's wait, when newer, decides (second review, discovery I1).
+        let previousWait = NewReleaseWait.current(
+            cached: hit?.value.fromYourArtistsWait, cachedAt: hit.map { now().addingTimeInterval(-$0.age) },
+            fetched: newReleasesFetched ?? (hit == nil ? (newReleases.fromYourArtistsWait, .distantPast) : nil))
         let waitOver = previousWait?.isOver(artistPagesBlocked: artistPagesBlocked(), libraryLoaded: libraryLoaded(),
                                             cacheAge: hit?.age ?? .infinity) ?? false
         // A wait that is over makes the cache stale (TTL 0); the failure back-off still applies.
@@ -218,7 +226,11 @@ final class DiscoveryModel {
                        value.fromYourArtistsWait = fresh.fromYourArtistsWait?.following(previousWait)
                        self.cache.store(value, key: key)
                    },
-                   partial: { !$0.failed.isEmpty },
+                   partial: { fresh in
+                       // Called once for each fetched result (never for the cached copy).
+                       self.newReleasesFetched = (fresh.fromYourArtistsWait?.following(previousWait), self.now())
+                       return !fresh.failed.isEmpty
+                   },
                    fetch: { [source] in try await source.newReleaseSections() })
     }
 

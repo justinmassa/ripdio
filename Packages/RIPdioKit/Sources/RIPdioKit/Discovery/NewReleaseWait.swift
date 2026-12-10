@@ -32,3 +32,16 @@ public enum NewReleaseWait: Codable, Equatable, Sendable {
         return self
     }
 }
+
+extension NewReleaseWait {
+    /// The wait the next visit judges "New from your artists" by: the latest fetch's this session
+    /// when it came after the cached copy was written (a partial fetch is shown but never cached,
+    /// so the copy on disk can hold a wait that is long over), else the cached copy's (second
+    /// review, discovery I1).
+    public static func current(cached: NewReleaseWait?, cachedAt: Date?,
+                               fetched: (wait: NewReleaseWait?, at: Date)?) -> NewReleaseWait? {
+        guard let fetched else { return cached }
+        guard let cachedAt else { return fetched.wait }
+        return fetched.at > cachedAt ? fetched.wait : cached
+    }
+}

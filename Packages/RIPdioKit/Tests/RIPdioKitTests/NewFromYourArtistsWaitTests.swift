@@ -122,3 +122,29 @@ import Testing
         #expect(merged.fromYourArtistsWait == .limit(until: Self.start))
     }
 }
+
+/// Second review, discovery I1: a stale wait on disk made every Home visit refetch New Releases
+/// (up to 10 artist-page requests each) once a refetch came back partial, because a partial result
+/// is never cached and the disk's wait outranked the newer one in memory.
+@Suite struct NewReleaseWaitChoiceTests {
+    static let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @Test func aFetchAfterTheCachedCopyDecides() {
+        let fetched: (wait: NewReleaseWait?, at: Date) = (nil, Self.t0.addingTimeInterval(600))
+        #expect(NewReleaseWait.current(cached: .limit(until: Self.t0), cachedAt: Self.t0, fetched: fetched) == nil)
+        let stillWaiting: (wait: NewReleaseWait?, at: Date) = (.library, Self.t0.addingTimeInterval(600))
+        #expect(NewReleaseWait.current(cached: .limit(until: Self.t0), cachedAt: Self.t0, fetched: stillWaiting) == .library)
+    }
+
+    @Test func theCachedCopyDecidesWhenItIsNewerOrNothingWasFetched() {
+        #expect(NewReleaseWait.current(cached: .library, cachedAt: Self.t0, fetched: nil) == .library)
+        let older: (wait: NewReleaseWait?, at: Date) = (nil, Self.t0.addingTimeInterval(-60))
+        #expect(NewReleaseWait.current(cached: .library, cachedAt: Self.t0, fetched: older) == .library)
+        #expect(NewReleaseWait.current(cached: nil, cachedAt: nil, fetched: nil) == nil)
+    }
+
+    @Test func noCachedCopyUsesTheFetch() {
+        let fetched: (wait: NewReleaseWait?, at: Date) = (.failed(attempts: 1), Self.t0)
+        #expect(NewReleaseWait.current(cached: nil, cachedAt: nil, fetched: fetched) == .failed(attempts: 1))
+    }
+}
