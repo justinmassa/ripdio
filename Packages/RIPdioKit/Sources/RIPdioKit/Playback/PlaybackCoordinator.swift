@@ -110,6 +110,10 @@ public final class PlaybackCoordinator {
     @ObservationIgnored var prePlayURI: String?
     /// The latest play never landed ("Spotify isn't ready"); cleared if the song shows up late.
     @ObservationIgnored var landingFailed = false
+    /// When the ad playing now should end, from its length and position.
+    @ObservationIgnored var adEndsAt: Date?
+    /// `engine.play` is on its way (Spotify may still be starting the song).
+    @ObservationIgnored var playInFlight = false
     /// Where the latest play was to start: Play after it failed starts there again.
     @ObservationIgnored var failedPlayStartMs = 0
     /// An ad is playing (a free account): nothing is sent until it ends. Then the sent song is
@@ -458,6 +462,7 @@ public final class PlaybackCoordinator {
         prePlayURI = nil
         landingFailed = false
         inAdBreak = false
+        adEndsAt = nil
         queueStore.remove()
         playLog.remove()
         syncActivity()
@@ -471,7 +476,11 @@ public final class PlaybackCoordinator {
         // Where the queue's song is, for Play after a relaunch; only when Spotify holds RIPdio's song.
         var s = settings
         if let sentQueueURI, sentQueueURI == queue.currentTrackURI, contextURI == nil, !suspended, !stopped {
-            s.resumePoint = (sentQueueURI, progressMs)
+            // During an ad, or before the song has shown, the position isn't the song's (M-3).
+            s.resumePoint = (sentQueueURI, inAdBreak || !sentSeen ? (inAdBreak ? 0 : failedPlayStartMs) : progressMs)
+        } else if let sentQueueURI, sentQueueURI == queue.currentTrackURI, isFollowingSpotify {
+            // Following the user's own pick: "Back to my queue" would play it from here (M-4).
+            s.resumePoint = (sentQueueURI, suspendedAtMs)
         } else if sentQueueURI != nil {
             // Something else plays now. A session that sent nothing keeps the spot it found.
             s.resumePoint = nil
@@ -482,7 +491,11 @@ public final class PlaybackCoordinator {
     /// Spotify, nor a whole playlist Spotify chose): quitting RIPdio should stop it, since
     /// Spotify runs hidden.
     var shouldPauseOnQuit: Bool {
-        isPlaying && sentURI != nil && !suspended && !stopped && contextURI == nil && mode == .local
+        if playInFlight {
+            // A song RIPdio sent may be starting right now (M-6).
+            return !suspended && contextURI == nil && mode == .local
+        }
+        return isPlaying && sentURI != nil && !suspended && !stopped && contextURI == nil && mode == .local
     }
 
     /// App quit: pauses Spotify if RIPdio sent what is playing. Blocks the caller at most
@@ -492,12 +505,18 @@ public final class PlaybackCoordinator {
         guard shouldPauseOnQuit else { return }
         playbackLog.notice("quit: pausing \(self.sentURI ?? "-", privacy: .public)")
         let engine = self.engine
+        // A song still on its way can start after the first pause: pause again a moment later.
+        let landing = playInFlight || awaitingSentURI
         let done = DispatchSemaphore(value: 0)
         Task.detached {
-            if await engine.stateIsLocal() {
-                try? await engine.pause()
-            } else {
-                try? await engine.sendToActiveDevice(.pause)
+            let local = await engine.stateIsLocal()
+            for attempt in 0..<(landing ? 2 : 1) {
+                if attempt > 0 { try? await Task.sleep(for: .milliseconds(Int(timeout * 600))) }
+                if local {
+                    try? await engine.pause()
+                } else {
+                    try? await engine.sendToActiveDevice(.pause)
+                }
             }
             done.signal()
         }
@@ -583,6 +602,8 @@ public final class PlaybackCoordinator {
             playbackLog.notice("play: \(uri, privacy: .public) start=\(start) mode=\(String(describing: self.mode), privacy: .public)")
             let expecting = expectedTrack(uri)
             do {
+                playInFlight = true
+                defer { playInFlight = false }
                 try await engine.play(trackURIs: [uri], startMs: start, expecting: expecting)
                 // Over AppleScript a landed play is on this Mac.
                 if await engine.stateIsLocal() { mode = .local }

@@ -142,6 +142,7 @@ extension PlaybackCoordinator {
     /// paused near its end must not start the next one later.
     func handleNoState() async {
         lastSeenURI = nil
+        if adCutShort() { return }
         if await endAdBreak(showing: nil) { return }
         if awaitingSentURI, !sentSeen, sentURI != nil, !suspended, !stopped,
            now().timeIntervalSince(graceStart) >= Self.graceSeconds {
@@ -183,6 +184,9 @@ extension PlaybackCoordinator {
             if !inAdBreak { playbackLog.notice("ad playing; waiting for it to end") }
             inAdBreak = true
             awaitingSentURI = false
+            if let ad = state.item {
+                adEndsAt = now().addingTimeInterval(Double(max(0, ad.durationMs - (state.progressMs ?? 0))) / 1_000)
+            }
             reflect(state)
             return
         }
@@ -233,12 +237,30 @@ extension PlaybackCoordinator {
         reflect(state)
     }
 
+    /// Spotify stopped (or quit) well before the ad's end (second review M-2): not the ad ending,
+    /// so nothing is replayed, which would launch Spotify again. The queue's song waits for Play,
+    /// from its top when the ad came before it; the queue moves on when it came after the song.
+    func adCutShort() -> Bool {
+        guard inAdBreak, let ends = adEndsAt,
+              now() < ends.addingTimeInterval(-Double(Self.trackEndMarginMs) / 1_000) else { return false }
+        playbackLog.notice("Spotify stopped during an ad; the queue waits for Play")
+        inAdBreak = false
+        adEndsAt = nil
+        isPlaying = false
+        if sentSeen, queue.advance(using: &rng) != nil { scheduleSave() }
+        stopped = true
+        failedPlayStartMs = 0
+        progressMs = 0
+        return true
+    }
+
     /// The ad is over (`state` isn't one; nil: Spotify stopped). True when handled here: the
     /// sent song plays again if the ad swallowed it, else the queue moves on (the ad came at the
     /// end of the song). False when there was no ad, or the sent song is playing now.
     func endAdBreak(showing state: PlaybackState?) async -> Bool {
         guard inAdBreak else { return false }
         inAdBreak = false
+        adEndsAt = nil
         guard let sent = sentURI, !suspended, !stopped, state?.item?.uri != sent else { return false }
         if let state { reflect(state) }
         if sentSeen {

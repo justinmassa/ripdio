@@ -65,9 +65,10 @@ import Testing
         let c = rig.make()
         await c.tick()
         c.togglePlay(); await c.actionTask?.value
-        // Spotify holds a different song, and nothing was saved for A1: it starts from the top.
+        // Spotify holds a different song: A1 is never adopted from it. It starts where the user
+        // took over, the spot "Back to my queue" would use (second review M-4).
         #expect(await rig.engine.plays.last == "spotify:track:A1")
-        #expect(c.progressMs < 5_000)
+        #expect(c.progressMs >= 9_000 && c.progressMs < 15_000)
     }
 
     @Test func aSessionThatPlaysNothingKeepsTheSavedSpot() async throws {

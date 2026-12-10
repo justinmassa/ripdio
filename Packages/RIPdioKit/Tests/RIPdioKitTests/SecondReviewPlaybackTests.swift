@@ -102,3 +102,94 @@ import Testing
         #expect(c.queue.currentTrackURI == "spotify:track:A1")
     }
 }
+
+// MARK: - M-2, M-3, M-4, M-6: quitting during an ad, while following Spotify, mid-play
+
+@MainActor
+@Suite struct QuitPathTests {
+    /// M-2: the user quits Spotify mid-ad. That isn't the ad ending: nothing is replayed (which
+    /// would launch Spotify again).
+    @Test func quittingSpotifyMidAdDoesNotReplay() async throws {
+        let rig = LocalRig(); let c = rig.make(activity: FakeActivity())
+        await rig.engine.setAdBreak(seconds: 30)
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        await rig.run(c, seconds: 245)
+        #expect(c.nowPlaying?.uri == "spotify:ad:1")
+        await rig.engine.externalQuit()
+        await rig.run(c, seconds: 5)
+        #expect(await rig.engine.plays == ["spotify:track:A1"])
+        #expect(!c.isPlaying)
+    }
+
+    /// M-2: an ad that runs to its end and leaves Spotify stopped still moves the queue on.
+    @Test func anAdThatEndsStillMovesOn() async throws {
+        let rig = LocalRig(); let c = rig.make(activity: FakeActivity())
+        await rig.engine.setAdBreak(seconds: 30)
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        await rig.run(c, seconds: 275)
+        #expect(await rig.engine.plays == ["spotify:track:A1", "spotify:track:A2"])
+    }
+
+    /// M-3: quitting 20 s into an ad that came before the song: the song's resume spot is its top,
+    /// not the ad's position.
+    @Test func quitDuringAnAdSavesTheSongsTop() async throws {
+        let rig = LocalRig(); let c = rig.make(activity: FakeActivity())
+        await rig.engine.setAdBreak(seconds: 30)
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        await rig.run(c, seconds: 245)
+        c.next(); await c.actionTask?.value          // refused: waits for the ad
+        await rig.run(c, seconds: 10)
+        #expect(c.progressMs > 0)
+        c.flush()
+        #expect(rig.settings.resumePoint?.uri == "spotify:track:A2")
+        #expect(rig.settings.resumePoint?.ms == 0)
+    }
+
+    /// M-4: quitting while following the user's own pick keeps the queue song's spot.
+    @Test func quitWhileFollowingSpotifyKeepsTheQueueSpot() async throws {
+        let rig = LocalRig(); let c = rig.make(activity: FakeActivity())
+        c.play(album("A", 3), gesture: .plain); await c.actionTask?.value
+        await rig.run(c, seconds: 150)
+        await rig.engine.externalPick("spotify:track:Other")
+        await rig.run(c, seconds: 1)
+        #expect(c.isFollowingSpotify)
+        c.flush()
+        #expect(rig.settings.resumePoint?.uri == "spotify:track:A1")
+        #expect((rig.settings.resumePoint?.ms ?? 0) >= 149_000)
+    }
+
+    /// M-6: Cmd-Q while a play is still on its way still pauses Spotify.
+    @Test func quitWhileAPlayIsInFlightPauses() async throws {
+        let engine = SlowPlayEngine()
+        let rig = Rig()
+        let clock = rig.clock, nowBox = rig.nowBox
+        let c = PlaybackCoordinator(engine: engine, queueStore: QueueStore(directory: rig.dir),
+                                    playLog: PlayLog(directory: rig.dir), settings: rig.settings,
+                                    localDeviceName: "RIPdio Mac", sleep: { await clock.sleep($0) },
+                                    now: { nowBox.value }, rng: SeededRNG(1))
+        c.play(album("A", 3), gesture: .plain)
+        for _ in 0..<2000 where await engine.playsStarted == 0 { await Task.yield() }
+        #expect(!c.isPlaying)
+        c.pauseForQuit(timeout: 2)
+        #expect(await engine.pauses >= 1)
+    }
+}
+
+/// A play that takes a long while to return (Spotify slow to confirm).
+actor SlowPlayEngine: PlaybackEngine {
+    var playsStarted = 0
+    var pauses = 0
+    func prepare() async throws -> Device { Device(id: "d", name: "RIPdio Mac", type: "Computer", isActive: true, volumePercent: nil) }
+    func play(trackURIs: [String], startMs: Int) async throws {
+        playsStarted += 1
+        try? await Task.sleep(for: .seconds(5))
+    }
+    func pause() async throws { pauses += 1 }
+    func resume() async throws {}
+    func seek(ms: Int) async throws {}
+    func setVolume(_ percent: Int) async throws {}
+    func state() async throws -> PlaybackState? { nil }
+    func devices() async throws -> [Device] { [] }
+    func transferHere() async throws {}
+    func stateIsLocal() async -> Bool { true }
+}
