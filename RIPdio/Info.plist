@@ -27,8 +27,8 @@
 	<key>NSAppleEventsUsageDescription</key>
 	<string>RIPdio plays your music by controlling the Spotify app on this Mac. Without this, RIPdio uses Spotify's web connection, which Spotify limits per day.</string>
 	<key>SUFeedURL</key>
-	<string>https://github.com/&lt;owner&gt;/ripdio/releases/latest/download/appcast.xml</string>
+	<string>https://github.com/justinmassa/ripdio/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
-	<string></string>
+	<string>s+z5njT76iA+DAIWFoBiqgDEQd6MJo/8czqe2WjIQ8I=</string>
 </dict>
 </plist>
