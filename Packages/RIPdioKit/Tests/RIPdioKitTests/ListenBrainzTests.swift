@@ -29,7 +29,7 @@ import Testing
         for req in stub.requests + stub2.requests {
             let ua = try #require(req.value(forHTTPHeaderField: "User-Agent"))
             #expect(ua == RIPdioKit.userAgent)
-            #expect(ua.range(of: #"^RIPdio/\d+\.\d+\.\d+ \( https://github.com/ripdio \)$"#, options: .regularExpression) != nil)
+            #expect(ua.range(of: #"^RIPdio/\d+\.\d+\.\d+ \( https://github.com/justinmassa/ripdio \)$"#, options: .regularExpression) != nil)
         }
         #expect(stub.requests.count + stub2.requests.count == 2)
     }

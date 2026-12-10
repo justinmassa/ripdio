@@ -102,7 +102,7 @@ final class WaitLog: @unchecked Sendable {
         let s = await r.source.blurSource(upc: "999", artist: "A", album: "B")
         #expect(s == .image(URL(string: "https://coverartarchive.org/release/mbid-1/front-500")!))
         let mb = r.stub.requests.first { $0.url?.host == "musicbrainz.org" }!
-        #expect(mb.value(forHTTPHeaderField: "User-Agent") == "RIPdio/\(RIPdioKit.version) ( https://github.com/ripdio )")
+        #expect(mb.value(forHTTPHeaderField: "User-Agent") == "RIPdio/\(RIPdioKit.version) ( https://github.com/justinmassa/ripdio )")
         #expect(mb.url?.path == "/ws/2/release")
         #expect(Self.q(mb)["query"] == "barcode:999")
         #expect(Self.q(mb)["fmt"] == "json")
