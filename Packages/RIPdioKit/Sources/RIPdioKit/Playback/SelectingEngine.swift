@@ -94,6 +94,10 @@ public actor SelectingEngine: PlaybackEngine {
         } catch PlaybackEngineError.deviceNotFound {
             Self.log.notice("This Mac's Spotify isn't visible over Connect; songs start over AppleScript")
             startsOverConnect = false
+        } catch SpotifyError.premiumRequired {
+            // A free account: every Web API play is refused, so don't spend one per song (M-8).
+            Self.log.notice("Web API plays need Premium; songs start over AppleScript for this session")
+            startsOverConnect = false
         } catch {
             Self.log.notice("Web API play failed (\(String(describing: error), privacy: .public)); playing over AppleScript")
         }
