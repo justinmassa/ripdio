@@ -24,13 +24,31 @@ actor FakeDiscoverySpotify: DiscoverySpotifyAPI {
     func topTracks(range: TimeRange) async throws -> [Track] { top }
     func topArtists(range: TimeRange) async throws -> [Artist] { topArtistList }
     func recentlyPlayed(limit: Int) async throws -> [PlayHistory] { recent }
+    /// When set, pages are this size and `offset` is honoured (Spotify's 10 a page).
+    var pageSize: Int?
+    func set(pageSize: Int?) { self.pageSize = pageSize }
+    private(set) var artistAlbumOffsets: [(String, Int)] = []
+    /// These artists answer with Spotify's daily limit; `onQuota` records the block.
+    var quotaIDs: Set<String> = []
+    var onQuota: (@Sendable () -> Void)?
+    func set(quotaIDs: Set<String>, onQuota: @escaping @Sendable () -> Void) { self.quotaIDs = quotaIDs; self.onQuota = onQuota }
+
     func artistAlbums(id: String, groups: [AlbumGroup], offset: Int) async throws -> Page<Album> {
         artistAlbumCalls.append(id)
+        artistAlbumOffsets.append((id, offset))
         await inFlight.enter()
         try? await Task.sleep(for: .milliseconds(5))
         await inFlight.leave()
+        if quotaIDs.contains(id) {
+            onQuota?()
+            throw SpotifyError.rateLimited(retryAfter: 3_600, quotaExceeded: true)
+        }
         if failingAlbums || failingIDs.contains(id) { throw URLError(.notConnectedToInternet) }
-        return Make.page(albumsByArtist[id] ?? [])
+        let all = albumsByArtist[id] ?? []
+        guard let pageSize else { return Make.page(all) }
+        let slice = Array(all.dropFirst(offset).prefix(pageSize))
+        return Page(items: slice, next: offset + slice.count < all.count ? URL(string: "https://api.spotify.com/next") : nil,
+                    total: all.count)
     }
 }
 

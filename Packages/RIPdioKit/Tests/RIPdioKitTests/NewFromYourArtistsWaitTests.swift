@@ -148,3 +148,64 @@ import Testing
         #expect(NewReleaseWait.current(cached: nil, cachedAt: nil, fetched: fetched) == .failed(attempts: 1))
     }
 }
+
+/// Second review, discovery M5 and M9.
+@Suite struct NewFromYourArtistsFetchTests {
+    static let start = NewFromYourArtistsWaitTests.start
+
+    func rig(artists: Int) -> NewFromYourArtistsWaitTests.Rig {
+        NewFromYourArtistsWaitTests().rig(artists: artists)
+    }
+
+    /// M5: every due fetch was already out when the limit tripped. That is the limit (the section
+    /// waits for it), never "Couldn't connect", and never the day's answer.
+    @Test func aLimitTrippedByTheFirstFetchesWaitsForIt() async throws {
+        let r = rig(artists: 3)
+        let lift = Self.start.addingTimeInterval(7_200)
+        let box = r.blockedUntil
+        await r.spotify.set(quotaIDs: ["a0", "a1", "a2"], onQuota: { box.mutate { $0 = lift } })
+        let sections = try await r.service.newReleaseSections()
+        #expect(sections.fromYourArtistsWait == .limit(until: lift))
+        #expect(!sections.failed.contains(.fromYourArtists))
+    }
+
+    private static func albums(_ prefix: String, _ n: Int, released: (Int) -> String) -> [Album] {
+        (0..<n).map { DMake.album("\(prefix)\($0)", artist: "A0", artistID: "a0", released: released($0)) }
+    }
+
+    /// M9: Spotify lists an artist's albums before its singles, newest first (assumed: not
+    /// documented). A first page of ten albums all inside the window doesn't settle what's new, so
+    /// the next page is read too, from the requests left under the cap.
+    @Test func aFullPageOfRecentAlbumsReadsTheNextPage() async throws {
+        let r = rig(artists: 1)
+        await r.spotify.set(pageSize: 10)
+        let recent = DayDate.format(Self.start.addingTimeInterval(-86_400))
+        await r.spotify.set(albums: Self.albums("x", 12, released: { _ in recent }), for: "a0")
+        let mine = try await r.service.newFromYourArtists(since: Self.start.addingTimeInterval(-30 * 86_400))
+        #expect(await r.spotify.artistAlbumOffsets.map(\.1) == [0, 10])
+        #expect(mine.count == 12)
+    }
+
+    /// A first page that reaches back past the window settles it: no second request.
+    @Test func aPageReachingPastTheWindowIsEnough() async throws {
+        let r = rig(artists: 1)
+        await r.spotify.set(pageSize: 10)
+        let recent = DayDate.format(Self.start.addingTimeInterval(-86_400))
+        await r.spotify.set(albums: Self.albums("x", 12, released: { $0 == 0 ? recent : "2001-01-01" }), for: "a0")
+        _ = try await r.service.newFromYourArtists(since: Self.start.addingTimeInterval(-30 * 86_400))
+        #expect(await r.spotify.artistAlbumOffsets.count == 1)
+    }
+
+    /// The extra pages stay inside the cap of ten requests a refresh.
+    @Test func extraPagesStayUnderTheCap() async throws {
+        let r = rig(artists: 10)
+        await r.spotify.set(pageSize: 10)
+        let recent = DayDate.format(Self.start.addingTimeInterval(-86_400))
+        for i in 0..<10 {
+            await r.spotify.set(albums: (0..<12).map { DMake.album("x\(i)-\($0)", artist: "A\(i)", artistID: "a\(i)", released: recent) },
+                                for: "a\(i)")
+        }
+        _ = try await r.service.newFromYourArtists(since: Self.start.addingTimeInterval(-30 * 86_400))
+        #expect(await r.spotify.artistAlbumCalls.count == DiscoveryService.maxArtistFetches)
+    }
+}

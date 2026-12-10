@@ -156,20 +156,43 @@ public actor DiscoveryService {
             if blocked() { return .skipped }
             do {
                 return .found(try await limiter.run {
-                    try await spotify.artistAlbums(id: id, groups: ArtistAlbumsCache.groups, offset: 0).items
+                    try await spotify.artistAlbums(id: id, groups: ArtistAlbumsCache.groups, offset: 0)
                 })
             } catch {
-                return isCancellation(error) ? .skipped : .failed
+                if isCancellation(error) { return .skipped }
+                // The daily limit tripped by this fetch itself: a wait, not a failure (M5).
+                if case SpotifyError.rateLimited(_, quotaExceeded: true) = error { return .skipped }
+                return .failed
             }
         }
         // Cancelled pages come back as skipped; the list is incomplete and nothing is recorded.
         if Task.isCancelled { throw CancellationError() }
         var fetched: [String: [Album]] = [:], failed: [String] = [], skipped = false
+        var unsettled: [(id: String, offset: Int)] = []
         for (id, r) in zip(due, results) {
             switch r {
-            case .found(let albums): fetched[id] = albums
+            case .found(let page):
+                fetched[id] = page.items
+                if Self.mayHoldMoreNew(page, since: since) { unsettled.append((id, page.rows)) }
             case .failed: failed.append(id)
             case .skipped: skipped = true
+            }
+        }
+        // A first page of only albums, all inside the window, doesn't settle what's new: read the
+        // next page with the requests left under the cap (second review M9). Spotify lists an
+        // artist's albums before its singles, newest first (assumed: not documented).
+        var budget = Self.maxArtistFetches - due.count
+        for (id, offset) in unsettled where budget > 0 && !blocked() {
+            budget -= 1
+            do {
+                let more = try await limiter.run {
+                    try await spotify.artistAlbums(id: id, groups: ArtistAlbumsCache.groups, offset: offset)
+                }
+                fetched[id, default: []] += more.items
+            } catch {
+                if isCancellation(error) { throw CancellationError() }
+                if case SpotifyError.rateLimited(_, quotaExceeded: true) = error { skipped = true }
+                // Otherwise the first page stands; the next refresh reads this artist again in a week.
             }
         }
         await artistAlbums.record(fetched: fetched, failed: failed)
@@ -206,7 +229,16 @@ public actor DiscoveryService {
         return NewReleaseFilter.clean(dated)
     }
 
-    private enum FetchResult: Sendable { case found([Album]), failed, skipped }
+    private enum FetchResult: Sendable { case found(Page<Album>), failed, skipped }
+
+    /// A first page that may not hold everything new: full, with more to come, only albums (the
+    /// singles that follow them weren't reached) and every one released inside the window.
+    static func mayHoldMoreNew(_ page: Page<Album>, since: Date) -> Bool {
+        guard page.next != nil, page.rows >= SpotifyAPI.artistAlbumsPageSize, !page.items.isEmpty else { return false }
+        return page.items.allSatisfy { a in
+            a.albumType != "single" && (DayDate.parse(a.releaseDate).map { $0 >= since } ?? false)
+        }
+    }
 
     // MARK: Trending
 
