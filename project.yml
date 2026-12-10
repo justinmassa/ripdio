@@ -33,8 +33,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # TODO before the first release: see docs/RELEASING.md steps 4 and 5.
-        SUFeedURL: https://github.com/<owner>/ripdio/releases/latest/download/appcast.xml
-        SUPublicEDKey: ""
+        SUFeedURL: https://github.com/justinmassa/ripdio/releases/latest/download/appcast.xml
+        SUPublicEDKey: "s+z5njT76iA+DAIWFoBiqgDEQd6MJo/8czqe2WjIQ8I="
         LSMinimumSystemVersion: "14.0"
         LSApplicationCategoryType: public.app-category.music
         NSAppleEventsUsageDescription: "RIPdio plays your music by controlling the Spotify app on this Mac. Without this, RIPdio uses Spotify's web connection, which Spotify limits per day."
@@ -46,8 +46,8 @@ targets:
         ENABLE_APP_SANDBOX: NO
         # Hardened runtime: sending Apple Events to Spotify needs this entitlement.
         CODE_SIGN_ENTITLEMENTS: RIPdio/RIPdio.entitlements
-        MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.2.0"
+        CURRENT_PROJECT_VERSION: "2"
         # Debug runs locally with an ad-hoc signature and needs no team.
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"
