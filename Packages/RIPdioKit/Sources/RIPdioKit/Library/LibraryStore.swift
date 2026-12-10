@@ -552,7 +552,11 @@ public final class LibraryStore {
     /// Replaces the saved albums. Albums no longer saved lose their hearts. `appending`: the rows
     /// extend the current ones (a first load arriving page by page), so only the new tail is indexed.
     private func setAlbumRows(_ rows: [SavedAlbum], appending: Bool = false) {
-        let start = appending && rows.count >= albumRows.count ? albumRows.count : 0
+        // Only a real append skips the rows already indexed: a resumed read shows albums saved
+        // meanwhile at the top, so the old rows are no longer its prefix (second review M1).
+        let isAppend = appending && rows.count >= albumRows.count
+            && zip(albumRows, rows).allSatisfy { $0.album.uri == $1.album.uri }
+        let start = isAppend ? albumRows.count : 0
         if start == 0 {
             let gone = Set(albumRows.map(\.album.uri)).subtracting(rows.map(\.album.uri))
             saved.subtract(gone)

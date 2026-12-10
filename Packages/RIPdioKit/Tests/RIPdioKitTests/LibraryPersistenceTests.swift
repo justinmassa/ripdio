@@ -24,7 +24,15 @@ private actor CountingLibraryAPI: LibraryAPI {
                     total: all.count)
     }
 
-    func savedAlbums(offset: Int) async throws -> Page<SavedAlbum> { calls["albums", default: 0] += 1; return page(albums, offset) }
+    func savedAlbums(offset: Int) async throws -> Page<SavedAlbum> {
+        calls["albums", default: 0] += 1
+        if calls["albums"] == failAlbumsOnCall { throw SpotifyError.server(500) }
+        return page(albums, offset)
+    }
+    /// The Nth savedAlbums call throws.
+    var failAlbumsOnCall: Int?
+    func set(failAlbumsOnCall: Int?) { self.failAlbumsOnCall = failAlbumsOnCall }
+    func set(albums: [SavedAlbum]) { self.albums = albums }
     func savedTracks(offset: Int) async throws -> Page<SavedTrack> {
         calls["tracks", default: 0] += 1
         if let tracksError { throw tracksError }
@@ -766,5 +774,24 @@ private final class TestClock: @unchecked Sendable {
         #expect(await api.count("tracks") <= 4)
         #expect(lib.tracks.map(\.id) == ["new1"] + (0..<300).map { "t\($0)" })
         #expect(lib.tracksComplete)
+    }
+
+    // MARK: Second review M1: albums saved meanwhile are indexed when a resumed read shows them
+
+    @Test func newAlbumsAtTheTopOfAResumedReadAreHearted() async throws {
+        let old = (0..<120).map { savedAlbum("al\($0)") }
+        let api = CountingLibraryAPI(albums: old)
+        await api.set(failAlbumsOnCall: 3)
+        let lib = store(api)
+        lib.restore(userID: "me")
+        await lib.refresh()
+        #expect(lib.albums.count == 100)
+        let fresh = SavedAlbum(addedAt: "2026-02-01T00:00:00Z", album: makeAlbum("new1", "New One", artist: "Someone"))
+        await api.set(albums: [fresh] + old)
+        await api.resetCalls()
+        await api.set(failAlbumsOnCall: 2)   // the check passes, the resumed page fails
+        await lib.refresh()
+        #expect(lib.albums.first?.id == "new1")
+        #expect(lib.isSaved("spotify:album:new1"))
     }
 }
