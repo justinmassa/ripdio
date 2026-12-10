@@ -233,7 +233,26 @@ public final class LibraryStore {
     }
 
     /// Brings the library up to date (see the type's notes for what each list costs), then saves it.
+    /// A refresh asked for while one is running for the same account waits for that one instead of
+    /// reading every list again beside it (second review M2); cancelling the caller that started it
+    /// cancels it.
     public func refresh() async {
+        if let running, running.gen == generation {
+            libraryLog.notice("a library refresh is already running; waiting for it")
+            await running.task.value
+            return
+        }
+        let gen = generation
+        let task = Task { await self.refreshNow() }
+        running = (gen, task)
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        if running?.task == task { running = nil }
+    }
+
+    /// The refresh running now, and for which `generation`.
+    @ObservationIgnored private var running: (gen: Int, task: Task<Void, Never>)?
+
+    private func refreshNow() async {
         let gen = generation
         lastRefresh = .now
         isLoading = true
