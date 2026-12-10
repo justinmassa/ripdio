@@ -10,14 +10,23 @@ public enum StationMessages {
     ///   - isLoading: a library read is running now.
     ///   - libraryBlockedUntil: when Spotify's daily limit for the library comes back, nil when not spent.
     ///   - loadError: why the last library read stopped, if it did.
+    ///   - signedIn: a Spotify sign-in is stored; signed out, the library is empty because it was
+    ///     forgotten, not because nothing is saved (second review M3).
+    ///   - libraryLoaded: a library read has finished at least one list, so "empty" is an answer;
+    ///     false in the moment after launch before the first read starts.
     public static func youFMBlocker(libraryIsEmpty: Bool, isLoading: Bool, libraryBlockedUntil: Date?,
-                                    loadError: UserFacingError?, now: Date = Date()) -> UserFacingError? {
+                                    loadError: UserFacingError?, signedIn: Bool = true, libraryLoaded: Bool = true,
+                                    now: Date = Date()) -> UserFacingError? {
         guard libraryIsEmpty else { return nil }
+        if !signedIn {
+            return UserFacingError(message: "You FM is made from your library. Sign in to Spotify first.",
+                                   actionTitle: "Open Spotify setup", action: .spotifySetup)
+        }
         if let until = libraryBlockedUntil, until > now {
             let blocked = UserFacingError.quotaBlocked(.library, until: until, now: now).message
             return UserFacingError(message: "You FM is made from your library. \(blocked)")
         }
-        if isLoading {
+        if isLoading || (!libraryLoaded && loadError == nil) {
             return UserFacingError(message: "You FM is made from your library, which is still loading. Try again in a moment.")
         }
         if let loadError {

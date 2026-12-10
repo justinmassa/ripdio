@@ -50,3 +50,21 @@ import Testing
                 == "Couldn't reach Spotify. Check your connection.")
     }
 }
+
+/// Second review, discovery M3: signed out, You FM never says the library is empty.
+@Suite struct YouFMSignedOutTests {
+    @Test func signedOutAsksToSignIn() {
+        let e = StationMessages.youFMBlocker(libraryIsEmpty: true, isLoading: false, libraryBlockedUntil: nil,
+                                             loadError: nil, signedIn: false)
+        #expect(e?.message == "You FM is made from your library. Sign in to Spotify first.")
+        #expect(e?.action == .spotifySetup)
+    }
+
+    /// Signed in with an empty library that hasn't started loading yet (just after launch): not
+    /// "empty" either.
+    @Test func notYetLoadedIsNotEmpty() {
+        let e = StationMessages.youFMBlocker(libraryIsEmpty: true, isLoading: false, libraryBlockedUntil: nil,
+                                             loadError: nil, signedIn: true, libraryLoaded: false)
+        #expect(e?.message.contains("still loading") == true)
+    }
+}

@@ -63,7 +63,8 @@ extension AppModel {
             libraryIsEmpty: library.tracks.isEmpty && library.albums.isEmpty && library.artists.isEmpty,
             isLoading: library.isLoading,
             libraryBlockedUntil: SpotifyQuota.persistent.blockedUntil(path: "/me/tracks"),
-            loadError: library.loadError) {
+            loadError: library.loadError, signedIn: isSignedIn || isPreview,
+            libraryLoaded: library.tracksComplete || library.albumsComplete) {
             stationLog.notice("station not started: \(blocker.message, privacy: .public)")
             isBuildingStation = false
             actionError = blocker
