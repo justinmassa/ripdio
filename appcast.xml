@@ -6,18 +6,16 @@
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
     <title>RIPdio</title>
-    <!--
     <item>
-      <title>Version 0.1.0</title>
-      <pubDate>Sun, 06 Dec 2026 12:00:00 +0000</pubDate>
-      <sparkle:version>1</sparkle:version>
-      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+      <title>Version 0.2.0</title>
+      <pubDate>Thu, 10 Dec 2026 14:22:28 +0000</pubDate>
+      <sparkle:version>2</sparkle:version>
+      <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/justinmassa/ripdio/releases/download/v0.1.0/RIPdio-0.1.0.zip"
-                 sparkle:edSignature="SIGNATURE_FROM_sign_update"
-                 length="LENGTH_IN_BYTES"
+      <enclosure url="https://github.com/justinmassa/ripdio/releases/download/v0.2.0/RIPdio-0.2.0.zip"
+                 sparkle:edSignature="+5d7Lv0LS4gN9yejI4C6w4+rZufIRVcqbbWt4NxMWLrwUpbuSEklHf/2wy3oZO3z2LZRFhVjP7MSXpcYT0OYCQ=="
+                 length="5141493"
                  type="application/octet-stream"/>
     </item>
-    -->
   </channel>
 </rss>
