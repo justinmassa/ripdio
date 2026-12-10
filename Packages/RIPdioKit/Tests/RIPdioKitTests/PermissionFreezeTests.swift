@@ -18,12 +18,13 @@ import Testing
         return runner
     }
 
-    private func selecting(_ runner: FakeScriptRunner, timeout: Duration = .milliseconds(100))
+    private func selecting(_ runner: FakeScriptRunner, timeout: Duration = .milliseconds(100),
+                           silentTimeout: Duration = .seconds(2))
         -> (SelectingEngine, AppleScriptEngine, FakePlayerAPI) {
         let api = FakePlayerAPI(deviceLists: [[mac]])
         let connect = ConnectEngine(api: api, launcher: FakeLauncher(), localDeviceName: "Test MacBook",
                                     sleep: { _ in })
-        let local = scriptEngine(runner, permissionTimeout: timeout)
+        let local = scriptEngine(runner, permissionTimeout: timeout, silentTimeout: silentTimeout)
         return (SelectingEngine(local: local, connect: connect), local, api)
     }
 
@@ -144,6 +145,36 @@ import Testing
         #expect(await e.kind() == .connect)
         #expect(await api.playCalls.count == 2)
         #expect(runner.commands.isEmpty)
+    }
+
+    /// Seen live on the first fix: macOS's permission service hung even the check without a
+    /// prompt. The play still starts, over Connect, within the 2 s check timeout; later calls
+    /// don't wait again or pile up checks behind the stuck one; its late answer counts.
+    @Test func stuckSilentCheckFallsBackToConnectWithinTwoSeconds() async throws {
+        let runner = FakeScriptRunner()
+        runner.holdSilentChecks()
+        let (e, local, api) = selecting(runner)
+        let clock = ContinuousClock()
+        let started = clock.now
+        try await e.play(trackURIs: ["spotify:track:a"], startMs: 0)
+        #expect(clock.now - started < .seconds(3))
+        #expect(await api.playCalls.map(\.uris) == [["spotify:track:a"]])
+        #expect(!runner.permissionAsks.contains(true))
+        #expect(await local.isWaitingForPermission())   // the strip shows
+        #expect(!(await e.stateIsLocal()))
+        // Still stuck: the next calls answer at once and start no second check.
+        let again = clock.now
+        _ = try await e.state()
+        try await e.play(trackURIs: ["spotify:track:b"], startMs: 0)
+        #expect(clock.now - again < .seconds(1))
+        #expect(runner.heldSilentCount == 1)
+        #expect(await api.playCalls.count == 2)
+        // The service recovers and says it's allowed: back to the app.
+        runner.releaseSilentChecks()
+        await untilAnswered(local)
+        #expect(!(await local.isWaitingForPermission()))   // the stuck check's late answer counted
+        _ = try await e.state()
+        #expect(await e.stateIsLocal())
     }
 
     @Test func pendingHasItsOwnCopy() {

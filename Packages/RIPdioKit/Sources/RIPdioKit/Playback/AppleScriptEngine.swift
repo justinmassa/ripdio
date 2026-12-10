@@ -35,6 +35,12 @@ public actor AppleScriptEngine: PlaybackEngine {
     private var askStalled = false
     private let permissionTimeout: Duration
     private let permissionWait: @Sendable (Duration) async -> Void
+    /// The checks without a prompt (and `acceptsEvents`), each raced against `silentTimeout`:
+    /// macOS's permission service can hang even these for RIPdio (seen live). One at a time;
+    /// while one is stuck past its timeout no other is started and callers get "unknown" at once.
+    private let silentCheck: TimedCall<AutomationPermission>
+    private let acceptsCheck: TimedCall<Bool>
+    private var silentLateHooked = false
     /// Spotify's duration unit, settled once for the session: on the first read of a song whose
     /// catalog length the coordinator supplied, by which unit fits it; failing that, as ms once a
     /// value only milliseconds can explain (> 36,000) shows up. Until settled, a value is read as
@@ -49,6 +55,7 @@ public actor AppleScriptEngine: PlaybackEngine {
                 localDeviceName: String,
                 sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
                 permissionTimeout: Duration = .seconds(30),
+                silentTimeout: Duration = .seconds(2),
                 permissionWait: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
         self.runner = runner
         self.launcher = launcher
@@ -56,6 +63,25 @@ public actor AppleScriptEngine: PlaybackEngine {
         self.sleep = sleep
         self.permissionTimeout = permissionTimeout
         self.permissionWait = permissionWait
+        self.silentCheck = TimedCall(name: "permission check", timeout: silentTimeout, wait: permissionWait)
+        self.acceptsCheck = TimedCall(name: "accepts-events check", timeout: silentTimeout, wait: permissionWait)
+    }
+
+    /// The check without a prompt; nil when macOS didn't answer within `silentTimeout` (or an
+    /// earlier check is still stuck).
+    private func checkSilently() async -> AutomationPermission? {
+        if !silentLateHooked {
+            silentLateHooked = true
+            await silentCheck.onLateAnswer { [weak self] answer in await self?.silentAnsweredLate(answer) }
+        }
+        let runner = self.runner
+        return await silentCheck.run { await runner.permission(askIfNeeded: false) }
+    }
+
+    /// A stuck check finally answered: it still counts (a grant switches back to the app).
+    private func silentAnsweredLate(_ answer: AutomationPermission) {
+        Self.log.notice("permission check answered late: \(String(describing: answer), privacy: .public)")
+        record(answer, running: runner.isRunning())
     }
 
     /// Told `true` when RIPdio is waiting for the person to allow it to control Spotify, `false`
@@ -73,7 +99,11 @@ public actor AppleScriptEngine: PlaybackEngine {
     /// active app and no ask is in flight. Never waits for the answer.
     public func askForPermissionAgain() async {
         guard permissionWaiting, !permissionGranted, runner.isRunning() else { return }
-        let silent = await runner.permission(askIfNeeded: false)
+        guard let silent = await checkSilently() else {
+            // macOS's permission service isn't answering: an ask would hang the same way.
+            Self.log.notice("permission check (again) timed out; not asking now")
+            return
+        }
         Self.log.notice("permission check (again): \(String(describing: silent), privacy: .public)")
         guard record(silent) == .notDetermined, ask == nil else { return }
         guard await runner.canAskForPermission() else {
@@ -293,11 +323,16 @@ public actor AppleScriptEngine: PlaybackEngine {
     /// A just-launched Spotify is ready once a state read succeeds. Before the user has
     /// answered the permission prompt a script would raise it under a 2 s timeout, so then
     /// readiness is asked of macOS without prompting.
+    /// A permission service that doesn't answer counts as ready: the permission check after it
+    /// sends the call to Connect at once, rather than waiting out the 10 s launch wait.
     private func answers() async -> Bool {
-        switch await runner.permission(askIfNeeded: false) {
-        case .granted: return (try? await runner.run(SpotifyScript.state)) != nil
-        case .denied: return true  // Nothing will be sent; the caller falls back to Connect.
-        case .notDetermined: return await runner.acceptsEvents()
+        switch await checkSilently() {
+        case .granted?: return (try? await runner.run(SpotifyScript.state)) != nil
+        case .denied?: return true  // Nothing will be sent; the caller falls back to Connect.
+        case .notDetermined?:
+            let runner = self.runner
+            return await acceptsCheck.run { await runner.acceptsEvents() } ?? true
+        case nil: return true
         }
     }
 
@@ -310,7 +345,13 @@ public actor AppleScriptEngine: PlaybackEngine {
     /// so the prompt isn't cut off by the 2 s timeout.
     private func ensurePermission(waitForAnswer: Bool = false) async throws {
         if permissionGranted { return }
-        let silent = await runner.permission(askIfNeeded: false)
+        guard let silent = await checkSilently() else {
+            if permissionGranted { return }
+            // Stuck for RIPdio (seen live): treat as not answered yet, never as a wait.
+            Self.log.notice("permission check timed out; playing over Connect")
+            record(.notDetermined, running: runner.isRunning())
+            throw SpotifyScriptError.permissionPending
+        }
         if permissionGranted { return }  // an ask's answer landed meanwhile
         Self.log.notice("permission check: \(String(describing: silent), privacy: .public)")
         switch record(silent, running: runner.isRunning()) {
@@ -398,5 +439,75 @@ public actor AppleScriptEngine: PlaybackEngine {
             }
         }
         return false
+    }
+}
+
+/// Runs one call at a time against a deadline. Callers get the answer, or nil once the call
+/// has gone `timeout` without one. A call past its deadline keeps its slot (and its thread)
+/// until it returns, so no second one piles up behind a stuck macOS service; meanwhile every
+/// caller gets nil at once.
+actor TimedCall<T: Sendable> {
+    private struct InFlight {
+        let id: Int
+        var overdue = false
+        var waiters: [CheckedContinuation<T?, Never>] = []
+        var timer: Task<Void, Never>?
+    }
+    private let name: String
+    private let timeout: Duration
+    private let wait: @Sendable (Duration) async -> Void
+    private var inFlight: InFlight?
+    private var started = 0
+    private var lateHandler: (@Sendable (T) async -> Void)?
+
+    /// Told the answer of a call that returned after its deadline.
+    func onLateAnswer(_ handler: @escaping @Sendable (T) async -> Void) { lateHandler = handler }
+    private static var log: Logger { Logger(subsystem: "app.ripdio", category: "applescript") }
+
+    init(name: String, timeout: Duration, wait: @escaping @Sendable (Duration) async -> Void) {
+        self.name = name
+        self.timeout = timeout
+        self.wait = wait
+    }
+
+    func run(_ body: @escaping @Sendable () async -> T) async -> T? {
+        if let current = inFlight {
+            if current.overdue { return nil }
+        } else {
+            started += 1
+            let id = started
+            inFlight = InFlight(id: id)
+            Task { let value = await body(); self.finish(id, value) }
+            let timeout = self.timeout, wait = self.wait
+            inFlight?.timer = Task {
+                await wait(timeout)
+                guard !Task.isCancelled else { return }
+                self.expire(id)
+            }
+        }
+        return await withCheckedContinuation { continuation in
+            inFlight?.waiters.append(continuation)
+        }
+    }
+
+    private func finish(_ id: Int, _ value: T) {
+        guard let current = inFlight, current.id == id else { return }
+        if current.overdue {
+            Self.log.notice("\(self.name, privacy: .public) answered late")
+            if let lateHandler { Task { await lateHandler(value) } }
+        }
+        inFlight = nil
+        current.timer?.cancel()
+        current.waiters.forEach { $0.resume(returning: value) }
+    }
+
+    private func expire(_ id: Int) {
+        guard var current = inFlight, current.id == id, !current.overdue else { return }
+        Self.log.notice("\(self.name, privacy: .public) timed out")
+        current.overdue = true
+        let waiters = current.waiters
+        current.waiters = []
+        inFlight = current
+        waiters.forEach { $0.resume(returning: nil) }
     }
 }

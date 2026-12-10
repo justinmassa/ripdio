@@ -26,6 +26,9 @@ final class FakeScriptRunner: SpotifyScripting, @unchecked Sendable {
     /// Asks with the prompt hang until `answerHeldAsks` (a prompt macOS never showed).
     private var _holdAsks = false
     private var _heldAsks: [CheckedContinuation<AutomationPermission, Never>] = []
+    /// Checks without a prompt (and `acceptsEvents`) hang too: macOS's permission service stuck.
+    private var _holdSilent = false
+    private var _heldSilent: [CheckedContinuation<Void, Never>] = []
 
     init(running: Bool = true) { _running = running }
 
@@ -56,6 +59,26 @@ final class FakeScriptRunner: SpotifyScripting, @unchecked Sendable {
     }
 
     func canAskForPermission() async -> Bool { lock.withLock { _active } }
+    func holdSilentChecks() { lock.withLock { _holdSilent = true } }
+    var heldSilentCount: Int { lock.withLock { _heldSilent.count } }
+    func releaseSilentChecks() {
+        let held: [CheckedContinuation<Void, Never>] = lock.withLock {
+            _holdSilent = false
+            defer { _heldSilent = [] }
+            return _heldSilent
+        }
+        held.forEach { $0.resume() }
+    }
+    /// Suspends while silent checks are held.
+    private func silentGate() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let now: Bool = lock.withLock {
+                if _holdSilent { _heldSilent.append(c); return false }
+                return true
+            }
+            if now { c.resume() }
+        }
+    }
 
     /// Called by `ScriptLauncher`.
     func launched(runningAfterChecks: Int, unreadyProbes: Int) {
@@ -65,7 +88,8 @@ final class FakeScriptRunner: SpotifyScripting, @unchecked Sendable {
     }
 
     func acceptsEvents() async -> Bool {
-        lock.withLock {
+        await silentGate()
+        return lock.withLock {
             _events.append("accepts?")
             if _unreadyProbes > 0 { _unreadyProbes -= 1; return false }
             return _running
@@ -85,6 +109,7 @@ final class FakeScriptRunner: SpotifyScripting, @unchecked Sendable {
     func permission(askIfNeeded: Bool) async -> AutomationPermission {
         // Suspends like the real prompt, so a second caller can arrive while the first waits.
         for _ in 0..<5 { await Task.yield() }
+        if !askIfNeeded { await silentGate() }
         let hold: Bool = lock.withLock {
             _permissionAsks.append(askIfNeeded)
             _events.append("permission \(askIfNeeded)")
@@ -155,10 +180,11 @@ final class ScriptLauncher: SpotifyAppLaunching, @unchecked Sendable {
 
 func scriptEngine(_ runner: FakeScriptRunner, _ launcher: ScriptLauncher? = nil,
                   _ log: EngineSleepLog = EngineSleepLog(),
-                  permissionTimeout: Duration = .seconds(30)) -> AppleScriptEngine {
+                  permissionTimeout: Duration = .seconds(30),
+                  silentTimeout: Duration = .seconds(2)) -> AppleScriptEngine {
     AppleScriptEngine(runner: runner, launcher: launcher ?? ScriptLauncher(runner),
                       localDeviceName: "Test MacBook", sleep: { log.add($0) },
-                      permissionTimeout: permissionTimeout)
+                      permissionTimeout: permissionTimeout, silentTimeout: silentTimeout)
 }
 
 @Suite struct AppleScriptEngineTests {
