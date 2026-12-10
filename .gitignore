@@ -6,3 +6,7 @@ build/
 xcuserdata/
 DerivedData/
 *.key
+
+# QA screenshots stay local (they show a real account and album art)
+docs/qa/*.png
+docs/qa/*.jpg
