@@ -13,7 +13,7 @@
       <sparkle:version>1</sparkle:version>
       <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/<owner>/ripdio/releases/download/v0.1.0/RIPdio-0.1.0.zip"
+      <enclosure url="https://github.com/justinmassa/ripdio/releases/download/v0.1.0/RIPdio-0.1.0.zip"
                  sparkle:edSignature="SIGNATURE_FROM_sign_update"
                  length="LENGTH_IN_BYTES"
                  type="application/octet-stream"/>
