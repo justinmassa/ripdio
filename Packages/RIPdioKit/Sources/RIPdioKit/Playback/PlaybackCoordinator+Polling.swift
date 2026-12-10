@@ -198,7 +198,10 @@ extension PlaybackCoordinator {
             } else if !inGrace {
                 awaitingSentURI = false
                 // Spotify never moved off the song it had: not the song's fault, and not a takeover.
-                if !sentSeen, uri == prePlayURI, sentURI != nil, !suspended, !stopped {
+                // With no read before the play (Spotify was closed and just launched), a paused
+                // song is the one it restored, not the user's pick (second review M-1).
+                let didntMove = uri == prePlayURI || (prePlayURI == nil && !state.isPlaying)
+                if !sentSeen, didntMove, sentURI != nil, !suspended, !stopped {
                     landingDidFail()
                     reflect(state)
                     return

@@ -193,3 +193,36 @@ actor SlowPlayEngine: PlaybackEngine {
     func transferHere() async throws {}
     func stateIsLocal() async -> Bool { true }
 }
+
+// MARK: - M-1: a Web API start into a just-launched Spotify showing its restored song
+
+@MainActor
+@Suite struct JustLaunchedWebStartTests {
+    /// Spotify was closed (no read before the play), launched, and shows its restored song paused
+    /// past the grace window: Spotify didn't move, so it isn't the user taking over.
+    @Test func theRestoredSongIsNotATakeover() async throws {
+        let rig = Rig(); let c = rig.make()
+        c.play(album("A", 5), gesture: .plain); await c.actionTask?.value
+        try await rig.engine.setStates([state(uri: "spotify:track:restored", playing: false, progress: 30_000)])
+        for _ in 0..<8 { rig.nowBox.advance(1); await c.tick() }
+        #expect(!c.isFollowingSpotify)
+        #expect(c.lastError == UserFacingError(PlaybackEngineError.spotifyNotReady))
+        // The song lands late after all: RIPdio drives again, so the album carries on.
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true, progress: 1_000)])
+        rig.nowBox.advance(1); await c.tick()
+        #expect(!c.isFollowingSpotify)
+        #expect(c.lastError == nil)
+        #expect(c.isPlaying)
+    }
+
+    /// A song playing that RIPdio didn't send, after the window, is still the user's pick.
+    @Test func aPlayingOtherSongIsStillATakeover() async throws {
+        let rig = Rig(); let c = rig.make()
+        c.play(album("A", 5), gesture: .plain); await c.actionTask?.value
+        try await rig.engine.setStates([state(uri: "spotify:track:A1", playing: true, progress: 1_000)])
+        rig.nowBox.advance(1); await c.tick()
+        try await rig.engine.setStates([state(uri: "spotify:track:mine", playing: true, progress: 5_000)])
+        for _ in 0..<3 { rig.nowBox.advance(1); await c.tick() }
+        #expect(c.isFollowingSpotify)
+    }
+}
