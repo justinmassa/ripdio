@@ -46,8 +46,8 @@ targets:
         ENABLE_APP_SANDBOX: NO
         # Hardened runtime: sending Apple Events to Spotify needs this entitlement.
         CODE_SIGN_ENTITLEMENTS: RIPdio/RIPdio.entitlements
-        MARKETING_VERSION: "0.2.0"
-        CURRENT_PROJECT_VERSION: "2"
+        MARKETING_VERSION: "0.2.1"
+        CURRENT_PROJECT_VERSION: "3"
         # Debug runs locally with an ad-hoc signature and needs no team.
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"
