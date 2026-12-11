@@ -67,4 +67,12 @@ import Testing
         s.focusChanged(true)
         #expect(s.returnQuery(text: "   ") == nil)
     }
+
+    /// Where the edited text sits wins over the focus record, either way.
+    @Test func theFieldsPlaceOnScreenWinsOverAStaleFocusRecord() {
+        let unfocused = SearchDropdownState()
+        #expect(unfocused.returnQuery(text: "pelican", editorInSearchField: true) == "pelican")
+        #expect(typed().returnQuery(text: "pelican", editorInSearchField: false) == nil)
+        #expect(typed().returnQuery(text: "pelican", editorInSearchField: nil) == "pelican")
+    }
 }

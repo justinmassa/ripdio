@@ -59,7 +59,7 @@ final class KeyboardShortcuts {
         if mods.isEmpty, keyCode == Key.returnKey || keyCode == Key.keypadEnter,
            window === model.mainWindow, let editor = window.firstResponder as? NSTextView,
            !editor.hasMarkedText() {
-            return model.submitSearchFromReturn()
+            return model.submitSearchFromReturn(editor: editor)
         }
         guard mods.isEmpty, !(window.firstResponder is NSText) else { return false }
         // A focused grid (collection view) moves its selection with the arrows; let it.

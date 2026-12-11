@@ -26,10 +26,14 @@ public struct SearchDropdownState: Equatable, Sendable {
 
     /// What Return in the field searches for: its current text whenever the field has focus and
     /// holds any, edited or not (owner polish: Return on a query left from before did nothing).
-    /// Nil when there is nothing to search or the field isn't focused.
-    public func returnQuery(text: String) -> String? {
+    /// Nil when there is nothing to search or the key isn't the search field's.
+    ///
+    /// - Parameter editorInSearchField: whether the text being edited sits where the search field
+    ///   is on screen; nil when that can't be told (then the focus record decides). When known it
+    ///   wins, so a stale focus record neither drops Return nor takes it from another field.
+    public func returnQuery(text: String, editorInSearchField: Bool? = nil) -> String? {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return focused && !q.isEmpty ? q : nil
+        return (editorInSearchField ?? focused) && !q.isEmpty ? q : nil
     }
 
     public func isShown(text: String, nowPlaying: Bool) -> Bool {

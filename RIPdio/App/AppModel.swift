@@ -817,11 +817,23 @@ final class AppModel {
     /// edited or not, and hands the keys back to playback. False when the field isn't focused or is
     /// empty (the key goes on as usual). Called from the key monitor, so it doesn't depend on
     /// SwiftUI's submit, which a query left from before didn't reach (owner polish).
-    func submitSearchFromReturn() -> Bool {
-        guard let q = searchDropdown.returnQuery(text: searchText) else { return false }
+    func submitSearchFromReturn(editor: NSTextView) -> Bool {
+        guard let q = searchDropdown.returnQuery(text: searchText,
+                                                 editorInSearchField: isInSearchField(editor)) else { return false }
         navigate(.search(q))
         dismissSearch()
         return true
+    }
+
+    /// Whether this field editor is editing the toolbar search field: the text field it edits sits
+    /// inside the search field's frame (window top-left coordinates, as `searchMouseDown` uses).
+    /// Nil when that can't be told (no frame recorded yet, or no field behind the editor).
+    private func isInSearchField(_ editor: NSTextView) -> Bool? {
+        guard searchFieldFrame != .zero, let field = editor.delegate as? NSView,
+              let window = mainWindow, field.window === window, let content = window.contentView else { return nil }
+        var r = content.convert(field.bounds, from: field)
+        if !content.isFlipped { r.origin.y = content.bounds.height - r.maxY }
+        return searchFieldFrame.contains(CGPoint(x: r.midX, y: r.midY))
     }
 
     // MARK: - Player bar support
