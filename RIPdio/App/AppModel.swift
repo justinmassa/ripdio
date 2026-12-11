@@ -813,6 +813,17 @@ final class AppModel {
         navigate(.search(q))
     }
 
+    /// Return in the toolbar search field: opens the results page for whatever the field holds,
+    /// edited or not, and hands the keys back to playback. False when the field isn't focused or is
+    /// empty (the key goes on as usual). Called from the key monitor, so it doesn't depend on
+    /// SwiftUI's submit, which a query left from before didn't reach (owner polish).
+    func submitSearchFromReturn() -> Bool {
+        guard let q = searchDropdown.returnQuery(text: searchText) else { return false }
+        navigate(.search(q))
+        dismissSearch()
+        return true
+    }
+
     // MARK: - Player bar support
 
     /// From the player bar's slider: the coordinator shows it at once and sends it to Spotify.

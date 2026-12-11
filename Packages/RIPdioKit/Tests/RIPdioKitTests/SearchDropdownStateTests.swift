@@ -45,4 +45,26 @@ import Testing
     @Test func blankTextHidesIt() {
         #expect(!typed().isShown(text: "   ", nowPlaying: false))
     }
+
+    // MARK: Owner polish: Return on a query left from before
+
+    @Test func returnOnUntouchedTextSearchesIt() {
+        var s = typed()
+        s.close()                      // a row was picked or a click landed elsewhere
+        s.focusChanged(false)
+        s.focusChanged(true)           // back in the field, text not edited since
+        #expect(!s.isShown(text: "pelican", nowPlaying: false))
+        #expect(s.returnQuery(text: "pelican") == "pelican")
+    }
+
+    @Test func returnSearchesTheTrimmedTextWhileEditingToo() {
+        #expect(typed().returnQuery(text: "  pelican \n") == "pelican")
+    }
+
+    @Test func returnDoesNothingWithoutTextOrFocus() {
+        var s = SearchDropdownState()
+        #expect(s.returnQuery(text: "pelican") == nil)
+        s.focusChanged(true)
+        #expect(s.returnQuery(text: "   ") == nil)
+    }
 }

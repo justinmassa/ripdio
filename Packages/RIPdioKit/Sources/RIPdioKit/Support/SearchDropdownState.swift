@@ -24,6 +24,14 @@ public struct SearchDropdownState: Equatable, Sendable {
     /// Closes the dropdown; the field may keep its focus and text.
     public mutating func close() { editing = false }
 
+    /// What Return in the field searches for: its current text whenever the field has focus and
+    /// holds any, edited or not (owner polish: Return on a query left from before did nothing).
+    /// Nil when there is nothing to search or the field isn't focused.
+    public func returnQuery(text: String) -> String? {
+        let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return focused && !q.isEmpty ? q : nil
+    }
+
     public func isShown(text: String, nowPlaying: Bool) -> Bool {
         focused && editing && !nowPlaying && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
