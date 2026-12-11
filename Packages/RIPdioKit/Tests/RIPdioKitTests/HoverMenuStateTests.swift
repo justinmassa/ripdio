@@ -112,4 +112,17 @@ import Testing
         #expect(r4 == nil)
         #expect(s.highlighted == "Add to favorites")
     }
+
+    @Test func backOnAParentRowClosesTheSubmenuEvenIfItsExitNeverArrived() throws {
+        var s = HoverMenuState(submenuRow: Self.playlist)
+        _ = s.entered(row: Self.playlist)
+        s.enteredSubmenu()
+        s.entered(submenuRow: "Road trip")
+        let raw = s.entered(row: "Play later")   // no exitedSubmenu() first
+        let close = try #require(raw)
+        #expect(s.submenuHighlighted == nil)
+        s.closeFired(close)
+        #expect(!s.submenuOpen)
+        #expect(s.highlighted == "Play later")
+    }
 }

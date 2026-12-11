@@ -30,6 +30,9 @@ public struct HoverMenuState: Equatable, Sendable {
     ///   it lights nothing and opens nothing, but still closes an open submenu.
     public mutating func entered(row: String, enabled: Bool = true) -> Int? {
         highlighted = enabled ? row : nil
+        // On a main-menu row the pointer has left the submenu, even if its exit never arrived.
+        pointerInSubmenu = false
+        submenuHighlighted = nil
         if row == submenuRow {
             closeGeneration += 1   // cancels a pending close
             if enabled { submenuOpen = true; return nil }
