@@ -1,7 +1,11 @@
 import Foundation
 
 public enum DiscoveryError: Error, Equatable, Sendable {
+    public enum Service: String, Equatable, Sendable { case musicBrainz, listenBrainz }
     case network
+    /// The service answered but is overloaded or failing (HTTP 503, other 5xx, 429), after the one
+    /// retry. The internet connection is fine, so this never reads as "check your connection".
+    case serviceBusy(Service)
     /// No ListenBrainz username (or token, for the calls that need one) is set up.
     case listenBrainzMissing
     /// ListenBrainz has no user with that name.

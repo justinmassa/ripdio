@@ -118,7 +118,7 @@ import Testing
     @Test func failureNotCached() async throws {
         let sleeps = LockedBox<[Double]>([])
         let (mb, stub, _, _) = try rig(body: "busy", status: 503, sleeps: sleeps)
-        await #expect(throws: DiscoveryError.network) { try await mb.artistMBID("Boards of Canada") }
+        await #expect(throws: DiscoveryError.serviceBusy(.musicBrainz)) { try await mb.artistMBID("Boards of Canada") }
         // A 503 is retried once, then fails.
         #expect(stub.requests.count == 2)
         #expect(sleeps.value == [2])
@@ -151,7 +151,7 @@ import Testing
         stub.handler = { req in
             (HTTPURLResponse(url: req.url!, statusCode: 503, httpVersion: nil, headerFields: ["Retry-After": "120"])!, Data())
         }
-        await #expect(throws: DiscoveryError.network) { try await mb.releaseGroups(tag: "jazz", limit: 10) }
+        await #expect(throws: DiscoveryError.serviceBusy(.musicBrainz)) { try await mb.releaseGroups(tag: "jazz", limit: 10) }
         #expect(stub.requests.count == 2)
         #expect(sleeps.value == [5])
     }
@@ -160,7 +160,7 @@ import Testing
     @Test func serverErrorIsNotRetried() async throws {
         let sleeps = LockedBox<[Double]>([])
         let (mb, stub, _, _) = try rig(body: "x", status: 500, sleeps: sleeps)
-        await #expect(throws: DiscoveryError.network) { try await mb.artistMBID("Boards of Canada") }
+        await #expect(throws: DiscoveryError.serviceBusy(.musicBrainz)) { try await mb.artistMBID("Boards of Canada") }
         #expect(stub.requests.count == 1)
         #expect(sleeps.value.isEmpty)
     }
@@ -181,7 +181,16 @@ import Testing
 
     @Test func genreSearchFailureThrowsNetwork() async throws {
         let (mb, _, _, _) = try rig(body: "x", status: 503)
-        await #expect(throws: DiscoveryError.network) { try await mb.releaseGroups(tag: "jazz", limit: 10) }
+        await #expect(throws: DiscoveryError.serviceBusy(.musicBrainz)) { try await mb.releaseGroups(tag: "jazz", limit: 10) }
+        // A 404 or a transport failure is not "busy".
+        let (mb2, _, _, _) = try rig(body: "x", status: 404)
+        await #expect(throws: DiscoveryError.network) { try await mb2.releaseGroups(tag: "jazz", limit: 10) }
+    }
+
+    @Test func otherServerErrorsAreBusyWithoutRetry() async throws {
+        let (mb, stub, _, _) = try rig(body: "x", status: 502)
+        await #expect(throws: DiscoveryError.serviceBusy(.musicBrainz)) { try await mb.releaseGroups(tag: "rock", limit: 10) }
+        #expect(stub.requests.count == 1)
     }
 
     @Test func genresAreThirtyUnique() {

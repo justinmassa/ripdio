@@ -202,13 +202,13 @@ import Testing
                              headerFields: ["X-RateLimit-Reset-In": "1"])!, Data())
         }
         let lb2 = ListenBrainz(session: stub2.session, throttle: Self.noWait, sleep: { _ in })
-        await #expect(throws: DiscoveryError.network) { _ = try await lb2.listenCount(user: "rob") }
+        await #expect(throws: DiscoveryError.serviceBusy(.listenBrainz)) { _ = try await lb2.listenCount(user: "rob") }
         #expect(stub2.requests.count == 2)
     }
 
     @Test func otherErrorsAreNetwork() async throws {
         let (lb, _) = try rig(status: 500)
-        await #expect(throws: DiscoveryError.network) { _ = try await lb.sitewideTopArtists(range: .thisWeek, count: 1) }
+        await #expect(throws: DiscoveryError.serviceBusy(.listenBrainz)) { _ = try await lb.sitewideTopArtists(range: .thisWeek, count: 1) }
         let (lb2, _) = try rig(status: 404)  // not user-scoped
         await #expect(throws: DiscoveryError.network) { _ = try await lb2.sitewideTopArtists(range: .thisWeek, count: 1) }
     }

@@ -101,12 +101,16 @@ public actor MusicBrainzLookup {
                 throw DiscoveryError.network
             }
             if (200..<300).contains(http.statusCode) { return data }
-            guard http.statusCode == 503, attempt == 0 else { throw DiscoveryError.network }
+            guard http.statusCode == 503, attempt == 0 else {
+                throw Self.isBusy(http.statusCode) ? DiscoveryError.serviceBusy(.musicBrainz) : DiscoveryError.network
+            }
             let wait = Double(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? Self.busyWaitDefault
             await sleep(min(max(wait, 0), Self.busyWaitCap))
         }
-        throw DiscoveryError.network
+        throw DiscoveryError.serviceBusy(.musicBrainz)
     }
+
+    private static func isBusy(_ status: Int) -> Bool { status == 429 || (500..<600).contains(status) }
 
     private static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
         do { return try JSONDecoder().decode(type, from: data) } catch { throw DiscoveryError.network }

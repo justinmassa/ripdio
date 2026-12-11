@@ -260,9 +260,10 @@ public actor ListenBrainz {
             case 429 where attempt == 0:
                 let wait = Double(http.value(forHTTPHeaderField: "X-RateLimit-Reset-In") ?? "") ?? 1
                 await sleep(min(max(wait, 0), 10))
+            case 429, 500..<600: throw DiscoveryError.serviceBusy(.listenBrainz)
             default: throw DiscoveryError.network
             }
         }
-        throw DiscoveryError.network
+        throw DiscoveryError.serviceBusy(.listenBrainz)
     }
 }
