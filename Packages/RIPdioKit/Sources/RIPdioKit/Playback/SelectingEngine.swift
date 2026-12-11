@@ -22,14 +22,21 @@ public actor SelectingEngine: PlaybackEngine {
     private var waitingForPermission = false
     /// Songs start with a Web API play (one request each) because Spotify's AppleScript
     /// `play track` brings its window to the front (Spotify's bug since 1.2.31). Off for the
-    /// session once this Mac's Spotify can't be found over Connect; any other failure falls back
-    /// to AppleScript for that one play.
+    /// session on a free account. When this Mac's Spotify can't be found over Connect (a freshly
+    /// launched Spotify takes a while to register), paused for `connectRetryDelay`, then the
+    /// next song start looks again (one devices lookup), so at most one lookup a minute from
+    /// here. Any other failure falls back to AppleScript for that one play.
     private var startsOverConnect = true
+    private var connectStartsPausedUntil: Date?
+    private let now: @Sendable () -> Date
+    public static let connectRetryDelay: TimeInterval = 60
     private static let log = Logger(subsystem: "app.ripdio", category: "applescript")
 
-    public init(local: AppleScriptEngine, connect: ConnectEngine) {
+    public init(local: AppleScriptEngine, connect: ConnectEngine,
+                now: @escaping @Sendable () -> Date = { Date() }) {
         self.local = local
         self.connect = connect
+        self.now = now
     }
 
     public func kind() -> EngineKind { current }
@@ -108,6 +115,11 @@ public actor SelectingEngine: PlaybackEngine {
 
     private func startHere(uris: [String]?, context: String?, startMs: Int?) async -> StartHere {
         guard current == .appleScript, startsOverConnect else { return .notStarted }
+        if let until = connectStartsPausedUntil {
+            guard now() >= until else { return .notStarted }
+            Self.log.notice("Trying Connect again for song starts")
+            connectStartsPausedUntil = nil
+        }
         do {
             _ = try await local.prepare()
             localAnswered()
@@ -123,8 +135,8 @@ public actor SelectingEngine: PlaybackEngine {
             current = .connect
             waitingForPermission = false
         } catch PlaybackEngineError.deviceNotFound {
-            Self.log.notice("This Mac's Spotify isn't visible over Connect; songs start over AppleScript")
-            startsOverConnect = false
+            Self.log.notice("This Mac's Spotify isn't visible over Connect; songs start over AppleScript for \(Int(Self.connectRetryDelay), privacy: .public) s")
+            connectStartsPausedUntil = now().addingTimeInterval(Self.connectRetryDelay)
         } catch SpotifyError.premiumRequired {
             // A free account: every Web API play is refused, so don't spend one per song (M-8).
             Self.log.notice("Web API plays need Premium; songs start over AppleScript for this session")

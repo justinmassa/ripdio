@@ -43,18 +43,61 @@ extension FakePlayerAPI {
         #expect(await api.playCalls.count == 2)   // the next song tries the Web API again
     }
 
-    /// This Mac's Spotify isn't visible over Connect: AppleScript plays for the rest of the
-    /// session, after a single lookup.
-    @Test func noConnectDeviceStopsWebStarts() async throws {
+    /// This Mac's Spotify isn't visible over Connect (a freshly launched Spotify registers late):
+    /// songs start over AppleScript for a minute, with no further lookups in that minute.
+    @Test func noConnectDevicePausesWebStartsWithoutMoreLookups() async throws {
         let runner = FakeScriptRunner()
         let api = FakePlayerAPI(deviceLists: [[]])
         let connect = ConnectEngine(api: api, launcher: FakeLauncher(), localDeviceName: "Test MacBook", sleep: { _ in })
-        let e = SelectingEngine(local: scriptEngine(runner), connect: connect)
+        let clock = NowBox()
+        let e = SelectingEngine(local: scriptEngine(runner), connect: connect, now: { clock.value })
         try await e.play(trackURIs: ["spotify:track:a"], startMs: 0)
+        clock.advance(30)
         try await e.play(trackURIs: ["spotify:track:b"], startMs: 0)
+        clock.advance(29)
+        try await e.playContext("spotify:playlist:p", shuffle: false)
         #expect(await api.devicesCalls == 1)
         #expect(await api.playCalls.isEmpty)
         #expect(runner.sources.contains(SpotifyScript.playTrack("spotify:track:b")))
+        #expect(runner.sources.contains(SpotifyScript.playContext("spotify:playlist:p")))
+    }
+
+    /// After the pause, the next song start tries Connect again (one lookup) and, once Spotify
+    /// has registered, starts over the Web API without `play track`.
+    @Test func songStartAfterThePauseTriesConnectAgain() async throws {
+        let runner = FakeScriptRunner()
+        let api = FakePlayerAPI(deviceLists: [[], [mac]])
+        let connect = ConnectEngine(api: api, launcher: FakeLauncher(), localDeviceName: "Test MacBook", sleep: { _ in })
+        let clock = NowBox()
+        let e = SelectingEngine(local: scriptEngine(runner), connect: connect, now: { clock.value })
+        try await e.play(trackURIs: ["spotify:track:a"], startMs: 0)
+        #expect(runner.sources.contains(SpotifyScript.playTrack("spotify:track:a")))
+        clock.advance(SelectingEngine.connectRetryDelay)
+        try await e.play(trackURIs: ["spotify:track:b"], startMs: 0)
+        #expect(await api.devicesCalls == 2)
+        #expect(await api.playCalls.map(\.uris) == [["spotify:track:b"]])
+        #expect(!runner.sources.contains(SpotifyScript.playTrack("spotify:track:b")))
+        // Found: later songs reuse the device, no more lookups.
+        try await e.play(trackURIs: ["spotify:track:c"], startMs: 0)
+        #expect(await api.devicesCalls == 2)
+        #expect(await api.playCalls.count == 2)
+    }
+
+    /// Still not visible after the pause: one more lookup, then another minute's pause.
+    @Test func secondMissPausesAgain() async throws {
+        let runner = FakeScriptRunner()
+        let api = FakePlayerAPI(deviceLists: [[]])
+        let connect = ConnectEngine(api: api, launcher: FakeLauncher(), localDeviceName: "Test MacBook", sleep: { _ in })
+        let clock = NowBox()
+        let e = SelectingEngine(local: scriptEngine(runner), connect: connect, now: { clock.value })
+        try await e.play(trackURIs: ["spotify:track:a"], startMs: 0)
+        clock.advance(61)
+        try await e.play(trackURIs: ["spotify:track:b"], startMs: 0)
+        #expect(await api.devicesCalls == 2)
+        clock.advance(59)
+        try await e.play(trackURIs: ["spotify:track:c"], startMs: 0)
+        #expect(await api.devicesCalls == 2)
+        #expect(runner.sources.contains(SpotifyScript.playTrack("spotify:track:c")))
     }
 
     /// A whole playlist starts over the Web API too; shuffle is set in the app.
