@@ -253,3 +253,33 @@ public actor ArtistAboutSource {
         let entities: [String: Item]
     }
 }
+
+/// Whether an artist page's bio shows whole (owner polish: three lines by default, "More" to open
+/// it in place, "Less" to close it). Opening one artist's bio never carries to the next artist.
+public struct ArtistBioExpansion: Equatable, Sendable {
+    public static let collapsedLines = 3
+
+    public enum Control: Equatable, Sendable { case none, more, less }
+
+    public private(set) var artistID: String?
+    public private(set) var expanded = false
+
+    public init() {}
+
+    /// The page now shows this artist: a different one starts collapsed.
+    public mutating func show(artistID: String) {
+        guard artistID != self.artistID else { return }
+        self.artistID = artistID
+        expanded = false
+    }
+
+    public mutating func toggle() { expanded.toggle() }
+
+    /// The line limit for the bio text: three collapsed, none open.
+    public var lineLimit: Int? { expanded ? nil : Self.collapsedLines }
+
+    /// "More" only when three lines cut the bio short; "Less" whenever it is open.
+    public func control(truncated: Bool) -> Control {
+        expanded ? .less : truncated ? .more : .none
+    }
+}

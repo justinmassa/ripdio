@@ -31,7 +31,7 @@ struct ArtistView: View {
                             }
                             PlusMenuButton(model: model, target: .artist(a))
                         })
-                    if let about, about.id == a.id { ArtistAboutView(about: about.value) }
+                    if let about, about.id == a.id { ArtistAboutView(artistID: a.id, about: about.value) }
                 } else {
                     PageNote(text: headerProblem?.message ?? "Loading\u{2026}")
                 }
@@ -112,40 +112,107 @@ struct ArtistView: View {
     }
 }
 
-/// Rdio's artist bio: grey 13 pt text under the header, "More" to the Wikipedia article with the
-/// "From Wikipedia" credit (CC BY-SA), and the artist's own website. Links open in the default browser.
+/// Rdio's artist bio: grey 13 pt text under the header, three lines with "More" to open it in place
+/// and "Less" to close it (owner polish), then one small line with the "From Wikipedia" credit
+/// (CC BY-SA; links to the article) and the artist's own website. Links open in the default browser.
 private struct ArtistAboutView: View {
+    let artistID: String
     let about: ArtistAbout
+    @State private var expansion = ArtistBioExpansion()
+    /// The bio's height at three lines and whole, to tell whether three lines cut it short.
+    @State private var limitedHeight: CGFloat = 0
+    @State private var fullHeight: CGFloat = 0
+
+    private static let lessURL = URL(string: "ripdio-bio:less")!
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let bio = about.bio {
-                Text(bio)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color.rdio(.textSecondary))
-                    .lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 640, alignment: .leading)
-                    .textSelection(.enabled)
-            }
-            HStack(spacing: 16) {
-                if about.bio != nil, let page = about.wikipediaPage {
-                    HStack(spacing: 6) {
-                        Link("More", destination: page)
+        VStack(alignment: .leading, spacing: 6) {
+            if let bio = about.bio { bioText(bio) }
+            if about.bio != nil && about.wikipediaPage != nil || about.website != nil {
+                HStack(spacing: 12) {
+                    if about.bio != nil, let page = about.wikipediaPage {
+                        Link("From Wikipedia", destination: page)
                             .foregroundStyle(Color.rdio(.accent))
-                        Text("From Wikipedia")
-                            .foregroundStyle(Color.rdio(.textSecondary))
+                            .help(page.absoluteString)
+                    }
+                    if let site = about.website {
+                        Link("Website", destination: site)
+                            .foregroundStyle(Color.rdio(.accent))
+                            .help(site.host ?? site.absoluteString)
                     }
                 }
-                if let site = about.website {
-                    Link("Website", destination: site)
+                .font(.system(size: 11))
+            }
+        }
+        .frame(maxWidth: 640, alignment: .leading)
+        .padding(.top, 18)
+        .onChange(of: artistID, initial: true) { _, id in expansion.show(artistID: id) }
+    }
+
+    private var truncated: Bool { fullHeight > limitedHeight + 1 }
+
+    @ViewBuilder private func bioText(_ bio: String) -> some View {
+        let control = expansion.control(truncated: truncated)
+        Text(control == .less ? Self.withLess(bio) : AttributedString(bio))
+            .font(.system(size: 13))
+            .foregroundStyle(Color.rdio(.textSecondary))
+            .lineSpacing(3)
+            .lineLimit(expansion.lineLimit)
+            .truncationMode(.tail)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // "Less" is a link at the end of the open bio; it folds it, opening nothing.
+            .environment(\.openURL, OpenURLAction { url in
+                guard url == Self.lessURL else { return .systemAction }
+                expansion.toggle()
+                return .handled
+            })
+            .background(HeightReader { limitedHeight = $0 })
+            .background(
+                // The whole bio at the same width, unseen, to know whether three lines cut it.
+                Text(bio)
+                    .font(.system(size: 13))
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(HeightReader { fullHeight = $0 })
+                    .hidden(),
+                alignment: .topLeading)
+            .overlay(alignment: .bottomTrailing) {
+                if control == .more {
+                    Button("More") { expansion.toggle() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 13))
                         .foregroundStyle(Color.rdio(.accent))
-                        .help(site.host ?? site.absoluteString)
+                        .padding(.leading, 28)
+                        .background(
+                            LinearGradient(stops: [.init(color: Color.rdio(.page).opacity(0), location: 0),
+                                                   .init(color: Color.rdio(.page), location: 0.45)],
+                                           startPoint: .leading, endPoint: .trailing))
+                        .accessibilityLabel("Show the whole bio")
                 }
             }
-            .font(.system(size: 12))
+    }
+
+    /// The bio with a " Less" link at its end.
+    private static func withLess(_ bio: String) -> AttributedString {
+        var less = AttributedString(" Less")
+        less.link = lessURL
+        less.foregroundColor = Color.rdio(.accent)
+        return AttributedString(bio) + less
+    }
+}
+
+/// Reports its view's height when it appears and changes.
+private struct HeightReader: View {
+    let report: (CGFloat) -> Void
+
+    var body: some View {
+        GeometryReader { g in
+            Color.clear
+                .onAppear { report(g.size.height) }
+                .onChange(of: g.size.height) { _, h in report(h) }
         }
-        .padding(.top, 18)
     }
 }
 
