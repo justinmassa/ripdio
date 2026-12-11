@@ -502,3 +502,20 @@ final class CountingResolver: AlbumResolving, @unchecked Sendable {
         return list.map { _ in .miss }
     }
 }
+
+@Suite struct DiscoveryCacheStaleTests {
+    /// The genre page falls back to a cached list that is past its TTL when a refresh fails:
+    /// the cache returns it whatever its age; only the model's TTL decides when to refetch.
+    @Test func oldCopyStillLoads() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("stale-\(UUID().uuidString)")
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let box = LockedBox(t0)
+        let cache = DiscoveryCache(directory: dir, now: { box.value })
+        let list = LazyAlbums(pending: [ExternalAlbum(artist: "A", title: "B", releaseDate: nil, upc: nil)])
+        cache.store(list, key: DiscoveryCache.Key.genre("rock"))
+        box.mutate { $0 = t0.addingTimeInterval(30 * 86_400) }
+        let hit = try #require(cache.load(LazyAlbums.self, key: DiscoveryCache.Key.genre("rock")))
+        #expect(hit.age > 7 * 86_400)
+        #expect(hit.value == list)
+    }
+}

@@ -453,7 +453,9 @@ public final class LibraryStore {
             return (r.items, true)
         } catch {
             guard gen == generation else { return nil }
-            report(error)
+            // An incremental check of a list that was complete leaves it as it was: the library on
+            // screen (and on disk) is intact.
+            report(error, list: list, intact: stage == "incremental" && complete)
             if stage == "full" {
                 wholeReadStopped(list, error)
                 // The rows shown are this read's pages so far: the next whole read resumes after them.
@@ -539,7 +541,8 @@ public final class LibraryStore {
         var fresh: [Artist] = []
         var after: String?
         while true {
-            guard let page = await fetchPage(gen, { [api, after] in try await api.followedArtists(after: after) })
+            guard let page = await fetchPage(gen, list: "artists", intact: !progressive,
+                                             { [api, after] in try await api.followedArtists(after: after) })
             else { return }
             fresh += page.items
             if progressive { artists = fresh }
@@ -555,7 +558,8 @@ public final class LibraryStore {
         var fresh: [Playlist] = []
         var offset = 0
         while true {
-            guard let page = await fetchPage(gen, { [api, offset] in try await api.myPlaylists(offset: offset) })
+            guard let page = await fetchPage(gen, list: "playlists", intact: !progressive,
+                                             { [api, offset] in try await api.myPlaylists(offset: offset) })
             else { return }
             fresh += page.items
             if progressive { playlists = fresh }
@@ -600,22 +604,70 @@ public final class LibraryStore {
     /// One page, or nil when the load should stop: signed out meanwhile, cancelled, or failed
     /// (the failure goes to `loadError` with the precise cause, so a 403 or a 429 halfway through a
     /// big library never leaves Favorites quietly short).
-    private func fetchPage<P>(_ gen: Int, _ fetch: @Sendable () async throws -> P) async -> P? {
+    /// `intact`: the list was already loaded, so whatever this read misses leaves it as it was.
+    private func fetchPage<P>(_ gen: Int, list: String, intact: Bool,
+                              _ fetch: @Sendable () async throws -> P) async -> P? {
         do {
             let p = try await fetch()
             return gen == generation ? p : nil
         } catch {
             guard gen == generation else { return nil }
-            report(error)
+            report(error, list: list, intact: intact)
             return nil
         }
     }
 
-    /// The first failure of a refresh replaces whatever error was showing.
-    private func report(_ error: Error) {
-        guard !Self.isCancellation(error), !refreshFailed else { return }
+    /// Every failure is logged (the list, its endpoint and the cause). The first one a refresh
+    /// shows replaces whatever error was showing. "Check your connection" is only ever said for a
+    /// real connection failure: a cause the person can't act on (Spotify sent something RIPdio
+    /// couldn't read, a server error) shows nothing when the list was already intact, since the
+    /// library on screen is fine, and precise wording otherwise.
+    private func report(_ error: Error, list: String, intact: Bool) {
+        guard !Self.isCancellation(error) else { return }
+        let message = Self.loadFailureMessage(error, intact: intact)
+        libraryLog.error("""
+            library refresh: \(list, privacy: .public) (\(Self.endpoint(list), privacy: .public)) failed: \
+            \(Self.describe(error), privacy: .public); \(message == nil ? "not shown, the list on screen is intact" : "shown", privacy: .public)
+            """)
+        guard message != nil, !refreshFailed else { return }
         refreshFailed = true
-        loadError = quotaError(error, .library) ?? UserFacingError(error, fallback: "Couldn't load your library. Check your connection.")
+        loadError = quotaError(error, .library) ?? message
+    }
+
+    /// What the library strip says for a failed read, or nil to say nothing.
+    nonisolated static func loadFailureMessage(_ error: Error, intact: Bool) -> UserFacingError? {
+        if let precise = UserFacingError.precise(error) { return precise }
+        if intact { return nil }
+        switch error {
+        case SpotifyError.decoding:
+            return UserFacingError(message: "Spotify sent part of your library in a form RIPdio can\u{2019}t read. RIPdio tries again at the next sync.")
+        case SpotifyError.server, SpotifyAuthError.refreshFailed:
+            return UserFacingError(message: "Spotify had a problem on its side loading your library. RIPdio tries again at the next sync.")
+        default:
+            return UserFacingError(message: "Couldn\u{2019}t load your library from Spotify. RIPdio tries again at the next sync.")
+        }
+    }
+
+    nonisolated static func endpoint(_ list: String) -> String {
+        switch list {
+        case "albums": "/me/albums"
+        case "tracks": "/me/tracks"
+        case "artists": "/me/following"
+        case "playlists": "/me/playlists"
+        default: list
+        }
+    }
+
+    /// The error's type and status for the log, never a value Spotify sent.
+    nonisolated static func describe(_ error: Error) -> String {
+        switch error {
+        case SpotifyError.decoding: "SpotifyError.decoding (the endpoint's decode line above has the JSON path)"
+        case let e as SpotifyError: "SpotifyError.\(e)"
+        case let e as SpotifyAuthError: "SpotifyAuthError.\(e)"
+        case let e as URLError: "URLError \(e.code.rawValue)"
+        case let e as KeychainError: "KeychainError \(e.status)"
+        default: "\(type(of: error))"
+        }
     }
 
     private static func isCancellation(_ error: Error) -> Bool {

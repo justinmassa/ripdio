@@ -94,16 +94,35 @@ extension MainWindow {
     }
 }
 
-/// The content area: the current route and the error strip.
+/// The content area: the error strip, then the current route below it. The strip takes its own
+/// room, so a page's title starts under it, never behind it.
 private struct ContentArea: View {
     let model: AppModel
 
     var body: some View {
-        ZStack(alignment: .top) {
+        VStack(spacing: 0) {
+            strip
             RouteView(model: model)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        // A page wider than its room (a row of fixed-size tiles) overflows and is clipped here,
+        // never pushing the window's stack wider than the window, which centres it and cuts the
+        // sidebar off at the left.
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .background(Color.rdio(.page))
+    }
+
+    @ViewBuilder private var strip: some View {
+        Group {
             // Library actions never fail silently: their errors take the strip first.
             if let error = model.actionError {
                 ErrorStrip(error: error, action: { model.navigate(.settings) }, dismiss: { model.actionError = nil })
+            } else if model.waitingForSpotifyPermission {
+                // Songs still play (over Connect); this says why Spotify's app isn't driven.
+                ErrorStrip(error: UserFacingError(message: UserFacingError.permissionWaitingMessage,
+                                                  actionTitle: "Ask again"),
+                           action: { model.askSpotifyPermissionAgain() })
             } else if let error = model.library.lastError {
                 ErrorStrip(error: error, action: {}, dismiss: { model.library.lastError = nil })
             } else if let error = model.library.loadError {
@@ -118,12 +137,6 @@ private struct ContentArea: View {
                 ErrorStrip(error: error) { model.navigate(.settings) }
             }
         }
-        // A page wider than its room (a row of fixed-size tiles) overflows and is clipped here,
-        // never pushing the window's stack wider than the window, which centres it and cuts the
-        // sidebar off at the left.
-        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
-        .background(Color.rdio(.page))
     }
 }
 
@@ -220,7 +233,9 @@ private struct ErrorStrip: View {
             }
         }
         .padding(.horizontal, 40)
-        .frame(height: 32)
+        .padding(.vertical, 4)
+        // A long message (the permission one) wraps to a second line instead of being cut.
+        .frame(minHeight: 32)
         .background(ShellColor.strip)
         .overlay(alignment: .bottom) { Color.rdio(.hairline).frame(height: 1) }
     }

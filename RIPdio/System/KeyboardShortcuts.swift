@@ -18,6 +18,8 @@ final class KeyboardShortcuts {
         static let u: UInt16 = 32
         static let f: UInt16 = 3
         static let escape: UInt16 = 53
+        static let returnKey: UInt16 = 36
+        static let keypadEnter: UInt16 = 76
     }
 
     init(model: AppModel) {
@@ -51,6 +53,13 @@ final class KeyboardShortcuts {
             case Key.f: model.focusSearch(); return true
             default: return false
             }
+        }
+        // Return in the toolbar search field always opens the results page for its text, edited
+        // or not (owner polish). Not while an input method is composing: Return commits that.
+        if mods.isEmpty, keyCode == Key.returnKey || keyCode == Key.keypadEnter,
+           window === model.mainWindow, let editor = window.firstResponder as? NSTextView,
+           !editor.hasMarkedText() {
+            return model.submitSearchFromReturn(editor: editor)
         }
         guard mods.isEmpty, !(window.firstResponder is NSText) else { return false }
         // A focused grid (collection view) moves its selection with the arrows; let it.

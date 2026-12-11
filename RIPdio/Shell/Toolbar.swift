@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 import RIPdioKit
 
-/// The unified top row: traffic lights, back/forward, pill search, name menu and rAIdio sparkle.
+/// The unified top row: traffic lights, back/forward, pill search, and the name menu at the right
+/// edge. rAIdio lives in the sidebar only (owner polish 2026-12-10).
 struct ShellToolbar: View {
     @Bindable var model: AppModel
     @FocusState private var searchFocused: Bool
@@ -20,7 +21,6 @@ struct ShellToolbar: View {
             searchField
             Spacer(minLength: 12)
             nameMenu
-            sparkle
         }
         .padding(.leading, Self.trafficLightInset)
         .padding(.trailing, 16)
@@ -102,21 +102,6 @@ struct ShellToolbar: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .modernGlass(style, horizontalPadding: 12)
-    }
-
-    private var sparkle: some View {
-        Button { model.navigate(.raidio) } label: {
-            Image(systemName: Icons.sparkle)
-                .font(.system(size: 14))
-                .foregroundStyle(model.route == .raidio ? Color.rdio(.accent) : ShellColor.controlIcon)
-                .frame(width: 26, height: 24)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .modernGlass(style, horizontalPadding: 2)
-        .padding(.leading, 6)
-        .accessibilityLabel("rAIdio")
-        .help("rAIdio")
     }
 }
 

@@ -32,6 +32,7 @@ struct HowItWorksView: View {
                 spotify
                 spotifyLimits
                 listenBrainz
+                wikipedia
                 apple
                 raidio
                 onYourMac
@@ -78,13 +79,22 @@ struct HowItWorksView: View {
         section("ListenBrainz and MusicBrainz") {
             para("ListenBrainz is a free, open listening history run by the nonprofit MetaBrainz Foundation. MusicBrainz is its open music encyclopedia. Their data is free to use (CC0).")
             para("What RIPdio reads from ListenBrainz: the public charts for Trending, and similar artists and top songs for Stations. If you add your ListenBrainz username, it also reads your own listening history and stats. RIPdio never posts listens to ListenBrainz and never sends it anything from Spotify.")
-            para("What MusicBrainz gets: artist names, to find their IDs, and genre searches for Browse. When iTunes has no match for the blurred background art, RIPdio also sends the playing album's barcode (UPC), as Spotify lists it, and fetches the matching cover from the Cover Art Archive. Those images are used only for the blurred background and belong to their rights holders.")
+            para("What MusicBrainz gets: artist names, to find their IDs, and genre searches for Browse. On an artist page it also gets that artist's MusicBrainz ID, to find the artist's official website and Wikipedia article. When iTunes has no match for the blurred background art, RIPdio also sends the playing album's barcode (UPC), as Spotify lists it, and fetches the matching cover from the Cover Art Archive. Those images are used only for the blurred background and belong to their rights holders.")
             para("To use your own listening: make a free ListenBrainz account (you sign in with a MusicBrainz login), connect Spotify inside ListenBrainz so it records what you play from now on, and optionally import your Spotify extended streaming history file. History builds up over days.")
             para("Listening data from ListenBrainz. Music data from MusicBrainz.")
             links([("listenbrainz.org", SetupLinks.listenBrainz),
                    ("musicbrainz.org", SetupLinks.musicBrainz),
                    ("metabrainz.org", URL(string: "https://metabrainz.org")!),
                    ("coverartarchive.org", URL(string: "https://coverartarchive.org")!)])
+        }
+    }
+
+    private var wikipedia: some View {
+        section("Wikipedia") {
+            para("The short bio on an artist page comes from English Wikipedia. RIPdio asks only for the article MusicBrainz links to that artist, by its title, or by its Wikidata item when MusicBrainz names that instead (Wikidata then gives the title). Wikipedia and Wikidata get nothing else: no Spotify data, nothing about you. Bios and websites are kept on your Mac for 30 days. If nothing is found, the page shows nothing.")
+            para("Bios are from Wikipedia, under CC BY-SA; \u{201C}More\u{201D} opens the full article.")
+            links([("wikipedia.org", URL(string: "https://en.wikipedia.org")!),
+                   ("wikidata.org", URL(string: "https://www.wikidata.org")!)])
         }
     }
 

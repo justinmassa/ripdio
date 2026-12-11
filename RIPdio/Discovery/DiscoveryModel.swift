@@ -442,7 +442,9 @@ final class DiscoveryModel {
                                              fetch: @escaping @Sendable () async throws -> T) async {
         guard spotifyReady() else { return }
         let hit = cache.load(T.self, key: key)
-        if let hit, states[key] == nil {
+        // Paints the cached copy unless one is already showing (a failed or cancelled earlier try
+        // leaves a non-nil state, and must not hide it).
+        if let hit, states[key] != .loaded {
             apply(hit.value)
             states[key] = .loaded
         }
@@ -504,7 +506,10 @@ final class DiscoveryModel {
         } catch {
             guard gen == generation else { return }
             if Self.isCancellation(error) { endedCancelled = true; settleCancelled(key); return }
-            if states[key] != .loaded { states[key] = .failed }
+            // The old copy beats an empty page, whatever its age (TTL only decides when to refetch).
+            if states[key] != .loaded {
+                if let hit { apply(hit.value); states[key] = .loaded } else { states[key] = .failed }
+            }
             recordFailure(key, Self.failure(error, label: label), retry: retry)
         }
     }

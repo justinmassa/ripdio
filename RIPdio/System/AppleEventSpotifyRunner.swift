@@ -2,12 +2,17 @@ import AppKit
 import CoreServices
 import RIPdioKit
 
-/// Sends AppleScript to the Spotify Mac app. Every Apple Event, and the permission question,
-/// runs on one private serial queue, never the main thread, so a slow Spotify can't freeze
-/// the window. Compiled scripts are kept, since the state script runs every second.
+/// Sends AppleScript to the Spotify Mac app. Every script runs on one private serial queue,
+/// never the main thread, so a slow Spotify can't freeze the window. The permission questions
+/// run on their own concurrent queue, never the scripts' one: an ask whose prompt macOS never
+/// shows (RIPdio in the background) doesn't return, and once held every play, pause and state
+/// read behind it forever. Compiled scripts are kept, since the state script runs every second.
 final class AppleEventSpotifyRunner: SpotifyScripting, @unchecked Sendable {
     private static let bundleID = "com.spotify.client"
     private let queue = DispatchQueue(label: "app.ripdio.spotify-applescript", qos: .userInitiated)
+    /// Concurrent: a stuck ask holds one thread, and a check without a prompt still answers.
+    private let permissionQueue = DispatchQueue(label: "app.ripdio.spotify-permission", qos: .userInitiated,
+                                                attributes: .concurrent)
     /// The fixed scripts only (`SpotifyScript.fixed`), so the cache stays six entries.
     /// Touched only on `queue`.
     private var compiled: [String: NSAppleScript] = [:]
@@ -16,13 +21,19 @@ final class AppleEventSpotifyRunner: SpotifyScripting, @unchecked Sendable {
         !NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).isEmpty
     }
 
+    /// macOS shows the prompt only for the active app.
+    func canAskForPermission() async -> Bool {
+        await MainActor.run { NSApp.isActive }
+    }
+
     func permission(askIfNeeded: Bool) async -> AutomationPermission {
         await withCheckedContinuation { continuation in
-            queue.async {
+            permissionQueue.async {
                 let target = NSAppleEventDescriptor(bundleIdentifier: Self.bundleID)
                 guard let desc = target.aeDesc else { return continuation.resume(returning: .notDetermined) }
-                // Blocks while macOS shows "RIPdio wants to control Spotify"; that's why this is
-                // off the main thread and outside any script's timeout.
+                // Blocks while macOS shows "RIPdio wants to control Spotify" (for good if it never
+                // shows it); that's why this is off the main thread, off the scripts' queue and
+                // outside any script's timeout. The engine stops waiting after 30 s.
                 let status = AEDeterminePermissionToAutomateTarget(
                     desc, AEEventClass(typeWildCard), AEEventID(typeWildCard), askIfNeeded)
                 switch Int(status) {
@@ -39,7 +50,7 @@ final class AppleEventSpotifyRunner: SpotifyScripting, @unchecked Sendable {
     /// Asking without a prompt never shows one.
     func acceptsEvents() async -> Bool {
         await withCheckedContinuation { continuation in
-            queue.async {
+            permissionQueue.async {
                 let target = NSAppleEventDescriptor(bundleIdentifier: Self.bundleID)
                 guard let desc = target.aeDesc else { return continuation.resume(returning: false) }
                 let status = AEDeterminePermissionToAutomateTarget(

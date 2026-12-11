@@ -18,7 +18,8 @@ import Testing
         let log = EngineSleepLog()
         try await scriptEngine(runner, launcher, log).play(trackURIs: ["spotify:track:a"], startMs: 0)
         let events = runner.events
-        let ask = try #require(events.firstIndex(of: "permission true"))
+        // Already allowed: the engine's own check (no prompt) is the last permission event.
+        let ask = try #require(events.lastIndex(of: "permission false"))
         let firstSend = try #require(events.firstIndex(of: "run"))
         // Five readiness reads (four fail), all before the question and the first send.
         #expect(events[..<ask].filter { $0 == "state" }.count == 5)

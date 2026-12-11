@@ -201,6 +201,12 @@ private func files(_ dir: URL) -> [String] {
     @Test func networkErrorsSayCheckYourConnection() {
         #expect(UserFacingError(URLError(.notConnectedToInternet)).message == "Couldn't reach Spotify. Check your connection.")
         #expect(UserFacingError(DiscoveryError.network).message == "Couldn't connect. Check your connection.")
+        // A busy service is not a connection problem (seen live: MusicBrainz 503 on Browse > Rock).
+        let mb = UserFacingError(DiscoveryError.serviceBusy(.musicBrainz), fallback: "Couldn't load \u{201C}rock\u{201D}. Check your connection.")
+        #expect(mb.message == "MusicBrainz, where RIPdio gets genres, is busy right now. Try again in a few minutes.")
+        let lb = UserFacingError(DiscoveryError.serviceBusy(.listenBrainz), fallback: "x")
+        #expect(lb.message == "ListenBrainz, where RIPdio gets listening data, is busy right now. Try again in a few minutes.")
+        #expect(!mb.message.contains("connection") && !lb.message.contains("connection"))
     }
 
     @Test func preciseCausesWinOverAFallback() {

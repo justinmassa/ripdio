@@ -11,6 +11,11 @@ public struct UserFacingError: Sendable, Equatable {
     public var actionTitle: String?
     public var action: SettingsDestination?
 
+    /// macOS hasn't answered whether RIPdio may control the Spotify app. Seen live: its
+    /// permission service hangs and never shows the question until the Mac restarts, so the copy
+    /// says what's happening and what fixes it, not "click Allow" on a dialog that isn't there.
+    public static let permissionWaitingMessage = "RIPdio can\u{2019}t control the Spotify app right now, so it\u{2019}s playing through Spotify\u{2019}s web connection (this uses Spotify\u{2019}s daily limit). Restarting your Mac usually fixes this; then press Play and click OK when macOS asks."
+
     public init(message: String, actionTitle: String? = nil, action: SettingsDestination? = nil) {
         self.message = message
         self.actionTitle = actionTitle
@@ -58,6 +63,8 @@ public struct UserFacingError: Sendable, Equatable {
             return UserFacingError(message: "Spotify didn\u{2019}t answer in time. Try again in a moment.")
         case SpotifyScriptError.notRunning:
             return UserFacingError(message: "Spotify isn\u{2019}t open. Press play to start it again.")
+        case SpotifyScriptError.permissionPending:
+            return UserFacingError(message: UserFacingError.permissionWaitingMessage)
         case SpotifyScriptError.notPermitted:
             return UserFacingError(message: "RIPdio isn\u{2019}t allowed to control Spotify. Allow it in System Settings, Privacy & Security, Automation.")
         case SpotifyScriptError.failed:
@@ -66,6 +73,10 @@ public struct UserFacingError: Sendable, Equatable {
             return UserFacingError(message: quotaMessage(resetIn: seconds))
         case SpotifyError.rateLimited:
             return UserFacingError(message: "Spotify is busy. Trying again in a moment.")
+        case DiscoveryError.serviceBusy(.musicBrainz):
+            return UserFacingError(message: "MusicBrainz, where RIPdio gets genres, is busy right now. Try again in a few minutes.")
+        case DiscoveryError.serviceBusy(.listenBrainz):
+            return UserFacingError(message: "ListenBrainz, where RIPdio gets listening data, is busy right now. Try again in a few minutes.")
         case DiscoveryError.network:
             return UserFacingError(message: "Couldn't connect. Check your connection.")
         case let e as URLError where e.code != .cancelled:
@@ -118,8 +129,9 @@ public enum QuotaFeature: String, Sendable {
 }
 
 extension UserFacingError {
-    /// The message is about Spotify's daily limit (it clears when the limit lifts).
-    public var isQuotaMessage: Bool { message.contains("Spotify\u{2019}s daily limit") }
+    /// The message is about Spotify's daily limit (it clears when the limit lifts). Every quota
+    /// message starts with it; others (the permission strip) may mention the limit in passing.
+    public var isQuotaMessage: Bool { message.hasPrefix("Spotify\u{2019}s daily limit") }
 
     /// "Spotify's daily limit for Liked Songs is used up until 3:40 PM. Playing music still works."
     /// The time carries a short date when it isn't today.

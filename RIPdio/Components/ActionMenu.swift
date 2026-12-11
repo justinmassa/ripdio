@@ -84,12 +84,16 @@ struct ActionMenuHost: View {
 }
 
 /// Play later, Add to favorites, Add to playlist ▸, Start station, Open in Spotify.
+/// Hover follows a native Mac menu (`HoverMenuState`): one row lit at a time, the submenu opens
+/// on its row and closes shortly after the pointer rests on another row, unless it reaches the
+/// submenu first.
 struct ActionMenu: View {
     static let width: CGFloat = 190
+    static let playlistRow = "Add to playlist"
     let model: AppModel
     let target: ActionTarget
     var submenuLeft = false
-    @State private var showPlaylists = false
+    @State private var hover = HoverMenuState(submenuRow: ActionMenu.playlistRow)
 
     var body: some View {
         // Both columns are always laid out so the main menu never moves when the submenu
@@ -101,10 +105,12 @@ struct ActionMenu: View {
         }
         .onAppear {
             #if DEBUG
-            if PreviewCatalog.forceHover { showPlaylists = true }
+            if PreviewCatalog.forceHover { hover.forceOpen() }
             #endif
         }
     }
+
+    private var playlistsEnabled: Bool { !model.editablePlaylists.isEmpty }
 
     private var mainColumn: some View {
             VStack(alignment: .leading, spacing: 0) {
@@ -116,16 +122,17 @@ struct ActionMenu: View {
                     row(saved ? "Remove from favorites" : "Add to favorites") { model.toggleFavorite(target) }
                 }
                 if target.canQueue {
-                    MenuRow(title: "Add to playlist", submenu: true, enabled: !model.editablePlaylists.isEmpty,
-                            highlighted: showPlaylists) {}
-                        .onHover { if $0 { showPlaylists = true } }
+                    MenuRow(title: Self.playlistRow, submenu: true, enabled: playlistsEnabled,
+                            highlighted: hover.highlighted == Self.playlistRow) {}
+                        .onHover { inside in
+                            if inside { enter(Self.playlistRow, enabled: playlistsEnabled) }
+                            else { hover.exited(row: Self.playlistRow) }
+                        }
                 }
                 row("Start station", enabled: target.stationArtist != nil) {
                     if let artist = target.stationArtist { model.startStation(.artist(name: artist)) }
                 }
-                    .onHover { if $0 { showPlaylists = false } }
                 row("Open in Spotify") { model.openInSpotify(target.uri) }
-                    .onHover { if $0 { showPlaylists = false } }
             }
             .padding(.vertical, 5)
             .frame(width: Self.width)
@@ -136,7 +143,14 @@ struct ActionMenu: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(model.editablePlaylists) { p in
-                            row(p.name) { model.addToPlaylist(p.id, uris: [target.uri]) }
+                            MenuRow(title: p.name, submenu: false, enabled: true,
+                                    highlighted: hover.submenuHighlighted == p.id) {
+                                model.actionMenu = nil
+                                model.addToPlaylist(p.id, uris: [target.uri])
+                            }
+                            .onHover { inside in
+                                if inside { hover.entered(submenuRow: p.id) } else { hover.exited(submenuRow: p.id) }
+                            }
                         }
                     }
                     .padding(.vertical, 5)
@@ -145,23 +159,39 @@ struct ActionMenu: View {
                 .frame(maxHeight: 300)
                 .fixedSize(horizontal: false, vertical: true)
                 .menuCard()
+                .onHover { inside in
+                    if inside { hover.enteredSubmenu() } else { hover.exitedSubmenu() }
+                }
                 .padding(.top, rowOffsetOfPlaylistRow)
-                .opacity(showPlaylists ? 1 : 0)
-                .allowsHitTesting(showPlaylists)
+                .opacity(hover.submenuOpen ? 1 : 0)
+                .allowsHitTesting(hover.submenuOpen)
     }
 
     private var rowOffsetOfPlaylistRow: CGFloat {
         CGFloat((target.canQueue ? 1 : 0) + (target.canFavorite ? 1 : 0)) * MenuRow.height
     }
 
+    /// Lights the row; when that leaves the submenu open on another row, closes it after the grace.
+    private func enter(_ title: String, enabled: Bool) {
+        guard let generation = hover.entered(row: title, enabled: enabled) else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(HoverMenuState.closeDelay))
+            hover.closeFired(generation)
+        }
+    }
+
     private func row(_ title: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
-        MenuRow(title: title, submenu: false, enabled: enabled, highlighted: false) {
+        MenuRow(title: title, submenu: false, enabled: enabled, highlighted: hover.highlighted == title) {
             model.actionMenu = nil
             action()
+        }
+        .onHover { inside in
+            if inside { enter(title, enabled: enabled) } else { hover.exited(row: title) }
         }
     }
 }
 
+/// One menu row. It doesn't track the pointer itself: the menu decides which single row is lit.
 private struct MenuRow: View {
     static let height: CGFloat = 26
     let title: String
@@ -169,10 +199,9 @@ private struct MenuRow: View {
     let enabled: Bool
     let highlighted: Bool
     let action: () -> Void
-    @State private var hover = false
 
     var body: some View {
-        let lit = enabled && (hover || highlighted)
+        let lit = enabled && highlighted
         Button(action: action) {
             HStack {
                 Text(title).font(.system(size: 13)).lineLimit(1)
@@ -187,7 +216,7 @@ private struct MenuRow: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .onHover { hover = $0 }
+        .contentShape(Rectangle())   // a disabled row still reports the pointer (closes the submenu)
     }
 }
 

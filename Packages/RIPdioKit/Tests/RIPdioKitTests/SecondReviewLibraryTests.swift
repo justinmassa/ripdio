@@ -28,6 +28,8 @@ private func savedAlbum(_ id: String, _ addedAt: String) -> SavedAlbum {
         await second.value
         #expect(await api.savedAlbumsCalls == 1)
         #expect(s.albums.count == 5)
+        // The refresh that waited is not a failure (owner polish).
+        #expect(s.loadError == nil)
     }
 
     /// After a reset (sign-out) a refresh never joins the old account's.

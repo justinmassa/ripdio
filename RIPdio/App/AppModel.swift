@@ -50,6 +50,9 @@ final class AppModel {
     var userID: String?
     /// A failed library action (add to playlist, reorder) shown in the error strip.
     var actionError: UserFacingError?
+    /// macOS hasn't been answered about RIPdio controlling the Spotify app: songs play over
+    /// Spotify Connect meanwhile, and the strip asks the person to allow it.
+    var waitingForSpotifyPermission = false
     /// The open "+" action menu, drawn by the window's overlay host.
     var actionMenu: ActionMenuRequest?
     /// The toolbar search field's focus and whether it is being edited: the dropdown shows only
@@ -73,8 +76,9 @@ final class AppModel {
     var searchText = ""
     /// Bumped to ask the toolbar to focus the search field (Cmd-F).
     private(set) var searchFocusRequest = 0
-    /// Last volume set from the player bar, 0...1.
-    var volume: Double = 0.7
+    /// Spotify's volume on this Mac, 0...1, as the coordinator last read or set it; follows a
+    /// change made in the Spotify app. 0.7 only until the first read carries one.
+    var volume: Double { Double(coordinator.volumePercent ?? 70) / 100 }
     /// Stations screen: the slider (familiar 0 ... adventurous 1) and the AutoPlay switch.
     /// Both persist in `Settings`; the coordinator reads AutoPlay from the same defaults.
     var adventurousness: Double { didSet { var s = Settings(); s.adventurousness = adventurousness } }
@@ -97,6 +101,8 @@ final class AppModel {
 
     @ObservationIgnored let artLoader: ArtDataLoader
     @ObservationIgnored private let engine: any PlaybackEngine
+    /// The AppleScript half of the live engine, for the Automation permission (nil in the preview).
+    @ObservationIgnored var localEngine: AppleScriptEngine?
     /// Spotify sign-in; its `SpotifyAuth` is replaced when the Client ID changes.
     @ObservationIgnored let tokens: SpotifyTokenSwitch
     /// Every secret RIPdio stores: the Keychain, or memory only in the DEBUG preview.
@@ -118,6 +124,9 @@ final class AppModel {
     @ObservationIgnored var stationTask: Task<Void, Never>?
     /// Artist pages read in full this session (an hour), so Back to one costs nothing.
     @ObservationIgnored let artistPages = ArtistPageCache()
+    /// An artist page's website and Wikipedia bio (MusicBrainz, Wikidata, Wikipedia; no Spotify
+    /// request). Nil in the preview, which shows none.
+    @ObservationIgnored let artistAbout: ArtistAboutSource?
     /// The `/me` call naming a sign-in it couldn't name before (`confirmAccountIfPending`).
     @ObservationIgnored var accountCheck: Task<Void, Never>?
     @ObservationIgnored var lastAccountCheckAt: Date?
@@ -164,6 +173,7 @@ final class AppModel {
                  configured: Bool, preview: Bool,
                  artLoader: ArtDataLoader? = nil, requestGuard: RAIdioRequestGuard = RAIdioRequestGuard(),
                  libraryDisk: LibraryDiskStore? = nil,
+                 artistAbout: ArtistAboutSource? = nil,
                  discovery: (LibraryStore) -> DiscoveryModel,
                  stations: (LibraryStore) -> StationBuilder,
                  raidio: (LibraryStore) -> RAIdioPanelModel) {
@@ -175,6 +185,7 @@ final class AppModel {
         let library = LibraryStore(api: catalog, quotaBlockedUntil: { quota.blockedUntil(path: "/me/library") },
                                    disk: libraryDisk)
         self.libraryDisk = libraryDisk
+        self.artistAbout = artistAbout
         self.library = library
         self.requestGuard = requestGuard
         self.discovery = discovery(library)
@@ -237,9 +248,8 @@ final class AppModel {
         let deviceName = Host.current().localizedName ?? ""
         // Plays on this Mac by controlling the Spotify app (no Web API requests); Spotify Connect
         // for other devices, and for everything if the user won't let RIPdio control Spotify.
-        let engine = SelectingEngine(
-            local: AppleScriptEngine(runner: AppleEventSpotifyRunner(), localDeviceName: deviceName),
-            connect: ConnectEngine(api: api, localDeviceName: deviceName))
+        let local = AppleScriptEngine(runner: AppleEventSpotifyRunner(), localDeviceName: deviceName)
+        let engine = SelectingEngine(local: local, connect: ConnectEngine(api: api, localDeviceName: deviceName))
         let coordinator = PlaybackCoordinator(engine: engine, localDeviceName: deviceName)
         // One limiter for every Spotify call discovery and stations make.
         let limiter = RequestLimiter(permits: 4)
@@ -253,6 +263,7 @@ final class AppModel {
                         tokens: tokens, secrets: SecretStore(keychain: keychain),
                         configured: auth != nil, preview: false, requestGuard: requestGuard,
                         libraryDisk: LibraryDiskStore(),
+                        artistAbout: ArtistAboutSource(musicBrainz: listenBrainz.musicBrainz),
                         discovery: { library in
                             liveDiscovery(api: api, library: library, limiter: limiter, resolver: resolver,
                                           listenBrainz: listenBrainz, corpus: corpus, requestGuard: requestGuard,
@@ -267,6 +278,7 @@ final class AppModel {
                                        requestGuard: requestGuard)
                         })
 
+        model.localEngine = local
         // First launch (no Client ID), or setup left before sign-in finished: open the wizard.
         model.showOnboarding = auth == nil || keychain.get(.spotifyRefreshToken) == nil
         return model
@@ -280,6 +292,7 @@ final class AppModel {
         guard !started else { return }
         started = true
         observeAppActivation()
+        observeSpotifyPermission()
         let bridge = NowPlayingBridge(coordinator: coordinator)
         bridge.start()
         self.bridge = bridge
@@ -313,6 +326,10 @@ final class AppModel {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.recheckLaunchIfPending()
+                    // Still waiting on "RIPdio wants to control Spotify": ask now it can show.
+                    if self.waitingForSpotifyPermission, let local = self.localEngine {
+                        Task { await local.askForPermissionAgain() }
+                    }
                     Task {
                         await self.confirmAccountIfPending()
                         await self.refreshLibraryIfStale()
@@ -328,6 +345,24 @@ final class AppModel {
         let watcher = QuotaLiftWatcher(quota: api.quota) { [weak self] in self?.quotaLifted() }
         quotaWatcher = watcher
         watcher.arm()
+    }
+
+    /// The strip under the toolbar follows the engine's wait for the Automation permission.
+    private func observeSpotifyPermission() {
+        guard let local = localEngine else { return }
+        Task {
+            await local.setPermissionObserver { [weak self] waiting in
+                Task { @MainActor in self?.waitingForSpotifyPermission = waiting }
+            }
+        }
+    }
+
+    /// The strip's button: brings RIPdio to the front (macOS shows the prompt only for the
+    /// active app) and asks again. Activation asks too; the engine runs one ask at a time.
+    func askSpotifyPermissionAgain() {
+        NSApp.activate()
+        guard let local = localEngine else { return }
+        Task { await local.askForPermissionAgain() }
     }
 
     /// A Spotify daily-limit block just ended (F66): its messages go, and what waited on it is
@@ -778,15 +813,35 @@ final class AppModel {
         navigate(.search(q))
     }
 
+    /// Return in the toolbar search field: opens the results page for whatever the field holds,
+    /// edited or not, and hands the keys back to playback. False when the field isn't focused or is
+    /// empty (the key goes on as usual). Called from the key monitor, so it doesn't depend on
+    /// SwiftUI's submit, which a query left from before didn't reach (owner polish).
+    func submitSearchFromReturn(editor: NSTextView) -> Bool {
+        guard let q = searchDropdown.returnQuery(text: searchText,
+                                                 editorInSearchField: isInSearchField(editor)) else { return false }
+        navigate(.search(q))
+        dismissSearch()
+        return true
+    }
+
+    /// Whether this field editor is editing the toolbar search field: the text field it edits sits
+    /// inside the search field's frame (window top-left coordinates, as `searchMouseDown` uses).
+    /// Nil when that can't be told (no frame recorded yet, or no field behind the editor).
+    private func isInSearchField(_ editor: NSTextView) -> Bool? {
+        guard searchFieldFrame != .zero, let field = editor.delegate as? NSView,
+              let window = mainWindow, field.window === window, let content = window.contentView else { return nil }
+        var r = content.convert(field.bounds, from: field)
+        if !content.isFlipped { r.origin.y = content.bounds.height - r.maxY }
+        return searchFieldFrame.contains(CGPoint(x: r.midX, y: r.midY))
+    }
+
     // MARK: - Player bar support
 
-    /// The coordinator has no volume call yet, so this goes straight to the engine.
+    /// From the player bar's slider: the coordinator shows it at once and sends it to Spotify.
     func setVolume(_ value: Double) {
-        volume = value
         guard isSpotifyConfigured || isPreview else { return }
-        let engine = engine
-        let percent = Int((value * 100).rounded())
-        Task { try? await engine.setVolume(percent) }
+        coordinator.setVolume(Int((value * 100).rounded()))
     }
 
     /// True once the user has said no to RIPdio controlling the Spotify app this session, so

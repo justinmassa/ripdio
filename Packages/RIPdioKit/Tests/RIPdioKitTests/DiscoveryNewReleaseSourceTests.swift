@@ -235,7 +235,7 @@ actor FakeRanks: ArtistRanking {
         let (down, _, _, _) = try rig(dir: dir, clock: clock, status: 500)
         #expect(try await down.artistRanks().count == 2)
         let (empty, _, _, _) = try rig(status: 500)
-        await #expect(throws: DiscoveryError.network) { try await empty.artistRanks() }
+        await #expect(throws: DiscoveryError.serviceBusy(.listenBrainz)) { try await empty.artistRanks() }
     }
 }
 
