@@ -173,7 +173,7 @@ public actor SpotifyAPI {
     public func playbackState() async throws -> PlaybackState? {
         let (data, status) = try await perform(Request(method: "GET", path: "/me/player"))
         if status == 204 || data.isEmpty { return nil }
-        return try decode(data)
+        return try decode(data, path: "/me/player")
     }
 
     public func transfer(to deviceID: String, play: Bool) async throws {
@@ -239,7 +239,7 @@ public actor SpotifyAPI {
 
     private func send<T: Decodable>(_ req: Request) async throws -> T {
         let (data, _) = try await perform(req)
-        return try decode(data)
+        return try decode(data, path: req.path)
     }
 
     private func sendVoid(_ req: Request) async throws {
@@ -252,10 +252,35 @@ public actor SpotifyAPI {
         return s.snapshotId
     }
 
-    private func decode<T: Decodable>(_ data: Data) throws -> T {
+    /// A body that doesn't decode is logged with the endpoint and where in the JSON it broke
+    /// (field names and indexes, never values), so a 200 that fails a screen is never silent.
+    private func decode<T: Decodable>(_ data: Data, path: String) throws -> T {
         nameCorpus?.record(data)
         do { return try Self.decoder.decode(T.self, from: data) }
-        catch { throw SpotifyError.decoding(String(describing: error)) }
+        catch {
+            let endpoint = SpotifyQuota.endpoint(path)
+            apiLog.error("Couldn't decode \(endpoint, privacy: .public): \(Self.decodingSummary(error), privacy: .public)")
+            throw SpotifyError.decoding(String(describing: error))
+        }
+    }
+
+    /// "valueNotFound String at items[9].owner.id": the kind, the type and the JSON path, without
+    /// Spotify's values (names could be the person's).
+    static func decodingSummary(_ error: Error) -> String {
+        func path(_ c: DecodingError.Context) -> String {
+            c.codingPath.reduce("") { s, k in
+                if let i = k.intValue { return s + "[\(i)]" }
+                return s.isEmpty ? k.stringValue : s + "." + k.stringValue
+            }
+        }
+        guard let e = error as? DecodingError else { return "\(type(of: error))" }
+        switch e {
+        case .valueNotFound(let t, let c): return "valueNotFound \(t) at \(path(c))"
+        case .typeMismatch(let t, let c): return "typeMismatch \(t) at \(path(c))"
+        case .keyNotFound(let k, let c): return "keyNotFound \(k.stringValue) at \(path(c))"
+        case .dataCorrupted(let c): return "dataCorrupted at \(path(c))"
+        @unknown default: return "DecodingError"
+        }
     }
 
     private func urlRequest(_ req: Request, token: String) throws -> URLRequest {
@@ -336,8 +361,10 @@ public actor SpotifyAPI {
                 throw SpotifyError.forbidden(reason: info.reason ?? (info.message.isEmpty ? nil : info.message))
             case 404:
                 if info.reason == "NO_ACTIVE_DEVICE" { throw SpotifyError.noActiveDevice }
+                apiLog.notice("404 on \(request.url?.path ?? "", privacy: .public): reason \(info.reason ?? "none", privacy: .public)")
                 throw SpotifyError.notFound
             default:
+                apiLog.notice("\(status, privacy: .public) on \(request.url?.path ?? "", privacy: .public)")
                 throw SpotifyError.server(status)
             }
         }

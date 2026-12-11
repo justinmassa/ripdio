@@ -398,7 +398,8 @@ private final class TestClock: @unchecked Sendable {
         #expect(lib.tracks.count == 120)
         #expect(lib.isSaved("spotify:track:t5"))
         #expect(lib.tracksComplete)
-        #expect(lib.loadError != nil)
+        // The daily limit says so; a server error on a list that stays intact says nothing.
+        #expect((lib.loadError != nil) == (error != SpotifyError.server(500)))
         #expect(disk.load(userID: "me") == s)
     }
 

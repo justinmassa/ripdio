@@ -153,7 +153,11 @@ public struct Playlist: Codable, Sendable, Hashable {
         case id, name, uri, collaborative, images, owner, items, tracks
         case ownerID = "ownerId", ownerName, snapshotID = "snapshotId", trackCount
     }
-    private struct Owner: Decodable { let id: String; let displayName: String? }
+    /// Spotify sends `"id": null` for the owner of some followed playlists (seen live: an owner
+    /// account that is gone, `"href": ".../users/null"`); one of those failed the whole page.
+    private struct Owner: Decodable { let id: String?; let displayName: String? }
+    /// The byline for a playlist whose owner Spotify doesn't name.
+    public static let unknownOwnerName = "Unknown"
     private struct Total: Decodable { let total: Int? }
 
     private init(_ p: Playlist, snapshotID: String) {
@@ -177,9 +181,9 @@ public struct Playlist: Codable, Sendable, Hashable {
             ownerID = flat
             ownerName = try c.decodeIfPresent(String.self, forKey: .ownerName) ?? flat
         } else {
-            let o = try c.decode(Owner.self, forKey: .owner)
-            ownerID = o.id
-            ownerName = o.displayName ?? o.id
+            let o = try c.decodeIfPresent(Owner.self, forKey: .owner)
+            ownerID = o?.id ?? ""
+            ownerName = o?.displayName ?? o?.id ?? Self.unknownOwnerName
         }
         // Feb 2026 renamed the playlist `tracks` object to `items`; accept either.
         if let n = try c.decodeIfPresent(Int.self, forKey: .trackCount) {

@@ -163,7 +163,8 @@ private actor FailingLibraryAPI: LibraryAPI {
         await api.set(albums: nil, tracks: SpotifyError.server(500))
         let s = LibraryStore(api: api)
         await s.refresh()
-        #expect(s.loadError?.message == "Couldn't load your library. Check your connection.")
+        // Not a connection problem, so it never says "Check your connection" (owner polish).
+        #expect(s.loadError?.message == "Spotify had a problem on its side loading your library. RIPdio tries again at the next sync.")
     }
 
     @Test func revokedSignInSaysSignInAgain() async {
