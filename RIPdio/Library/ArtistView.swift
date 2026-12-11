@@ -12,6 +12,8 @@ struct ArtistView: View {
     @State private var albumsLoaded = false
     /// Why the artist itself didn't load (its own limit, the sign-in, the connection).
     @State private var headerProblem: UserFacingError?
+    /// Website and bio (owner polish 2026-12-10); nothing shows when none was found.
+    @State private var about: (id: String, value: ArtistAbout)?
 
     var body: some View {
         ScrollView {
@@ -29,6 +31,7 @@ struct ArtistView: View {
                             }
                             PlusMenuButton(model: model, target: .artist(a))
                         })
+                    if let about, about.id == a.id { ArtistAboutView(about: about.value) }
                 } else {
                     PageNote(text: headerProblem?.message ?? "Loading\u{2026}")
                 }
@@ -54,10 +57,19 @@ struct ArtistView: View {
             .padding(.bottom, 40)
         }
         .task(id: id) { await load() }
+        // Its own task: never holds up the discography, and runs for a page kept from earlier too.
+        .task(id: artist?.id) { await loadAbout() }
         // Spotify's limit lifted while this page said it couldn't load: load it once more.
         .task(id: model.quotaLifts) {
             if albumsProblem?.isQuotaMessage == true || headerProblem?.isQuotaMessage == true { await load() }
         }
+    }
+
+    private func loadAbout() async {
+        guard let a = artist, let source = model.artistAbout else { return }
+        let found = await source.about(spotifyArtistID: a.id, name: a.name)
+        guard !Task.isCancelled else { return }
+        about = found.map { (a.id, $0) }
     }
 
     private func load() async {
@@ -97,6 +109,43 @@ struct ArtistView: View {
         albumsProblem = d.problem
         albumsLoaded = true
         model.artistPages.store(id: id, artist: loaded, discography: d)
+    }
+}
+
+/// Rdio's artist bio: grey 13 pt text under the header, "More" to the Wikipedia article with the
+/// "From Wikipedia" credit (CC BY-SA), and the artist's own website. Links open in the default browser.
+private struct ArtistAboutView: View {
+    let about: ArtistAbout
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let bio = about.bio {
+                Text(bio)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.rdio(.textSecondary))
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 640, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            HStack(spacing: 16) {
+                if about.bio != nil, let page = about.wikipediaPage {
+                    HStack(spacing: 6) {
+                        Link("More", destination: page)
+                            .foregroundStyle(Color.rdio(.accent))
+                        Text("From Wikipedia")
+                            .foregroundStyle(Color.rdio(.textSecondary))
+                    }
+                }
+                if let site = about.website {
+                    Link("Website", destination: site)
+                        .foregroundStyle(Color.rdio(.accent))
+                        .help(site.host ?? site.absoluteString)
+                }
+            }
+            .font(.system(size: 12))
+        }
+        .padding(.top, 18)
     }
 }
 

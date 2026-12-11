@@ -76,6 +76,20 @@ public actor MusicBrainzLookup {
         }
     }
 
+    /// An artist's links (official homepage, Wikipedia, Wikidata, streaming pages), from the
+    /// artist lookup with `inc=url-rels`. Not cached here: `ArtistAboutSource` keeps what it makes
+    /// of them. An ID that isn't an MBID is never sent.
+    public func artistURLRelations(mbid: String) async throws -> [MBURLRelation] {
+        let id = mbid.lowercased()
+        guard id.count == 36, id.allSatisfy({ $0.isHexDigit || $0 == "-" }),
+              let url = URL(string: "https://musicbrainz.org/ws/2/artist/\(id)?inc=url-rels&fmt=json") else { return [] }
+        let data = try await get(url)
+        return try Self.decode(ArtistLookup.self, data).relations?.compactMap { r in
+            guard let resource = r.url?.resource, let link = URL(string: resource) else { return nil }
+            return MBURLRelation(type: r.type, url: link, ended: r.ended ?? false)
+        } ?? []
+    }
+
     // MARK: - Private
 
     private func get(_ entity: String, query: String, limit: Int) async throws -> Data {
@@ -85,6 +99,11 @@ public actor MusicBrainzLookup {
         guard let url = URL(string: "https://musicbrainz.org/ws/2/\(entity)?query=\(encoded)&limit=\(limit)&fmt=json") else {
             throw DiscoveryError.network
         }
+        return try await get(url)
+    }
+
+    /// One MusicBrainz GET: the shared 1-a-second throttle, the User-Agent, and one retry on 503.
+    private func get(_ url: URL) async throws -> Data {
         var req = URLRequest(url: url)
         req.setValue(RIPdioKit.userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -132,6 +151,16 @@ public actor MusicBrainzLookup {
         let artists: [Artist]
     }
 
+    private struct ArtistLookup: Decodable {
+        struct Relation: Decodable {
+            struct Target: Decodable { let resource: String }
+            let type: String
+            let ended: Bool?
+            let url: Target?
+        }
+        let relations: [Relation]?
+    }
+
     private struct ReleaseGroupSearch: Decodable {
         struct Credit: Decodable { let name: String }
         struct RG: Decodable {
@@ -142,5 +171,19 @@ public actor MusicBrainzLookup {
         }
         let releaseGroups: [RG]
         enum CodingKeys: String, CodingKey { case releaseGroups = "release-groups" }
+    }
+}
+
+/// One of an artist's links on MusicBrainz ("official homepage", "wikipedia", "wikidata",
+/// "free streaming", ...). `ended` marks a link MusicBrainz records as no longer current.
+public struct MBURLRelation: Equatable, Sendable {
+    public let type: String
+    public let url: URL
+    public let ended: Bool
+
+    public init(type: String, url: URL, ended: Bool = false) {
+        self.type = type
+        self.url = url
+        self.ended = ended
     }
 }

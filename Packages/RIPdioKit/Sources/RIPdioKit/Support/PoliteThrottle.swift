@@ -8,10 +8,12 @@ public enum MusicBrainz {
 }
 
 /// Keeps requests to one service at least `interval` apart across everything in the app that calls
-/// it. Production shares `.musicBrainz` and `.listenBrainz`; tests make their own.
+/// it. Production shares `.musicBrainz`, `.listenBrainz` and `.wikimedia`; tests make their own.
 public actor PoliteThrottle {
     public static let musicBrainz = PoliteThrottle()
     public static let listenBrainz = PoliteThrottle()
+    /// Wikidata and Wikipedia (artist bios): at most two requests a second.
+    public static let wikimedia = PoliteThrottle(interval: 0.5)
     /// The MusicBrainz throttle (blur art and new-release lookups).
     public static var shared: PoliteThrottle { musicBrainz }
 

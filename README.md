@@ -73,6 +73,7 @@ RIPdio has no servers and sends nothing to its makers: no analytics, no accounts
 
 - Spotify gets what any Spotify app gets: your sign-in and what you play.
 - ListenBrainz and MusicBrainz get artist names and genre searches, plus your username if you add one, to look up charts, similar artists and your listening history. RIPdio never posts listens to ListenBrainz and never sends it anything from Spotify.
+- On an artist page, MusicBrainz also gets that artist's MusicBrainz ID, to find the official website and Wikipedia article; Wikidata and Wikipedia then get only that article's item or title, for the short bio. Nothing from Spotify and nothing about you goes to Wikidata or Wikipedia.
 - Apple, MusicBrainz and the Cover Art Archive also get the playing album's barcode, artist and title, only to find the blurred background art. Spotify's own artwork is never blurred or changed.
 - Your AI provider gets only what you type, your taste description and, if you added a ListenBrainz username, your listening history there. Nothing from Spotify ever goes to an AI provider: not your library, playlists, songs, search results or artwork. RIPdio checks every request for this before it is sent.
 
@@ -82,7 +83,7 @@ The full list of every service RIPdio talks to, and why, is in the app under Set
 
 RIPdio is made in admiration of Rdio and the team that designed it, including Wilson Miner, Ryan Sims, Geoff Koops and Mike Towber. No Rdio code, images or fonts are used here; every icon and graphic is redrawn.
 
-Listening data from [ListenBrainz](https://listenbrainz.org). Music data from [MusicBrainz](https://musicbrainz.org), run by the nonprofit [MetaBrainz Foundation](https://metabrainz.org). Album art and charts courtesy of Apple. Cover images from the Cover Art Archive. Playback and your music library come from Spotify.
+Listening data from [ListenBrainz](https://listenbrainz.org). Music data from [MusicBrainz](https://musicbrainz.org), run by the nonprofit [MetaBrainz Foundation](https://metabrainz.org). Album art and charts courtesy of Apple. Cover images from the Cover Art Archive. Artist bios from [Wikipedia](https://en.wikipedia.org) (CC BY-SA). Playback and your music library come from Spotify.
 
 ## License
 

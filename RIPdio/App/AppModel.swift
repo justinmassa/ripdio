@@ -124,6 +124,9 @@ final class AppModel {
     @ObservationIgnored var stationTask: Task<Void, Never>?
     /// Artist pages read in full this session (an hour), so Back to one costs nothing.
     @ObservationIgnored let artistPages = ArtistPageCache()
+    /// An artist page's website and Wikipedia bio (MusicBrainz, Wikidata, Wikipedia; no Spotify
+    /// request). Nil in the preview, which shows none.
+    @ObservationIgnored let artistAbout: ArtistAboutSource?
     /// The `/me` call naming a sign-in it couldn't name before (`confirmAccountIfPending`).
     @ObservationIgnored var accountCheck: Task<Void, Never>?
     @ObservationIgnored var lastAccountCheckAt: Date?
@@ -170,6 +173,7 @@ final class AppModel {
                  configured: Bool, preview: Bool,
                  artLoader: ArtDataLoader? = nil, requestGuard: RAIdioRequestGuard = RAIdioRequestGuard(),
                  libraryDisk: LibraryDiskStore? = nil,
+                 artistAbout: ArtistAboutSource? = nil,
                  discovery: (LibraryStore) -> DiscoveryModel,
                  stations: (LibraryStore) -> StationBuilder,
                  raidio: (LibraryStore) -> RAIdioPanelModel) {
@@ -181,6 +185,7 @@ final class AppModel {
         let library = LibraryStore(api: catalog, quotaBlockedUntil: { quota.blockedUntil(path: "/me/library") },
                                    disk: libraryDisk)
         self.libraryDisk = libraryDisk
+        self.artistAbout = artistAbout
         self.library = library
         self.requestGuard = requestGuard
         self.discovery = discovery(library)
@@ -258,6 +263,7 @@ final class AppModel {
                         tokens: tokens, secrets: SecretStore(keychain: keychain),
                         configured: auth != nil, preview: false, requestGuard: requestGuard,
                         libraryDisk: LibraryDiskStore(),
+                        artistAbout: ArtistAboutSource(musicBrainz: listenBrainz.musicBrainz),
                         discovery: { library in
                             liveDiscovery(api: api, library: library, limiter: limiter, resolver: resolver,
                                           listenBrainz: listenBrainz, corpus: corpus, requestGuard: requestGuard,

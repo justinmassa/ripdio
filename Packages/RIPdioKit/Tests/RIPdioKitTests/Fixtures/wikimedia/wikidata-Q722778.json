@@ -1,0 +1,28 @@
+{
+ "entities": {
+  "Q722778": {
+   "type": "item",
+   "id": "Q722778",
+   "sitelinks": {
+    "enwiki": {
+     "site": "enwiki",
+     "title": "Boards of Canada",
+     "badges": [],
+     "url": "https://en.wikipedia.org/wiki/Boards_of_Canada"
+    },
+    "dewiki": {
+     "site": "dewiki",
+     "title": "Boards of Canada",
+     "badges": [],
+     "url": "https://de.wikipedia.org/wiki/Boards_of_Canada"
+    },
+    "frwiki": {
+     "site": "frwiki",
+     "title": "Boards of Canada",
+     "badges": [],
+     "url": "https://fr.wikipedia.org/wiki/Boards_of_Canada"
+    }
+   }
+  }
+ }
+}
