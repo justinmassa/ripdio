@@ -180,10 +180,13 @@ private struct ArtistAboutView: View {
                 alignment: .topLeading)
             .overlay(alignment: .bottomTrailing) {
                 if control == .more {
-                    Button("More") { expansion.toggle() }
+                    // The fade covers the text's own ellipsis, so the button carries one.
+                    Button { expansion.toggle() } label: {
+                        Text("\u{2026} ").foregroundStyle(Color.rdio(.textSecondary))
+                            + Text("More").foregroundStyle(Color.rdio(.accent))
+                    }
                         .buttonStyle(.plain)
                         .font(.system(size: 13))
-                        .foregroundStyle(Color.rdio(.accent))
                         .padding(.leading, 28)
                         .background(
                             LinearGradient(stops: [.init(color: Color.rdio(.page).opacity(0), location: 0),
