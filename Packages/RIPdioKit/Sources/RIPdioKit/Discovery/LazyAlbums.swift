@@ -6,11 +6,14 @@ public struct LazyAlbums: Codable, Sendable, Equatable {
     public var albums: [Album]
     public var pending: [ExternalAlbum]
 
-    public var canLoadMore: Bool { !pending.isEmpty }
+    /// Where a label's catalog browsing stands, so "More" can fetch older years. Nil for other lists.
+    public var cursor: LabelCursor?
+
+    public var canLoadMore: Bool { !pending.isEmpty || cursor != nil }
     public var isEmpty: Bool { albums.isEmpty && pending.isEmpty }
 
-    public init(albums: [Album] = [], pending: [ExternalAlbum] = []) {
-        self.albums = albums; self.pending = pending
+    public init(albums: [Album] = [], pending: [ExternalAlbum] = [], cursor: LabelCursor? = nil) {
+        self.albums = albums; self.pending = pending; self.cursor = cursor
     }
 }
 
@@ -73,7 +76,7 @@ public struct LazyResolver: Sendable {
             if filter?.owns(artist: item.artist, title: item.title) == true { continue }
             batch.append(item)
         }
-        guard !batch.isEmpty else { return LazyAlbums(albums: list.albums, pending: Array(rest)) }
+        guard !batch.isEmpty else { return LazyAlbums(albums: list.albums, pending: Array(rest), cursor: list.cursor) }
 
         let results = await resolver.resolve(batch, missTTL: nil)
         var albums = list.albums
@@ -89,7 +92,7 @@ public struct LazyResolver: Sendable {
         }
         // A resolver that returned too few answers leaves the unanswered picks pending.
         if results.count < batch.count { failed += batch[results.count...] }
-        let out = LazyAlbums(albums: albums, pending: failed + Array(rest))
+        let out = LazyAlbums(albums: albums, pending: failed + Array(rest), cursor: list.cursor)
         if !failed.isEmpty { throw DiscoveryError.partialLazy(out) }
         return out
     }

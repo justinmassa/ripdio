@@ -9,6 +9,9 @@ struct AlbumView: View {
     @State private var tracks: [Track] = []
     @State private var complete = false
     @State private var failed = false
+    /// The album's record labels (MusicBrainz), linked at the end of the detail line. Empty until
+    /// found, and when none is known: the line then reads as before, with no note.
+    @State private var labels: [RecordLabel] = []
 
     var body: some View {
         Group {
@@ -41,6 +44,8 @@ struct AlbumView: View {
             .pagePadding()
         }
         .rdioList()
+        // Its own task: the songs never wait on MusicBrainz.
+        .task(id: album.id) { labels = await model.albumLabels?.labels(for: album) ?? [] }
     }
 
     private func header(_ a: Album) -> some View {
@@ -52,6 +57,7 @@ struct AlbumView: View {
             byline: a.artists.map(\.name).joined(separator: ", "),
             onByline: a.artists.first.map { artist in { model.navigate(.artist(id: artist.id)) } },
             detail: [kind, year].filter { !$0.isEmpty }.joined(separator: " \u{00B7} "),
+            detailLinks: labels.map { l in DetailLink(id: l.id, title: l.name) { model.navigate(.label(l)) } },
             uri: a.uri,
             stats: complete ? "\(Durations.songs(tracks.count)) (\(Durations.long(total)))"
                             : Durations.songs(a.totalTracks),

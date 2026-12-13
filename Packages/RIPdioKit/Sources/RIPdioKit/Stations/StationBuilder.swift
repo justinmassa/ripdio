@@ -71,6 +71,7 @@ public actor StationBuilder {
     private let resolver: any StationTrackResolving
     private let catalog: any StationCatalog
     private let library: @Sendable () async -> StationLibrary
+    private let labels: (any LabelStationTracks)?
     private var rng: any RandomNumberGenerator & Sendable
     /// The artist of the last track handed out, so the next batch doesn't open with the same one.
     private var lastArtist: String?
@@ -85,11 +86,13 @@ public actor StationBuilder {
                 resolver: any StationTrackResolving,
                 catalog: any StationCatalog,
                 library: @escaping @Sendable () async -> StationLibrary,
+                labels: (any LabelStationTracks)? = nil,
                 rng: any RandomNumberGenerator & Sendable = SystemRandomNumberGenerator()) {
         self.similarity = similarity
         self.resolver = resolver
         self.catalog = catalog
         self.library = library
+        self.labels = labels
         self.rng = rng
     }
 
@@ -98,6 +101,15 @@ public actor StationBuilder {
     public func nextBatch(for seed: StationSeed, size: Int = 10, exclude: Set<String>) async throws -> [String] {
         guard size > 0 else { return [] }
         try Task.checkCancellation()
+        if case .label(let id, _) = seed.kind {
+            // A label station is the label's own albums: no similarity, catalog or library involved.
+            guard let labels else { throw StationError.empty }
+            let picked = try await labels.tracks(labelID: id, size: size, exclude: exclude)
+            try Task.checkCancellation()
+            guard let last = picked.last else { throw StationError.empty }
+            lastArtist = Self.key(last.artist)
+            return picked.map(\.uri)
+        }
         let lib = await library()
         try Task.checkCancellation()
         var picked: [StationTrack] = []

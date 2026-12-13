@@ -444,3 +444,45 @@ struct FakeStationSpotify: StationSpotify {
         #expect(p.title == "Beck station")
     }
 }
+
+/// A label source that hands back a fixed answer and records what it was asked.
+private final class FakeLabelTracks: LabelStationTracks, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _asked: [String] = []
+    let answer: [StationTrack]
+    init(_ answer: [StationTrack]) { self.answer = answer }
+    var asked: [String] { lock.withLock { _asked } }
+    func tracks(labelID: String, size: Int, exclude: Set<String>) async throws -> [StationTrack] {
+        lock.withLock { _asked.append(labelID) }
+        return answer
+    }
+}
+
+@Suite struct LabelSeedBuilderTests {
+    private let seed = StationSeed(kind: .label(id: "L1", name: "Sub Pop Records"), adventurousness: 0.5)
+
+    @Test func labelSeedUsesLabelSource() async throws {
+        let labels = FakeLabelTracks([StationTrack(uri: "spotify:track:a", artist: "A"),
+                                      StationTrack(uri: "spotify:track:b", artist: "B")])
+        let resolver = FakeStationResolver()
+        let b = StationBuilder(similarity: { World.similarity() }, resolver: resolver, catalog: FakeStationCatalog(),
+                               library: { World.library() }, labels: labels, rng: SeededRNG(1))
+        let uris = try await b.nextBatch(for: seed, size: 10, exclude: [])
+        #expect(uris == ["spotify:track:a", "spotify:track:b"])
+        #expect(labels.asked == ["L1"])
+        #expect(resolver.calls.isEmpty)
+    }
+
+    @Test func labelSeedWithoutASourceIsEmpty() async {
+        let b = StationBuilder(similarity: { World.similarity() }, resolver: FakeStationResolver(),
+                               catalog: FakeStationCatalog(), library: { World.library() }, rng: SeededRNG(1))
+        await #expect(throws: StationError.empty) { _ = try await b.nextBatch(for: seed, size: 10, exclude: []) }
+    }
+
+    @Test func labelSeedWithAnEmptyAnswerIsEmpty() async {
+        let b = StationBuilder(similarity: { World.similarity() }, resolver: FakeStationResolver(),
+                               catalog: FakeStationCatalog(), library: { World.library() },
+                               labels: FakeLabelTracks([]), rng: SeededRNG(1))
+        await #expect(throws: StationError.empty) { _ = try await b.nextBatch(for: seed, size: 10, exclude: []) }
+    }
+}

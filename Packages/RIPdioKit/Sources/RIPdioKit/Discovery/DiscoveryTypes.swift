@@ -208,6 +208,8 @@ public struct DiscoveryCache: Sendable {
         public static func tag(_ tag: String) -> String { "tag-\(tag)" }
         /// A Browse genre page (MusicBrainz genre, ranked by ListenBrainz plays).
         public static func genre(_ genre: String) -> String { "genre-\(genre)" }
+        /// A record label's page (its first albums and where "More" resumes).
+        public static func label(_ id: String) -> String { "label-\(id)" }
     }
 
     /// Sections built from the signed-in account (recently played, top tracks and artists,

@@ -13,6 +13,8 @@ protocol DiscoverySource: Sendable {
     func newReleaseSections() async throws -> NewReleaseSections
     func browseGenres() -> [String]
     func albums(forGenre genre: String) async throws -> LazyAlbums
+    /// A record label's albums (MusicBrainz), newest first; "More" walks back through the years.
+    func albums(forLabel id: String) async throws -> LazyAlbums
     func more(_ list: LazyAlbums) async throws -> LazyAlbums
 }
 
@@ -49,6 +51,9 @@ final class DiscoveryModel {
         static let trendingEveryone: TimeInterval = 24 * 3_600
         static let newReleases: TimeInterval = 24 * 3_600
         static let genre: TimeInterval = 7 * 86_400
+        /// One day: a newest-first page. Albums already found on Spotify stay cached 30 days, so a
+        /// refresh costs little.
+        static let label: TimeInterval = 86_400
         // Recommendations: `RecommendationFeed.ttl`, kept by the feed itself.
     }
 
@@ -59,7 +64,7 @@ final class DiscoveryModel {
     /// Trending "You". "Everyone" is a lazy list in `lazy`.
     private(set) var trending: [TrendingScope: [Album]] = [:]
     private(set) var newReleases = NewReleaseSections()
-    /// Lists looked up on Spotify a page at a time (Trending Everyone, genre pages), by cache key.
+    /// Lists looked up on Spotify a page at a time (Trending Everyone, genre and label pages), by cache key.
     private(set) var lazy: [String: LazyAlbums] = [:]
     /// The Recommendations batch shown, or nil before there is one.
     private(set) var recommendations: RecommendationFeedState?
@@ -137,9 +142,13 @@ final class DiscoveryModel {
 
     func genreAlbums(_ genre: String) -> [Album] { lazy[Self.genreKey(genre)]?.albums ?? [] }
 
+    /// A label page's albums found on Spotify so far, by MusicBrainz label ID.
+    func labelAlbums(_ id: String) -> [Album] { lazy[Self.labelKey(id)]?.albums ?? [] }
+
     /// Sign-out: forgets every section, failure and back-off in memory, deletes the cached
     /// sections built from the account (Home's Keep listening, Trending You, the Recommendations
-    /// feed, New Releases) and clears the feed. Generic caches (Trending Everyone, genre pages) stay.
+    /// feed, New Releases) and clears the feed. Generic caches (Trending Everyone, genre and label
+    /// pages) stay.
     func reset() {
         generation += 1
         keepListening = []
@@ -177,6 +186,7 @@ final class DiscoveryModel {
     /// name the files these sections write.
     static func trendingKey(_ scope: TrendingScope) -> String { DiscoveryCache.Key.trending(scope) }
     static func genreKey(_ genre: String) -> String { DiscoveryCache.Key.genre(genre) }
+    static func labelKey(_ id: String) -> String { DiscoveryCache.Key.label(id) }
 
     /// - Parameter prepare: awaited after the cached copy is painted and before the network fetch
     ///   (the library load, for sections that exclude or include what you saved).
@@ -251,6 +261,13 @@ final class DiscoveryModel {
     func loadGenre(_ genre: String) async {
         await loadLazy(Self.genreKey(genre), ttl: TTL.genre, label: "\u{201C}\(genre)\u{201D}",
                        fetch: { [source] in try await source.albums(forGenre: genre) })
+    }
+
+    /// A record label's albums, newest first, 20 at a time.
+    func loadLabel(_ label: RecordLabel) async {
+        let id = label.id
+        await loadLazy(Self.labelKey(id), ttl: TTL.label, label: "\u{201C}\(label.name)\u{201D}",
+                       fetch: { [source] in try await source.albums(forLabel: id) })
     }
 
     // MARK: More

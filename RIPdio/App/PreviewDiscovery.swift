@@ -88,6 +88,9 @@ actor PreviewDiscovery: DiscoverySource {
         LazyAlbums(albums: Self.albums(54..<74), pending: (74..<100).map(Self.external))
     }
 
+    /// Label pages aren't part of the preview: every label shows "No albums found".
+    func albums(forLabel id: String) async throws -> LazyAlbums { LazyAlbums() }
+
     /// The next 20, as `DiscoveryService.more` does.
     func more(_ list: LazyAlbums) async throws -> LazyAlbums {
         try await Task.sleep(for: .milliseconds(300))

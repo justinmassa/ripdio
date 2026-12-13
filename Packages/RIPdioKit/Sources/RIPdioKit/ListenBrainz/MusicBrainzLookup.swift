@@ -15,6 +15,8 @@ public actor MusicBrainzLookup {
     private let now: @Sendable () -> Date
     private let sleep: @Sendable (Double) async -> Void
     private var cache: [String: Entry]
+    /// Labels looked up this run (nil = MusicBrainz has no such label); not saved to disk.
+    var labelInfo: [String: RecordLabel?] = [:]
 
     /// The longest and default waits before retrying a "server busy" 503, in seconds.
     static let busyWaitCap: Double = 5, busyWaitDefault: Double = 2
@@ -92,18 +94,24 @@ public actor MusicBrainzLookup {
 
     // MARK: - Private
 
-    private func get(_ entity: String, query: String, limit: Int) async throws -> Data {
+    func get(_ entity: String, query: String, limit: Int, offset: Int = 0) async throws -> Data {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) ?? query
-        guard let url = URL(string: "https://musicbrainz.org/ws/2/\(entity)?query=\(encoded)&limit=\(limit)&fmt=json") else {
+        guard let url = URL(string: "https://musicbrainz.org/ws/2/\(entity)?query=\(encoded)&limit=\(limit)\(offset > 0 ? "&offset=\(offset)" : "")&fmt=json") else {
             throw DiscoveryError.network
         }
         return try await get(url)
     }
 
     /// One MusicBrainz GET: the shared 1-a-second throttle, the User-Agent, and one retry on 503.
-    private func get(_ url: URL) async throws -> Data {
+    func get(_ url: URL) async throws -> Data {
+        guard let data = try await get(url, acceptingNotFound: false) else { throw DiscoveryError.network }
+        return data
+    }
+
+    /// As `get(_:)`, but a 404 can come back as nil (a lookup of something that does not exist).
+    func get(_ url: URL, acceptingNotFound: Bool) async throws -> Data? {
         var req = URLRequest(url: url)
         req.setValue(RIPdioKit.userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -120,6 +128,7 @@ public actor MusicBrainzLookup {
                 throw DiscoveryError.network
             }
             if (200..<300).contains(http.statusCode) { return data }
+            if acceptingNotFound, http.statusCode == 404 { return nil }
             guard http.statusCode == 503, attempt == 0 else {
                 throw Self.isBusy(http.statusCode) ? DiscoveryError.serviceBusy(.musicBrainz) : DiscoveryError.network
             }
@@ -131,12 +140,12 @@ public actor MusicBrainzLookup {
 
     private static func isBusy(_ status: Int) -> Bool { status == 429 || (500..<600).contains(status) }
 
-    private static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+    static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
         do { return try JSONDecoder().decode(type, from: data) } catch { throw DiscoveryError.network }
     }
 
     /// Lucene phrase escaping: backslash and double quote.
-    private static func escape(_ s: String) -> String {
+    static func escape(_ s: String) -> String {
         s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
     }
 

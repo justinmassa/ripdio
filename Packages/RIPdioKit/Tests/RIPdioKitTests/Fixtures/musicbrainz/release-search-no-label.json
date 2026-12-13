@@ -1,0 +1,105 @@
+{
+  "count": 4,
+  "releases": [
+    {
+      "id": "9575d742-dace-4cd5-ab71-f4f9765b1e45",
+      "title": "Bleach",
+      "date": "2002-08-19",
+      "barcode": "098787003420",
+      "status": "Official",
+      "artist-credit": [
+        {
+          "name": "Nirvana"
+        }
+      ],
+      "release-group": {
+        "id": "f1afec0b-26dd-3db5-9aa1-c91229a74a24",
+        "primary-type": "Album"
+      },
+      "label-info": [
+        {
+          "catalog-number": null,
+          "label": {
+            "id": "157afde4-4bf5-4039-8ad2-5a15acc85176",
+            "name": "[no label]"
+          }
+        }
+      ]
+    },
+    {
+      "id": "02b23593-ad18-4c8c-b30a-5c96b4796289",
+      "title": "Bleach",
+      "date": "1989",
+      "barcode": "098787003420",
+      "status": "Official",
+      "artist-credit": [
+        {
+          "name": "Nirvana"
+        }
+      ],
+      "release-group": {
+        "id": "f1afec0b-26dd-3db5-9aa1-c91229a74a24",
+        "primary-type": "Album"
+      },
+      "label-info": [
+        {
+          "catalog-number": null,
+          "label": {
+            "id": "157afde4-4bf5-4039-8ad2-5a15acc85176",
+            "name": "[no label]"
+          }
+        }
+      ]
+    },
+    {
+      "id": "1b701cd3-1627-4dc7-a64d-07fce3a79e14",
+      "title": "Bleach",
+      "date": "2016",
+      "barcode": "098787003420",
+      "status": "Official",
+      "artist-credit": [
+        {
+          "name": "Nirvana"
+        }
+      ],
+      "release-group": {
+        "id": "f1afec0b-26dd-3db5-9aa1-c91229a74a24",
+        "primary-type": "Album"
+      },
+      "label-info": [
+        {
+          "catalog-number": null,
+          "label": {
+            "id": "157afde4-4bf5-4039-8ad2-5a15acc85176",
+            "name": "[no label]"
+          }
+        }
+      ]
+    },
+    {
+      "id": "7d166a44-cfb5-4b08-aacb-6863bbe677d6",
+      "title": "Bleach",
+      "date": "1992",
+      "barcode": "098787003420",
+      "status": "Official",
+      "artist-credit": [
+        {
+          "name": "Nirvana"
+        }
+      ],
+      "release-group": {
+        "id": "f1afec0b-26dd-3db5-9aa1-c91229a74a24",
+        "primary-type": "Album"
+      },
+      "label-info": [
+        {
+          "catalog-number": null,
+          "label": {
+            "id": "157afde4-4bf5-4039-8ad2-5a15acc85176",
+            "name": "[no label]"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -188,7 +188,7 @@ extension Route {
     /// The screens whose loads report into `DiscoveryModel.error`.
     var isDiscovery: Bool {
         switch self {
-        case .home, .trending, .newReleases, .recommendations, .browse, .tag: true
+        case .home, .trending, .newReleases, .recommendations, .browse, .tag, .label: true
         default: false
         }
     }

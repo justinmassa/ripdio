@@ -70,8 +70,8 @@ final class ListenBrainzHub: @unchecked Sendable {
 }
 
 extension AppModel {
-    /// Discovery over the real services: ListenBrainz and MusicBrainz for Trending Everyone, Browse
-    /// and the New Releases ranking; Spotify for everything that is the user's own; and the
+    /// Discovery over the real services: ListenBrainz and MusicBrainz for Trending Everyone, Browse,
+    /// label pages and the New Releases ranking; Spotify for everything that is the user's own; and the
     /// Recommendations feed on the user's AI key (shared `requestGuard`) or ListenBrainz.
     static func liveDiscovery(api: SpotifyAPI, library: LibraryStore, limiter: RequestLimiter,
                               resolver: SpotifyResolver, listenBrainz hub: ListenBrainzHub,
@@ -103,7 +103,9 @@ extension AppModel {
             artistAlbums: artistAlbums,
             artistAlbumsBlockedUntil: { [quota = api.quota] in
                 quota.blockedUntil(path: DiscoveryService.artistAlbumsEndpoint)
-            })
+            },
+            // Label pages: the same MusicBrainz lookup (one throttle, one cache).
+            labels: hub.musicBrainz)
         let inputs: @Sendable () -> RecommendationInputs = { recommendationInputs(keychain: keychain) }
         let agent = RecommendationAgent(
             makeProvider: { checker in

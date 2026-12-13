@@ -4,6 +4,8 @@ public enum StationKind: Codable, Hashable, Sendable {
     case artist(name: String)
     case youFM
     case autoPlay(fromArtist: String)
+    /// A record label's station: songs from its albums (`id` is the MusicBrainz label ID).
+    case label(id: String, name: String)
 }
 
 public struct StationSeed: Codable, Hashable, Sendable {
