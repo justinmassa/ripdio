@@ -25,7 +25,7 @@ final class AppModel {
     let queueDetails: QueueDetails
     /// Home, Trending, New Releases, Recommendations and Browse.
     let discovery: DiscoveryModel
-    /// Builds artist stations, You FM and AutoPlay (the queue's refills and the Stations screen).
+    /// Builds artist and label stations, You FM and AutoPlay (the queue's refills and the Stations screen).
     let stationBuilder: StationBuilder
     /// The rAIdio panel: its agent, the current list and the first-use disclosure.
     let raidio: RAIdioPanelModel
@@ -127,6 +127,12 @@ final class AppModel {
     /// An artist page's website and Wikipedia bio (MusicBrainz, Wikidata, Wikipedia; no Spotify
     /// request). Nil in the preview, which shows none.
     @ObservationIgnored let artistAbout: ArtistAboutSource?
+    /// The record labels behind an album, for the album page's label links (MusicBrainz; kept on
+    /// disk 30 days). Nil in the preview, which shows none.
+    @ObservationIgnored let albumLabels: AlbumLabels?
+    /// MusicBrainz for label search and a label page's details (the app's one shared lookup).
+    /// Nil in the preview, which finds no labels.
+    @ObservationIgnored let labelSource: MusicBrainzLookup?
     /// The `/me` call naming a sign-in it couldn't name before (`confirmAccountIfPending`).
     @ObservationIgnored var accountCheck: Task<Void, Never>?
     @ObservationIgnored var lastAccountCheckAt: Date?
@@ -174,6 +180,8 @@ final class AppModel {
                  artLoader: ArtDataLoader? = nil, requestGuard: RAIdioRequestGuard = RAIdioRequestGuard(),
                  libraryDisk: LibraryDiskStore? = nil,
                  artistAbout: ArtistAboutSource? = nil,
+                 albumLabels: AlbumLabels? = nil,
+                 labelSource: MusicBrainzLookup? = nil,
                  discovery: (LibraryStore) -> DiscoveryModel,
                  stations: (LibraryStore) -> StationBuilder,
                  raidio: (LibraryStore) -> RAIdioPanelModel) {
@@ -186,6 +194,8 @@ final class AppModel {
                                    disk: libraryDisk)
         self.libraryDisk = libraryDisk
         self.artistAbout = artistAbout
+        self.albumLabels = albumLabels
+        self.labelSource = labelSource
         self.library = library
         self.requestGuard = requestGuard
         self.discovery = discovery(library)
@@ -264,6 +274,8 @@ final class AppModel {
                         configured: auth != nil, preview: false, requestGuard: requestGuard,
                         libraryDisk: LibraryDiskStore(),
                         artistAbout: ArtistAboutSource(musicBrainz: listenBrainz.musicBrainz),
+                        albumLabels: AlbumLabels(musicBrainz: listenBrainz.musicBrainz),
+                        labelSource: listenBrainz.musicBrainz,
                         discovery: { library in
                             liveDiscovery(api: api, library: library, limiter: limiter, resolver: resolver,
                                           listenBrainz: listenBrainz, corpus: corpus, requestGuard: requestGuard,

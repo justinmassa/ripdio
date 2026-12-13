@@ -1,6 +1,13 @@
 import SwiftUI
 import RIPdioKit
 
+/// A link at the end of a header's detail line (an album's record label).
+struct DetailLink: Identifiable {
+    let id: String
+    let title: String
+    let action: () -> Void
+}
+
 /// Album, playlist and artist page header (spec 5.9, reference #20): 80pt art, a big light title,
 /// a grey 20pt byline, a detail line, Spotify attribution at the right; then a row of bordered
 /// buttons with the song count and length at the far right.
@@ -9,6 +16,8 @@ struct CatalogHeader<Art: View, Buttons: View>: View {
     let byline: String
     var onByline: (() -> Void)?
     var detail: String?
+    /// Drawn after the detail text, each after a " · ".
+    var detailLinks: [DetailLink] = []
     let uri: String
     var stats: String?
     /// Greys everything except the Spotify logo, which must never be altered.
@@ -36,11 +45,19 @@ struct CatalogHeader<Art: View, Buttons: View>: View {
                             guard onByline != nil else { return }
                             if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
                         }
-                    if let detail {
-                        Text(detail)
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.rdio(.textSecondary))
-                            .padding(.top, 2)
+                    if detail != nil || !detailLinks.isEmpty {
+                        HStack(alignment: .firstTextBaseline, spacing: 0) {
+                            if let detail { Text(detail) }
+                            ForEach(Array(detailLinks.enumerated()), id: \.element.id) { i, link in
+                                if i > 0 || !(detail ?? "").isEmpty { Text(" \u{00B7} ") }
+                                DetailLinkText(link: link)
+                            }
+                        }
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.rdio(.textSecondary))
+                        // One line once links share it (each piece would wrap on its own).
+                        .lineLimit(detailLinks.isEmpty ? nil : 1)
+                        .padding(.top, 2)
                     }
                 }
                 .opacity(dimmed ? 0.45 : 1)
@@ -62,6 +79,28 @@ struct CatalogHeader<Art: View, Buttons: View>: View {
         }
         .padding(.top, 24)
         .overlay(alignment: .bottom) { Color.rdio(.hairline).frame(height: 1) }
+    }
+}
+
+/// One link on a header's detail line: grey like the line, the accent color and a hand cursor
+/// while the pointer is over it.
+private struct DetailLinkText: View {
+    let link: DetailLink
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: link.action) {
+            Text(link.title)
+                .foregroundStyle(hover ? Color.rdio(.accent) : Color.rdio(.textSecondary))
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            guard inside != hover else { return }
+            hover = inside
+            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        }
+        // A click navigates away while the pointer is still over the link: give the cursor back.
+        .onDisappear { if hover { hover = false; NSCursor.pop() } }
     }
 }
 

@@ -100,4 +100,36 @@ private func spot(_ i: Int) -> Album { Make.album("id\(i)", "Title \(i)", artist
         #expect(cache.load(LazyAlbums.self, key: "lz")?.value.pending == [ext(1)])
         try? FileManager.default.removeItem(at: dir)
     }
+
+    // MARK: label cursor
+
+    private var cursor: LabelCursor { LabelCursor(labelID: "L", windows: [2018...2023], seenGroups: ["g1"]) }
+
+    @Test func cursorKeepsMoreAvailable() {
+        #expect(LazyAlbums(pending: [], cursor: cursor).canLoadMore)
+        #expect(!LazyAlbums(pending: []).canLoadMore)
+    }
+
+    @Test func oldJSONWithoutCursorDecodes() throws {
+        let json = #"{"albums":[],"pending":[]}"#
+        let list = try JSONDecoder().decode(LazyAlbums.self, from: Data(json.utf8))
+        #expect(list.cursor == nil)
+        let round = try JSONDecoder().decode(LazyAlbums.self, from: JSONEncoder().encode(LazyAlbums(cursor: cursor)))
+        #expect(round.cursor == cursor)
+    }
+
+    @Test func resolverKeepsCursor() async throws {
+        let lazy = LazyResolver(resolver: CountingLookups(known: ["Artist 1|Title 1": spot(1)], failing: ["Artist 2|Title 2"]),
+                                quotaBlockedUntil: { nil })
+        let empty = try await lazy.next(LazyAlbums(pending: [], cursor: cursor), count: 5, filter: nil)
+        #expect(empty.cursor == cursor)
+        let normal = try await lazy.next(LazyAlbums(pending: [ext(1)], cursor: cursor), count: 5, filter: nil)
+        #expect(normal.cursor == cursor)
+        do {
+            _ = try await lazy.next(LazyAlbums(pending: [ext(2)], cursor: cursor), count: 5, filter: nil)
+            Issue.record("expected partialLazy")
+        } catch DiscoveryError.partialLazy(let out) {
+            #expect(out.cursor == cursor)
+        }
+    }
 }

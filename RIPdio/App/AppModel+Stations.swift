@@ -7,12 +7,19 @@ private let stationLog = Logger(subsystem: "app.ripdio", category: "stations")
 extension AppModel {
     /// Stations over the real services: similar artists and top songs from ListenBrainz (no account
     /// needed for similar artists; top songs use the token when one is saved). Whatever ListenBrainz
-    /// can't answer falls back to the artist's own Spotify songs and the library.
+    /// can't answer falls back to the artist's own Spotify songs and the library. Label stations
+    /// draw from the label's newest albums (MusicBrainz, through the shared lookup), found on
+    /// Spotify with the shared resolver and limiter.
     static func liveStations(api: SpotifyAPI, library: LibraryStore, limiter: RequestLimiter,
                              resolver: SpotifyResolver, listenBrainz hub: ListenBrainzHub,
                              artistAlbums: ArtistAlbumsCache) -> StationBuilder {
         let catalog = SpotifyStationCatalog(spotify: api, artistID: { await resolver.artist($0)?.id },
                                             limiter: limiter, artistAlbums: artistAlbums)
+        let labels = LabelStation(
+            pool: { [fetcher = LabelFetcher(source: hub.musicBrainz)] in
+                try await fetcher.pool(labelID: $0, target: LabelStation.poolSize)
+            },
+            resolver: resolver, spotify: api, limiter: limiter)
         return StationBuilder(
             similarity: { hub.stations },
             resolver: resolver,
@@ -28,7 +35,8 @@ extension AppModel {
                     }
                     return StationLibrary(artists: names, tracks: songs)
                 }
-            })
+            },
+            labels: labels)
     }
 
     /// Hooks AutoPlay and station refills into the coordinator.

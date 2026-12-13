@@ -74,7 +74,7 @@ public struct UserFacingError: Sendable, Equatable {
         case SpotifyError.rateLimited:
             return UserFacingError(message: "Spotify is busy. Trying again in a moment.")
         case DiscoveryError.serviceBusy(.musicBrainz):
-            return UserFacingError(message: "MusicBrainz, where RIPdio gets genres, is busy right now. Try again in a few minutes.")
+            return UserFacingError(message: "MusicBrainz, where RIPdio gets genres and labels, is busy right now. Try again in a few minutes.")
         case DiscoveryError.serviceBusy(.listenBrainz):
             return UserFacingError(message: "ListenBrainz, where RIPdio gets listening data, is busy right now. Try again in a few minutes.")
         case DiscoveryError.network:

@@ -1,0 +1,111 @@
+{
+  "count": 198,
+  "releases": [
+    {
+      "id": "8da41bdb-31b2-434f-a0dd-ed23c8f722a3",
+      "title": "Breaking the Balls of History",
+      "date": "2023-02-10",
+      "barcode": "098787152821",
+      "status": "Official",
+      "artist-credit": [
+        {
+          "name": "Quasi"
+        }
+      ],
+      "release-group": {
+        "id": "56c79d5a-49e4-4506-b3f1-fbb13896b9dc",
+        "primary-type": "Album",
+        "secondary-types": [
+          "Live"
+        ]
+      },
+      "label-info": [
+        {
+          "catalog-number": "SP 1528",
+          "label": {
+            "id": "38dc88de-7720-4100-9d5b-3cdc41b0c474",
+            "name": "Sub Pop Records"
+          }
+        }
+      ]
+    },
+    {
+      "id": "10b9838a-e009-4102-9f08-98260fb1cef7",
+      "title": "Breaking the Balls of History",
+      "barcode": "098787152807",
+      "status": "Official",
+      "artist-credit": [
+        {
+          "name": "Quasi"
+        }
+      ],
+      "release-group": {
+        "id": "56c79d5a-49e4-4506-b3f1-fbb13896b9dc",
+        "primary-type": "Album"
+      },
+      "label-info": [
+        {
+          "catalog-number": "SP 1528",
+          "label": {
+            "id": "38dc88de-7720-4100-9d5b-3cdc41b0c474",
+            "name": "Sub Pop Records"
+          }
+        }
+      ]
+    },
+    {
+      "id": "98d66b4c-7acd-4ff6-9b78-614b88d11286",
+      "title": "Star Eaters Delight",
+      "date": "2023-04-21",
+      "barcode": "098787153460",
+      "status": "Official",
+      "artist-credit": [
+        {
+          "name": "Lael Neale"
+        }
+      ],
+      "release-group": {
+        "id": "101bb1e4-8192-4868-b42e-e1a0621555be",
+        "primary-type": "Album",
+        "secondary-types": [
+          "Compilation",
+          "DJ-mix"
+        ]
+      },
+      "label-info": [
+        {
+          "catalog-number": "SP1534",
+          "label": {
+            "id": "38dc88de-7720-4100-9d5b-3cdc41b0c474",
+            "name": "Sub Pop Records"
+          }
+        }
+      ]
+    },
+    {
+      "id": "c2e3cacf-984b-4134-97b8-b36a180e68db",
+      "title": "Smalltown Stardust",
+      "date": "2023-01-27",
+      "barcode": "098787152524",
+      "status": "Official",
+      "artist-credit": [
+        {
+          "name": "King Tuff"
+        }
+      ],
+      "release-group": {
+        "id": "9a5451f1-afcd-4936-bbaf-6096c8202558",
+        "primary-type": "Album"
+      },
+      "label-info": [
+        {
+          "catalog-number": "SP 1525",
+          "label": {
+            "id": "38dc88de-7720-4100-9d5b-3cdc41b0c474",
+            "name": "Sub Pop Records"
+          }
+        }
+      ]
+    }
+  ]
+}

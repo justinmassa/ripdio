@@ -44,6 +44,8 @@ public enum StationMessages {
             switch kind {
             case .youFM:
                 return UserFacingError(message: "Couldn\u{2019}t find songs for You FM. Try again in a moment.")
+            case .label(_, let name):
+                return UserFacingError(message: "Couldn\u{2019}t find songs from \(name) on Spotify.")
             case .artist(let name), .autoPlay(let name):
                 return UserFacingError(message: "Couldn\u{2019}t find songs for a \(name) station.")
             }

@@ -8,6 +8,8 @@ enum Route: Hashable {
     case album(id: String), artist(id: String), search(String)
     /// One Browse genre or mood.
     case tag(String)
+    /// A record label's page (MusicBrainz): its albums, newest first, and its station.
+    case label(RecordLabel)
     case raidio, settings
     /// "How RIPdio works": what each service does, what stays on this Mac, credits.
     case howItWorks
@@ -27,6 +29,7 @@ enum Route: Hashable {
         case .artist: "Artist"
         case .search(let q): q.isEmpty ? "Search" : "Search for \u{201C}\(q)\u{201D}"
         case .tag(let t): t
+        case .label(let l): l.name
         case .raidio: "rAIdio"
         case .settings: "Settings"
         case .howItWorks: "How RIPdio works"

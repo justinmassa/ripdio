@@ -16,6 +16,8 @@ public actor DiscoveryService {
     static let genreFetch = 100
     static let genreKeep = 60
     static let genrePage = 20
+    /// Albums looked up on Spotify per label page, and the most waiting before "More" fetches another span.
+    public static let labelPage = 20
     static let maxPopular = 40
     /// Misses for brand-new albums are retried after a day; they reach Spotify late.
     static let newReleaseMissTTL: TimeInterval = 86_400
@@ -23,6 +25,7 @@ public actor DiscoveryService {
     private let spotify: any DiscoverySpotifyAPI
     private let listenBrainz: any ListenBrainzDiscovering
     private let genres: any GenreAlbumSearching
+    private let labelFetcher: LabelFetcher?
     private let lazy: LazyResolver
     private let resolver: any AlbumResolving
     private let library: @Sendable () async -> LibrarySnapshot
@@ -61,10 +64,12 @@ public actor DiscoveryService {
                 quotaBlockedUntil: @escaping @Sendable () -> Date? = { SpotifyQuota.persistent.blockedUntil(path: "/search") },
                 artistAlbums: ArtistAlbumsCache? = nil,
                 artistAlbumsBlocked: @escaping @Sendable () -> Bool = { false },
-                artistAlbumsBlockedUntil: @escaping @Sendable () -> Date? = { nil }) {
+                artistAlbumsBlockedUntil: @escaping @Sendable () -> Date? = { nil },
+                labels: (any LabelReleaseSearching)? = nil) {
         self.spotify = spotify
         self.listenBrainz = listenBrainz
         self.genres = genres
+        self.labelFetcher = labels.map { LabelFetcher(source: $0, now: now) }
         self.lazy = LazyResolver(resolver: resolver, quotaBlockedUntil: quotaBlockedUntil, now: now)
         self.resolver = resolver
         self.library = library
@@ -360,8 +365,25 @@ public actor DiscoveryService {
     }
 
     /// The next 20 of a lazy list.
+    /// A label's list first fetches an older span of years when fewer than 20 are waiting, unless
+    /// Spotify's quota is spent (then nothing is asked of MusicBrainz either).
     public func more(_ list: LazyAlbums) async throws -> LazyAlbums {
-        try await lazy.next(list, count: Self.genrePage, filter: nil)
+        var list = list
+        if list.cursor != nil, list.pending.count < Self.labelPage, let fetcher = labelFetcher {
+            if let blocked = lazy.quotaBlocked() { throw blocked }
+            list = try await fetcher.fill(list, target: Self.labelPage)
+        }
+        return try await lazy.next(list, count: Self.genrePage, filter: nil)
+    }
+
+    /// A label's albums from MusicBrainz, newest first: the first 20 looked up on Spotify, the rest
+    /// waiting, with a cursor (big labels) so "More" walks back through the years. Empty without a
+    /// label source. While Spotify's quota is spent it throws before asking MusicBrainz anything.
+    public func albums(forLabel id: String) async throws -> LazyAlbums {
+        guard let fetcher = labelFetcher else { return LazyAlbums() }
+        if let blocked = lazy.quotaBlocked() { throw blocked }
+        let list = try await fetcher.start(labelID: id, target: Self.labelPage)
+        return try await lazy.next(list, count: Self.labelPage, filter: nil)
     }
 
     // MARK: Helpers

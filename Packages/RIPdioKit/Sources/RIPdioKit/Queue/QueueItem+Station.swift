@@ -12,14 +12,15 @@ extension StationKind {
         switch self {
         case .artist(let name), .autoPlay(let name): "\(name) station"
         case .youFM: "You FM"
+        case .label(_, let name): "\(name) station"
         }
     }
 
-    /// The artist a station is built around; nil for You FM.
+    /// The artist a station is built around; nil for You FM and label stations.
     public var seedArtist: String? {
         switch self {
         case .artist(let name), .autoPlay(let name): name
-        case .youFM: nil
+        case .youFM, .label: nil
         }
     }
 }

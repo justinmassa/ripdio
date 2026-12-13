@@ -1,0 +1,74 @@
+{
+  "count": 6,
+  "offset": 0,
+  "labels": [
+    {
+      "id": "38dc88de-7720-4100-9d5b-3cdc41b0c474",
+      "name": "Sub Pop Records",
+      "type": "Original Production",
+      "score": 100,
+      "area": {
+        "name": "United States"
+      },
+      "life-span": {
+        "begin": "1979",
+        "ended": null
+      }
+    },
+    {
+      "id": "819d1971-7ed7-4dff-9dbb-1dbcc5d1a2ac",
+      "name": "Sub Pop Publishing",
+      "type": "Publisher",
+      "score": 45,
+      "life-span": {
+        "ended": null
+      }
+    },
+    {
+      "id": "8e3147ee-f2a2-4da5-a71b-8ba93730c839",
+      "name": "Sub Pop Music",
+      "type": "Publisher",
+      "score": 45,
+      "area": {
+        "name": "United States"
+      },
+      "life-span": {
+        "ended": null
+      }
+    },
+    {
+      "id": "0f6a1a2b-1111-4a2b-8c3d-5e6f7a8b9c0d",
+      "name": "Sub Pop Rights",
+      "type": "Publisher",
+      "score": 90,
+      "area": {
+        "name": "United States"
+      },
+      "life-span": {
+        "ended": null
+      }
+    },
+    {
+      "id": "5c1d2e3f-2222-4b3c-9d4e-6f7a8b9c0d1e",
+      "name": "Sub Pop Japan",
+      "type": "Imprint",
+      "score": 60,
+      "area": {
+        "name": "Japan"
+      },
+      "life-span": {
+        "begin": "2001",
+        "ended": null
+      }
+    },
+    {
+      "id": "6d2e3f40-3333-4c4d-8e5f-7a8b9c0d1e2f",
+      "name": "Sub Pop Weak",
+      "type": "Original Production",
+      "score": 59,
+      "life-span": {
+        "ended": null
+      }
+    }
+  ]
+}

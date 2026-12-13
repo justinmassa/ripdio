@@ -13,22 +13,23 @@ struct BrowseView: View {
                                          spacing: RdioTheme.Metric.gridGutter, alignment: .topLeading)],
                       alignment: .leading, spacing: 16) {
                 ForEach(discovery.genres, id: \.self) { genre in
-                    TagTile(name: genre) { model.navigate(.tag(genre)) }
+                    NameTile(name: genre.prefix(1).uppercased() + genre.dropFirst()) { model.navigate(.tag(genre)) }
                 }
             }
         }
     }
 }
 
-/// A genre: the name on a bordered tile. No art, so no color of its own.
-private struct TagTile: View {
+/// A genre or a record label: the name on a bordered tile, shown as given. No art, so no color
+/// of its own.
+struct NameTile: View {
     let name: String
     let open: () -> Void
     @State private var hover = false
 
     var body: some View {
         Button(action: open) {
-            Text(name.prefix(1).uppercased() + name.dropFirst())
+            Text(name)
                 .font(.system(size: 15))
                 .foregroundStyle(hover ? Color.rdio(.accent) : Color.rdio(.textPrimary))
                 .lineLimit(1)
@@ -66,5 +67,57 @@ struct TagView: View {
             }
         }
         .task(id: tag) { await discovery.loadGenre(tag) }
+    }
+}
+
+/// A record label's page (MusicBrainz): what kind of label it is, where and when, its station,
+/// then its albums, newest first, looked up on Spotify 20 at a time with "More", walking back
+/// through the years until the catalog runs out.
+struct LabelView: View {
+    let model: AppModel
+    let label: RecordLabel
+    /// The label as MusicBrainz describes it, looked up when the route's copy has no kind or place
+    /// (a link from an album page carries only the name).
+    @State private var details: RecordLabel?
+    private var discovery: DiscoveryModel { model.discovery }
+
+    var body: some View {
+        let albums = discovery.labelAlbums(label.id)
+        let key = DiscoveryModel.labelKey(label.id)
+        let line = (details ?? label).detailLine
+        DiscoveryPage(model: model, title: label.name) {
+            if !line.isEmpty {
+                Text(line)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.rdio(.textSecondary))
+                    .padding(.top, -10)
+                    .padding(.bottom, 16)
+            }
+            RdioButton(title: "Play station", symbol: "dot.radiowaves.left.and.right",
+                       enabled: !model.isBuildingStation) {
+                model.startStation(.label(id: label.id, name: label.name))
+            }
+            .padding(.bottom, 24)
+            if !albums.isEmpty {
+                AlbumGrid(model: model, albums: albums)
+            }
+            // Shown even with no albums yet: the first 20 can all be missing on Spotify while older
+            // years are still to come.
+            if discovery.canLoadMore(key) {
+                MoreButton(loading: discovery.loadingMore.contains(key)) {
+                    Task { await discovery.loadMore(key) }
+                }
+            } else if albums.isEmpty {
+                DiscoveryStatusNote(model: model, state: discovery.state(key),
+                                    empty: "No albums found for this label.")
+            }
+        }
+        .task(id: label.id) {
+            await discovery.loadLabel(label)
+            // After the albums, not alongside: a fresh fetch has just looked the label up, so the
+            // answer is in the lookup's memory and the same request isn't sent twice.
+            guard label.type == nil, label.area == nil, details == nil, let source = model.labelSource else { return }
+            details = try? await source.label(id: label.id)
+        }
     }
 }

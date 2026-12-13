@@ -119,12 +119,15 @@ private struct SuggestionRow: View {
     }
 }
 
-/// The full results page for a submitted search: artists, albums, then songs.
+/// The full results page for a submitted search: artists, albums, record labels, then songs.
 struct SearchResultsView: View {
     let model: AppModel
     let query: String
     @State private var results: SearchResults?
     @State private var failed = false
+    /// Record labels from MusicBrainz, searched alongside Spotify; never holds up its results.
+    /// (The dropdown has none: MusicBrainz allows one request a second.)
+    @State private var labels: [RecordLabel] = []
 
     var body: some View {
         ScrollView {
@@ -133,6 +136,11 @@ struct SearchResultsView: View {
                 if let r = results {
                     section("Artists", r.artists?.items ?? []) { AlbumTile.artist($0, model: model) }
                     section("Albums", r.albums?.items ?? []) { AlbumTile.album($0, model: model) }
+                    section("Labels", labels) { l in
+                        // Hover text tells apart labels that share a name (kind, country, years).
+                        NameTile(name: l.name) { model.navigate(.label(l)) }
+                            .help(l.detailLine.isEmpty ? l.name : l.detailLine)
+                    }
                     let songs = r.tracks?.items ?? []
                     if !songs.isEmpty {
                         SectionLabel(text: "Songs").padding(.top, 30).padding(.bottom, 4)
@@ -152,6 +160,13 @@ struct SearchResultsView: View {
             results = nil
             do { results = try await model.catalog.search(query, types: [.artist, .album, .track], offset: 0) }
             catch { failed = true }
+        }
+        .task(id: query) {
+            labels = []
+            let found = (try? await model.labelSource?.searchLabels(query, limit: 6)) ?? []
+            // A newer query took over meanwhile: its own search fills the section.
+            guard !Task.isCancelled else { return }
+            labels = found
         }
     }
 

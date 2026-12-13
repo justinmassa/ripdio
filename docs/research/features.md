@@ -231,7 +231,7 @@ Treat all counts as rough. **Reddit could not be searched**: the search tool blo
 | Recent Activity, comments on albums, notifications | **Can't via Spotify**; possible with own backend | Spotify has no comments or reviews |
 | New Releases | **Can't in dev mode** | `GET /browse/new-releases` removed from dev mode (Feb 2026). Workarounds: Search with a `tag:new` filter (unverified under new limits; search limit max is now 10), or poll followed and saved artists' albums |
 | Top Charts | **Can't (new apps)** | Editorial/chart playlists blocked for new apps |
-| Label browse / label pages | **Can't** | `label` field removed from Album objects in dev mode. Search `label:` filter unverified |
+| Label browse / label pages | **Yes (MusicBrainz)** | Spotify removed album `label`; labels and catalogs come from MusicBrainz (2026-12-12) |
 | Object-based queue (albums as units, reorder, remove) | **Must be built client-side** | Spotify's queue is a flat list of tracks and episodes; you can only add to it (Premium), with no remove or reorder. RIPdio would keep its own album-aware queue and feed tracks to playback itself |
 | Synced queue across devices / "Play Here Instead" | **Partial** | Transfer Playback, Get Devices, Start/Resume and the other player controls remain in dev mode (Premium). Syncing RIPdio's own queue needs its own backend or iCloud |
 | Autoplay, You FM, artist stations, adventurousness slider | **Can't natively** (Recommendations and Related Artists blocked) | Would need a third-party recommender (e.g., Last.fm similar artists) plus Search to resolve tracks |

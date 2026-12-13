@@ -40,12 +40,20 @@ import Testing
         #expect(e?.message.contains("it\u{2019}s empty") == true)
     }
 
+    @Test func labelStationTitleAndNoSeedArtist() {
+        let kind = StationKind.label(id: "L", name: "Sub Pop Records")
+        #expect(kind.displayTitle == "Sub Pop Records station")
+        #expect(kind.seedArtist == nil)
+    }
+
     @Test func failuresArePrecise() {
         let quota = StationMessages.failure(SpotifyError.rateLimited(retryAfter: 600, quotaExceeded: true), kind: .youFM)
         #expect(quota.message.hasPrefix("Spotify\u{2019}s daily limit"))
         #expect(StationMessages.failure(StationError.empty, kind: .artist(name: "Pelican")).message
                 == "Couldn\u{2019}t find songs for a Pelican station.")
         #expect(StationMessages.failure(StationError.empty, kind: .youFM).message.contains("You FM"))
+        #expect(StationMessages.failure(StationError.empty, kind: .label(id: "L", name: "Sub Pop Records")).message
+                == "Couldn\u{2019}t find songs from Sub Pop Records on Spotify.")
         #expect(StationMessages.failure(URLError(.notConnectedToInternet), kind: .youFM).message
                 == "Couldn't reach Spotify. Check your connection.")
     }
